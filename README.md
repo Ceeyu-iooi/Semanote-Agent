@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="frontend/src/assets/semanote-mark.svg" alt="Semanote 标识" width="100">
+  <img src="frontend/src/assets/semanote-logo.png" alt="Semanote 标识" width="100">
   <h1>Semanote-Agent</h1>
   <p><em>在原文旁查看、修正和保存中文标注。</em></p>
   <a href="https://github.com/Ceeyu-iooi/Semanote-Agent/releases/latest"><img src="https://img.shields.io/github/v/release/Ceeyu-iooi/Semanote-Agent?style=flat-square&amp;color=25203f" alt="最新发布"></a>
@@ -16,7 +16,7 @@
 
 ## 简介
 
-Semanote-Agent 是一个在本机运行的中文文本标注工作台。导入文本后，可以生成十一类标注候选，在原文中核对和修正，再保存为快照。已保存的结果可查看词云、关系图和事件时间轴，也可导出为 JSON、TXT 或 Markdown。
+Semanote-Agent 是一个支持本机与服务器部署的中文文本标注工作台。导入文本后，可以生成十一类标注候选，在原文中核对和修正，再保存为快照。已保存的结果可查看词云、关系图和事件时间轴，也可导出为 JSON、TXT 或 Markdown。
 
 ## 标注能力
 
@@ -38,7 +38,11 @@ Semanote-Agent 是一个在本机运行的中文文本标注工作台。导入�
 
 ## 开始使用
 
-### 1. 安装
+### 服务器访问
+
+打开 [Semanote](https://semanote.ceeyuiooi.com)，使用管理员分配的账号登录。在「协作任务」中处理分配的文本，保存快照后提交，由指定验收员通过或退回。[协作契约](docs/collaboration-contract.md) · [服务器部署与恢复](docs/server-deployment.md) · [技能与工具](skill/README.md)
+
+### 1. 本机安装
 
 需要 Windows x64、Git、JDK 21 和 Node.js 24。
 
@@ -80,9 +84,9 @@ node tools/setup.mjs
 
 ## 数据和隐私
 
-- **本机保存。** 文本、修订和标注快照存入本机 MySQL。供应商配置、密钥、缓存和备份存放在本地 `profile/`，该目录不纳入 Git。
+- **数据保存。** 文本、修订和标注快照存入对应运行环境的 MySQL；服务器数据独立持久化。供应商配置、密钥、缓存和备份存放在本地 `profile/`，该目录不纳入 Git。
 - **模型请求。** 导入和人工标注在本机完成。使用远程模型自动标注时，请确认有权外发文本，服务端会把待标注内容发送给所选供应商。
-- **访问范围。** 当前是单人工作台。开启局域网访问后，同网段设备共享同一工作区，部署时请限制访问范围。
+- **访问范围。** 服务器使用账号登录，并按任务限制成员读取和操作范围。本机默认保留单人模式；公网部署必须启用认证与 HTTPS。
 
 ## 常见问题
 

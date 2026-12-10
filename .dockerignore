@@ -1,0 +1,8 @@
+.git
+profile
+**/node_modules
+**/target
+**/dist
+skill
+*.log
+.env*

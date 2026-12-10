@@ -9,3 +9,6 @@
 
 # Preserve Archify Viewer bytes and its artifact-bound verification receipts.
 docs/diagrams/*.html -whitespace
+
+# Preserve third-party skill source bytes and their manifest digests.
+skill/** -text -whitespace

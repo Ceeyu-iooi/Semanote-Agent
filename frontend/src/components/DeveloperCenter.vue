@@ -4,7 +4,7 @@ import GitTimeline from "./GitTimeline.vue";
 import ModelLogs from "./ModelLogs.vue";
 import ArchitectureExplorer from "./ArchitectureExplorer.vue";
 import ThemeToggle from "./ThemeToggle.vue";
-import logo from "../assets/semanote-mark.svg";
+import logo from "../assets/semanote-logo.png";
 import { useNavIndicator } from "../useNavIndicator.js";
 const selected = ref(
   new URLSearchParams(location.search).get("view") || "design",

@@ -1,5 +1,10 @@
 # 待决策清单
 
+## 2026-12-10 · 服务器与多用户
+
+用户本轮明确授权服务器公网部署、semanote.ceeyuiooi.com 域名、多用户登录与任务分配、提交/验收闭环、main 更新后的 GitHub Actions 自动部署、技能资源整理、Logo 与架构图，并要求功能 PR 合入 develop。此授权取代此前“多用户仅设计”，不授权将真实语料发送给新供应商，也不替代 D10 质量和课程验收。Vue/JavaScript/Bootstrap、Java/Spring Boot、MySQL 与 Node 智能体继续沿用。协作细则见 collaboration-contract.md，部署说明见 server-deployment.md。
+
+
 ## 2026-11-19 · 恢复 Spring Boot
 
 用户确认在最新 develop 恢复 Java 21 和 Spring Boot 3.5 后端，保留 MySQL 数据、REST、当前端口与一键启停。JavaScript 智能体继续独立运行，关系、事件及意图按原文证据核验。用户授权功能 PR、发布 PR 与 0.1.2.2 发行。真实语料外发和 D10 验收要求沿用既有决定。

@@ -20,6 +20,8 @@ import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
 import FrequencyDetails from "./components/FrequencyDetails.vue";
 import DashboardView from "./components/DashboardView.vue";
+import CollaborationView from "./components/CollaborationView.vue";
+import { sessionUser } from "./session.js";
 import deepseekLogo from "./assets/deepseek.svg";
 import {
   request,
@@ -40,6 +42,8 @@ const page = ref("dashboard"),
   jobs = ref([]),
   statistics = ref(null),
   meta = ref(null);
+const isAdmin = computed(() => sessionUser.value?.role === 'admin');
+const canAnnotate = computed(() => current.value?.permissions?.annotate !== false);
 const loading = ref(true),
   refreshBusy = ref(false),
   loadError = ref(""),
@@ -303,6 +307,14 @@ async function openDocument(id) {
     return false;
   }
 }
+async function openSubmittedSnapshot(documentId, snapshotId) {
+  if (!await openDocument(documentId)) return;
+  const sequence = documentSequence;
+  try {
+    const snapshot = await request(`/documents/${documentId}/snapshots/${snapshotId}`);
+    if (sequence === documentSequence && current.value?.id === documentId) historicalSnapshot.value = snapshot;
+  } catch (error) { actionError.value = message(error); }
+}
 async function openCandidate(id) {
   if (!leaveDraft()) return;
   editing.value = false;
@@ -324,6 +336,7 @@ async function openCandidate(id) {
   }
 }
 function openEditor(document = null) {
+  if (!isAdmin.value) return;
   if (editorBusy.value) return;
   editorSession++;
   const text = document?.revision.textBody ?? "";
@@ -531,6 +544,7 @@ async function archiveDocument(document, archived) {
   }
 }
 function showModel(targets, retryJob = null) {
+  if (current.value && targets.some(item => item.id === current.value.id) && !canAnnotate.value) return;
   if (targets.length > 500) {
     actionError.value = "单批最多 500 份文本，请减少选择。";
     return;
@@ -656,6 +670,7 @@ function rawFromLayers(layers) {
   return raw;
 }
 function beginEditing() {
+  if (!canAnnotate.value) return;
   if (
     sourceEditing.value ||
     processing.value ||
@@ -963,7 +978,10 @@ function returnCurrent() {
   historicalSnapshot.value = null;
   candidate.value = null;
 }
+let pollingJobs = false;
 async function pollJobs() {
+  if (pollingJobs || document.hidden) return;
+  pollingJobs = true;
   progressNow.value = Date.now();
   try {
     if (!runningJobs.value.length && !processing.value) return;
@@ -979,6 +997,8 @@ async function pollJobs() {
     }
   } catch {
     /* Existing results stay visible; an explicit refresh reports connection errors. */
+  } finally {
+    pollingJobs = false;
   }
 }
 function beforeUnload(event) {
@@ -1265,6 +1285,7 @@ function selectAnnotationRange(range) {
     activeLayer.value = "ner";
 }
 function startSourceEditing() {
+  if (!isAdmin.value) return;
   if (editing.value || editorBusy.value) return;
   editorSession++;
   const document = current.value;
@@ -1293,7 +1314,7 @@ function cancelSourceEditing() {
 }
 async function loadModelPreferences() {
   try {
-    modelPreferences.value = await request("/settings/model");
+    modelPreferences.value = await request("/models");
     provider.value = modelPreferences.value.provider;
   } catch {}
 }
@@ -1382,6 +1403,7 @@ function nextPage(delta) {
     <div class="app-layout">
       <main class="main-content" :class="{ 'workspace-content': page === 'workspace' }">
       <Transition name="page" mode="out-in" appear><div :key="page" class="page-content">
+          <CollaborationView v-if="page === 'collaboration'" :documents="documents" @open-document="id => openDocument(id)" @open-snapshot="openSubmittedSnapshot" />
         <div v-if="loadError" role="alert" class="feedback error-feedback">
           <span>{{ loadError }}</span
           ><button class="text-action" @click="refresh">重新连接</button>
@@ -1430,11 +1452,10 @@ function nextPage(delta) {
           @dragleave="leaveImportZone" @drop="dropImportFiles">
           <section class="page-heading">
             <div>
-              <p class="eyebrow">YOUR WORDS, IN FOCUS</p>
               <h1>文本库<span class="heading-period">.</span></h1>
-              <p class="muted">选择一段文字，开始发现。</p>
+              <p class="muted">管理文本并进入标注工作台</p>
             </div>
-            <div class="button-row">
+            <div v-if="isAdmin" class="button-row">
               <button
                 class="btn btn-outline-primary library-import-button"
                 :disabled="importBusy"
@@ -1606,7 +1627,7 @@ function nextPage(delta) {
                   版本历史
                 </button></Hint
               ><button
-                v-if="!current.archived"
+                v-if="!current.archived && canAnnotate"
                 class="btn btn-primary"
                 :disabled="editing || sourceEditing || processing"
                 @click="showModel([current])"
@@ -1758,7 +1779,7 @@ function nextPage(delta) {
                 </div>
                 <div class="tool-group">
                   <button
-                    v-if="!sourceEditing"
+                    v-if="!sourceEditing && isAdmin"
                     class="tool-button"
                     :disabled="
                         editing ||
@@ -1770,7 +1791,7 @@ function nextPage(delta) {
                   >
                     编辑原文</button
                   ><button
-                    v-if="!editing && !sourceEditing"
+                    v-if="!editing && !sourceEditing && canAnnotate"
                     class="tool-button"
                     :disabled="processing || isHistorical || current.archived"
                     @click="beginEditing"
@@ -2020,7 +2041,6 @@ function nextPage(delta) {
               >
               <fieldset :disabled="saving" class="inspector-controls">
                 <header>
-                  <p class="eyebrow">ANNOTATIONS</p>
                   <h2>
                       {{ editing ? "人工标注编辑" : "标注详情"
                       }}<span>{{ displayItems.length }}</span>
@@ -2127,7 +2147,7 @@ function nextPage(delta) {
                     }}</span
                     ><button
                       v-if="
-                        !editing &&
+                        canAnnotate && !editing &&
                         !sourceEditing &&
                         !isHistorical &&
                         !processing &&
@@ -2253,7 +2273,6 @@ function nextPage(delta) {
         <template v-else-if="page === 'jobs'"
           ><section class="page-heading">
             <div>
-              <p class="eyebrow">IN PROGRESS</p>
               <h1>标注任务</h1>
               <p class="muted">
                 {{ runningJobs.length }} 个进行中 · {{ jobs.length }} 个任务
@@ -2295,7 +2314,6 @@ function nextPage(delta) {
       <form @submit.prevent="saveText">
         <header>
           <div>
-            <p class="eyebrow">NEW DOCUMENT</p>
             <h2>{{ editor.id ? "编辑文本" : "新建文本" }}</h2>
           </div>
           <button
@@ -2368,7 +2386,6 @@ function nextPage(delta) {
       <form @submit.prevent="startModel">
         <header>
           <div>
-            <p class="eyebrow">INTELLIGENT ANNOTATION</p>
             <h2>{{ retryTarget ? "重试标注" : "自动标注" }}</h2>
           </div>
           <button
@@ -2462,7 +2479,6 @@ function nextPage(delta) {
       <form @submit.prevent="saveSettings">
         <header>
           <div>
-            <p class="eyebrow">MAKE IT YOURS</p>
             <h2>设置</h2>
           </div>
           <button

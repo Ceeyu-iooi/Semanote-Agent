@@ -83,7 +83,6 @@ const percentage = (count, total) =>
 <template>
   <section class="page-heading">
     <div>
-      <p class="eyebrow">FROM WORDS TO INSIGHTS</p>
       <h1>标注统计<span class="heading-period">.</span></h1>
       <p class="muted">当前修订的已保存结果。</p>
     </div>
@@ -94,7 +93,6 @@ const percentage = (count, total) =>
   <template v-if="statistics"
     ><section class="statistics-hero row g-0" v-reveal>
       <div class="col-lg-6 statistics-lead">
-        <p class="eyebrow">SAVED ANNOTATIONS</p>
         <h2>已保存标注</h2>
         <div class="hero-number">
           <AnimatedNumber :value="statistics.savedCount" /><small
@@ -138,7 +136,6 @@ const percentage = (count, total) =>
     </div>
     <div v-else class="statistics-grid" @pointerleave="tip = null">
       <article class="surface chart-panel" v-reveal>
-        <p class="eyebrow">ENTITY DISTRIBUTION</p>
         <h2>实体构成</h2>
         <p class="caption muted chart-selection">
           {{
@@ -234,7 +231,6 @@ const percentage = (count, total) =>
         <p class="caption muted mt-3 mb-0">按出现位置计数，允许嵌套实体。</p>
       </article>
       <article class="surface chart-panel" v-reveal="1">
-        <p class="eyebrow">LAYER COVERAGE</p>
         <h2>标注层覆盖</h2>
         <p class="caption muted chart-selection">
           以 {{ statistics.savedCount }} 份已保存文本为范围
@@ -261,7 +257,6 @@ const percentage = (count, total) =>
         </p>
       </article>
       <article class="surface chart-panel" v-reveal="2">
-        <p class="eyebrow">PARTS OF SPEECH</p>
         <h2>词性分布</h2>
         <p class="caption muted chart-selection">
           {{
@@ -291,7 +286,6 @@ const percentage = (count, total) =>
         </button></div>
       </article>
       <article class="surface chart-panel" v-reveal="3">
-        <p class="eyebrow">KEYWORDS IN CONTEXT</p>
         <h2>关键词频次</h2>
         <p v-if="!statistics.keywords.length" class="muted caption">
           暂无保存的关键词。

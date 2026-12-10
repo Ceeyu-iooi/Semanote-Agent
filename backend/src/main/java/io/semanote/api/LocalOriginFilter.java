@@ -16,6 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class LocalOriginFilter extends OncePerRequestFilter {
     private final Set<String> allowedHosts = new HashSet<>(Set.of("127.0.0.1", "localhost"));
+    @Value("${semanote.public-origin:}") private String publicOrigin = "";
 
     public LocalOriginFilter(@Value("${semanote.lan-hosts:}") String lanHosts) {
         for (String value : lanHosts.split(",")) {
@@ -46,6 +47,12 @@ public class LocalOriginFilter extends OncePerRequestFilter {
         }
         String host = request.getHeader("Host");
         boolean allowedAuthority = authorities.contains(host == null ? "" : host);
+        if (!publicOrigin.isBlank()) {
+            java.net.URI configured = java.net.URI.create(publicOrigin);
+            if (!"https".equals(configured.getScheme()) || configured.getHost()==null || configured.getRawPath()!=null && !configured.getRawPath().isEmpty()) throw new IllegalArgumentException("Public origin must be an HTTPS origin");
+            allowedOrigins.add(publicOrigin);
+            allowedAuthority |= configured.getRawAuthority().equalsIgnoreCase(host == null ? "" : host);
+        }
         if (!allowedAuthority || (writes && ((origin != null && !allowedOrigins.contains(origin)) || "cross-site".equals(request.getHeader("Sec-Fetch-Site"))))) {
             response.setStatus(403); response.setContentType("application/json;charset=UTF-8");
             response.getWriter().write("{\"error\":{\"code\":\"originRejected\",\"message\":\"请从已配置的文本工作台地址执行此操作。\"}}");

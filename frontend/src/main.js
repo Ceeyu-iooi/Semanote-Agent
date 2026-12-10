@@ -7,6 +7,8 @@ import "./styles/settings.css";
 import "./styles/developer.css";
 import "./styles/git.css";
 import App from "./App.vue";
+import SessionGate from "./components/SessionGate.vue";
+import "./styles/collaboration.css";
 import DeveloperCenter from "./components/DeveloperCenter.vue";
 import { reveal } from "./motion.js";
 import "./styles/interaction.css";
@@ -25,6 +27,4 @@ try {
   /* Ignore corrupt reading preferences. */
 }
 
-createApp(
-  location.pathname.startsWith("/developer") ? DeveloperCenter : App,
-).directive("reveal", reveal).mount("#app");
+createApp(SessionGate).directive("reveal", reveal).mount("#app");
