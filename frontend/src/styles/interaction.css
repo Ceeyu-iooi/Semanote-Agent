@@ -41,13 +41,13 @@
   --bs-accordion-active-bg: var(--color-primary-soft);
   --bs-accordion-active-color: var(--color-primary);
   --bs-accordion-btn-focus-box-shadow: none;
-  --bs-accordion-border-radius: 14px;
+  --bs-accordion-border-radius: var(--radius-card);
 }
 .extraction-card.accordion-item {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-large);
   animation: surface-arrival 440ms var(--motion-ease) both;
   animation-delay: var(--card-delay);
 }
@@ -113,7 +113,7 @@
   color: var(--color-ink);
 }
 .annotation-canvas .has-annotation {
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   transition:
     background-color 130ms,
     outline-color 130ms;
@@ -145,7 +145,7 @@
 .inline-source-editor {
   padding: 24px;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: var(--radius-input);
   background: var(--color-canvas);
   caret-color: var(--color-primary);
 }
@@ -181,7 +181,7 @@
   padding: 12px 8px;
   min-height: 52px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   background: transparent;
   text-align: left;
 }
@@ -204,7 +204,7 @@
 }
 .frequency-track {
   height: 14px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--color-page);
   overflow: hidden;
 }
@@ -212,7 +212,7 @@
   display: block;
   height: 100%;
   background: var(--color-primary);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   transition: width 300ms var(--motion-ease);
 }
 .frequency-row b {
@@ -224,7 +224,7 @@
 .frequency-evidence {
   margin-top: 16px;
   padding: 16px;
-  border-radius: 11px;
+  border-radius: var(--radius-large);
   background: var(--color-page);
   display: grid;
   gap: 10px;
@@ -318,7 +318,7 @@
 .statistics-hero {
   margin-bottom: 28px;
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--color-canvas);
   overflow: hidden;
 }
@@ -444,7 +444,7 @@
   color: var(--color-secondary);
   border: 0;
   min-height: 44px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .graph-tabs .nav-link.active {
   background: var(--color-primary-soft);
@@ -464,7 +464,7 @@
   min-width: 170px;
   flex: 1 0 170px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-medium);
   text-align: left;
 }
 .event-sequence > button.selected {
@@ -507,7 +507,7 @@
   margin: 0 24px 24px;
   padding: 28px;
   background: var(--color-page);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--color-border);
   animation: surface-arrival 240ms var(--motion-ease);
 }
@@ -583,7 +583,7 @@
   font-size: 10px;
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   color: var(--color-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -601,7 +601,7 @@
   text-align: left;
   border: 1px solid var(--color-border);
   border-top: 3px solid var(--color-primary);
-  border-radius: 12px;
+  border-radius: var(--radius-large);
   background: var(--color-canvas);
   color: var(--color-ink);
   cursor: grab;
@@ -639,7 +639,7 @@
   flex-shrink: 0;
   background: var(--color-primary-soft);
   color: var(--color-primary);
-  border-radius: 9px;
+  border-radius: var(--radius-small);
   font-size: 12px;
 }
 .person-heading strong {
@@ -819,7 +819,7 @@
   min-height: 38px;
   white-space: normal;
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
 }
 .extraction-chip > span {
   overflow-wrap: anywhere;
@@ -858,7 +858,7 @@
   background: var(--color-selection-strong);
 }
 .annotation-canvas .focused-text {
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .annotation-canvas .focused-text:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -920,11 +920,11 @@
 }
 .frequency-track {
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--color-page);
 }
 .frequency-track > span {
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   min-width: 2px;
 }
 .frequency-row > b {
@@ -1032,7 +1032,7 @@
   padding: 10px 14px;
   border-left: 2px solid var(--color-primary);
   background: var(--color-page);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-input) var(--radius-input) 0;
 }
 .dossier-relation {
   display: block;
@@ -1186,14 +1186,14 @@
 .keyword-meter {
   height: 7px;
   background: var(--color-page);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 .keyword-meter > i {
   display: block;
   height: 100%;
   background: var(--color-primary);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 @media (min-width: 1068px) {
   .frequency-details.has-selection {
@@ -1209,7 +1209,7 @@
     margin: 0;
     padding: 20px;
     border: 1px solid var(--color-border);
-    border-radius: 12px;
+    border-radius: var(--radius-large);
     background: var(--color-pearl);
   }
 }
@@ -1314,7 +1314,7 @@
   display: grid;
   grid-template-columns: 170px minmax(0, 1fr);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--color-canvas);
 }

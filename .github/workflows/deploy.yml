@@ -1,7 +1,7 @@
-name: Deploy main
+name: Deploy develop
 on:
   push:
-    branches: [main]
+    branches: [develop]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 20
     environment: production
     steps:
-      - name: Deploy verified main revision
+      - name: Deploy verified develop revision
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}

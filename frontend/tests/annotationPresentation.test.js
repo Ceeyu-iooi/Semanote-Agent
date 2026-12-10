@@ -5,6 +5,7 @@ import {
   resolveDisplayLayers,
   buildSegments,
   sourcePositions,
+  visualBreaks,
 } from "../src/annotationPresentation.js";
 
 test("frequency categories retain all exact occurrences and ignore duplicated positions", () => {
@@ -100,4 +101,68 @@ test("sweep preserves repeated overlapping highlights and exact source", () => {
 test("manual occurrence lookup includes overlapping source phrases", () => {
   assert.deepEqual(sourcePositions("哈哈哈", "哈哈"), [0, 1]);
   assert.deepEqual(sourcePositions("😀哈哈哈", "哈哈"), [1, 2]);
+});
+
+test("visual breaks come only from the paragraphs layer, never from semantic interiors", () => {
+  const layers = {
+    paragraphs: {
+      result: {
+        items: [
+          { spans: [{ start: 0, end: 6 }] },
+          { spans: [{ start: 6, end: 13 }] },
+        ],
+      },
+    },
+    semantic: {
+      result: {
+        items: [
+          { spans: [{ start: 2, end: 5 }] },
+          { spans: [{ start: 9, end: 12 }] },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(visualBreaks(layers, ["paragraphs", "semantic"]), [6]);
+  // 语义层开启与否不改变换行结果。
+  assert.deepEqual(visualBreaks(layers, ["paragraphs"]), [6]);
+  // 只开启语义层时不产生任何段落换行。
+  assert.deepEqual(visualBreaks(layers, ["semantic"]), []);
+});
+
+test("visual breaks ignore paragraph starts at zero and duplicate boundaries", () => {
+  const layers = {
+    paragraphs: {
+      result: {
+        items: [
+          { spans: [{ start: 0, end: 4 }] },
+          { spans: [{ start: 4, end: 8 }] },
+          { spans: [{ start: 4, end: 9 }] },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(visualBreaks(layers, ["paragraphs"]), [4]);
+  assert.deepEqual(visualBreaks({}, ["paragraphs"]), []);
+});
+
+test("semantic segments inside one paragraph are highlighted without adding a break", () => {
+  const text = "被告承认收到货款。原告主张利息。";
+  const paragraphBreaks = visualBreaks(
+    { paragraphs: { result: { items: [{ spans: [{ start: 0, end: 9 }] }] } } },
+    ["paragraphs"],
+  );
+  const segments = buildSegments(
+    text,
+    [{ itemId: "s", task: "semantic", spans: [{ start: 2, end: 5 }] }],
+    paragraphBreaks,
+  );
+  assert.equal(segments.map((segment) => segment.text).join(""), text);
+  const highlighted = segments.filter((segment) =>
+    segment.matches.some((item) => item.task === "semantic"),
+  );
+  assert.ok(highlighted.length >= 1, "语义片段仍以 mark-semantic 呈现");
+  assert.ok(
+    highlighted.every((segment) => segment.start > 0 ? !segment.breakBefore : true),
+    "语义内部边界不得产生视觉换行",
+  );
 });

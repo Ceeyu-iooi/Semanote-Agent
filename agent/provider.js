@@ -4,7 +4,12 @@ import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { hash, requireValue } from "./contract.js";
-import { systemPrompt, promptVersion, promptForTasks } from "./prompts.js";
+import {
+  systemPrompt,
+  promptVersion,
+  promptForTasks,
+  buildUserMessage,
+} from "./prompts.js";
 import { parseStrictJson } from "./json.js";
 
 export const runtimeRoot = resolve(
@@ -90,6 +95,44 @@ function privateAddress(address) {
     a >= 224
   );
 }
+/**
+ * 估算稳定前缀 token 数（仅估算，不参与计费或统计口径）。
+ * 中文按约 0.7 token/码点估算，用于说明前缀缓存的可复用长度；
+ * 真实命中以供应商返回的 usage 为准。
+ * @param {string} text system 文本
+ * @returns {number} 估算 token 数
+ */
+export function estimateStablePrefixTokens(text) {
+  return Math.floor(Array.from(text).length * 0.7);
+}
+
+/**
+ * 组装一次模型请求体（纯函数，便于测试）。字段顺序固定：
+ * system 恒定；user 为 text → sentences → semanticSegments → segmentation → tasks。
+ * @param {{id:string,model:string,jsonMode?:boolean,maxOutputTokens?:number}} config 供应商配置
+ * @param {string} text 原文块
+ * @param {string[]} tasks 任务集合
+ * @param {object} [context] 结构化上下文
+ * @returns {object} 请求体
+ */
+export function buildRequest(config, text, tasks, context = {}) {
+  const body = {
+    model: config.model,
+    messages: [
+      { role: "system", content: promptForTasks() },
+      { role: "user", content: buildUserMessage(text, tasks, context) },
+    ],
+    temperature: 0,
+    max_tokens: config.maxOutputTokens || 8192,
+    stream: false,
+  };
+  if (config.jsonMode !== false)
+    body.response_format = { type: "json_object" };
+  if (config.id === "deepseek") body.thinking = { type: "disabled" };
+  if (config.id === "aliyun") body.enable_thinking = false;
+  return body;
+}
+
 export async function generate(config, text, tasks, context = {}) {
   validateProvider(config);
   const id = randomUUID(),
@@ -112,6 +155,9 @@ export async function generate(config, text, tasks, context = {}) {
     durationMs: null,
     errorCode: null,
     promptVersion,
+    // 仅说明本次请求是否具备可复用的稳定前缀，以及估算长度（estimate，不是计费数字）。
+    cacheScope: "prefix",
+    stablePrefixTokensEstimate: estimateStablePrefixTokens(systemPrompt),
   };
   const logPath = resolve(runtimeRoot, "model-logs", id + ".json");
   await atomicJson(logPath, log);
@@ -124,29 +170,7 @@ export async function generate(config, text, tasks, context = {}) {
       "invalidEndpoint",
       "供应商地址必须解析到公开网络。",
     );
-    const body = {
-      model: config.model,
-      messages: [
-        { role: "system", content: promptForTasks(tasks, Boolean(context.segmentation), Boolean(context.sentences || context.semanticSegments)) },
-        {
-          role: "user",
-          content: JSON.stringify({
-            tasks,
-            ...(context.segmentation ? { segmentation: context.segmentation } : {}),
-            ...(context.sentences ? { sentences: context.sentences } : {}),
-            ...(context.semanticSegments ? { semanticSegments: context.semanticSegments } : {}),
-            text,
-          }),
-        },
-      ],
-      temperature: 0,
-      max_tokens: config.maxOutputTokens || 8192,
-      stream: false,
-    };
-    if (config.jsonMode !== false)
-      body.response_format = { type: "json_object" };
-    if (config.id === "deepseek") body.thinking = { type: "disabled" };
-    if (config.id === "aliyun") body.enable_thinking = false;
+    const body = buildRequest(config, text, tasks, context);
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -272,7 +296,7 @@ export function cacheIdentity(config, text) {
       config.model,
       config.jsonMode,
       config.maxOutputTokens || 8192,
-      "2.6.0", // Same validated candidate shape and grounding policy as the previous cache.
+      "2.8.0", // Same validated candidate shape and grounding policy as the previous cache.
       hash(systemPrompt),
       hash(text),
     ]),

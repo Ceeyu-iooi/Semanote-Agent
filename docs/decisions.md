@@ -1,5 +1,17 @@
 # 待决策清单
 
+## 2026-12-10 · 原文分段（paragraphs）规则
+
+用户本轮要求修复智能体「原文分段」层的错误：此前 `paragraphs(text, semantic)` 会在每个 semantic 片段起点强制断段，导致句子被切碎、出现只含空白的段落，且 `\r` 残留在段落文本里；前端又把 semantic 起点同时并入视觉换行，使问题在页面上放大。用户授权本轮修改分段算法与前端视觉分段呈现，要求位置仍为 Unicode 码点、原文无损、不改写原文，且不放宽 `contract.js` 的无损/覆盖校验。
+
+决策：`paragraphs` 的强边界只有换行（`\n`、`\r\n`、`\r` 统一视为换行）与句末标点（`。！？!?；;` 及其后的 `”’」』）】` 等收尾符号）；semantic 起点仅作弱边界，必须与强边界重合、或两侧片段分别不少于 60/20 个码点时才切分，绝不在句中切断短句。空白区段并入相邻段（文首空白并入首段、文末空白并入末段），因此不产生空段或纯空白段；首段可保留原文前导空白、末段可保留尾部换行，这是无损覆盖的必要例外，其余段落一律不以空白开头。段落文本保留分隔符（换行符归入其前的段落），保证各段 `itemText` 拼接等于原文。单段超过 800 码点时在 320–800 码点区间内回退到最近的逗号/顿号/冒号软切点，按码点推进。前端视觉换行只取 `paragraphs` 层边界（`annotationPresentation.js` 的 `visualBreaks`），semantic 层改为正文内的高亮片段，不再参与换行。
+
+影响：智能体 `paragraphs` 输出更符合"自然段"语义，前端换行不再被语义片段打断；`contract.js` 仍逐段校验 `itemText` 与原文码点一致并要求完整覆盖，校验强度未降低。验证：`node --test agent` 与 `frontend` 目录 `node --test tests` 全部通过，新增 `agent/paragraphs.test.js` 11 例与前端 3 例 visualBreaks 断言；另用原创合成司法段落直接调用 `paragraphs()` 核对无损与分段合理性。
+
+## 2026-12-10 · 部署改为 develop 触发
+
+用户要求 GitHub Actions 部署改为从最新 develop 分支更新，不再等 release 合入 main。决策：`deploy.yml` 触发分支改为 `develop`，`deploy/deploy.sh` 改为 `fetch origin develop` 并校验提交是 develop 祖先；`main` 继续作为发布基线与版本事实标签来源，release PR 不再承担部署触发。影响：集成分支的每次合并都会自动部署到 semanote.ceeyuiooi.com，服务器 checkout 改为跟踪 develop 的只读部署检出；回滚仍用上一镜像，数据库不降级。验证：本地静态检查工作流与脚本改动，真实触发需下一次合入 develop 后从 Actions 运行记录确认。
+
 ## 2026-12-10 · 服务器与多用户
 
 用户本轮明确授权服务器公网部署、semanote.ceeyuiooi.com 域名、多用户登录与任务分配、提交/验收闭环、main 更新后的 GitHub Actions 自动部署、技能资源整理、Logo 与架构图，并要求功能 PR 合入 develop。此授权取代此前“多用户仅设计”，不授权将真实语料发送给新供应商，也不替代 D10 质量和课程验收。Vue/JavaScript/Bootstrap、Java/Spring Boot、MySQL 与 Node 智能体继续沿用。协作细则见 collaboration-contract.md，部署说明见 server-deployment.md。
@@ -142,3 +154,43 @@ D01/D02/D03/D05/D06/D08/D11/D12 保留各自截止点。P03 的空输入拒绝�
 ### 本轮公开资料事故的专项处理授权
 
 2026-10-29用户明确授权：仅以force-with-lease将未合并的feature/immersive-workspace替换为逐文件核验过的安全候选，再恢复审阅。已比对main、develop及已发布标签不变；这不是今后常规强推许可。GitHub拒绝重开旧PR#6，故由同一安全分支建立PR#7。分支不再可达问题图片不代表GitHub缓存、旧PR引用或外部克隆已清除，支持请求草稿本地保留，未发送。
+
+## 2026-12-10 智能体远程前缀缓存优化（用户需求5）
+
+**背景与实测口径。** 用户要求智能体远程缓存命中率从实测 48.2% 提升到 ≥90%。口径固定为 `cachedTokens / promptTokens`，按 `backend/src/main/java/io/semanote/service/ModelLogService.java` 的 summary 计算，`cache` 为 `local` 的本地命中记录不计入分母。样本为 `profile/runtime/model-logs` 中 140 条记录里的 75 条远程成功调用：promptTokens 合计 61638、cachedTokens 合计 29696，即 48.2%。缓存块粒度由数据推得为 64 token（所有 cachedTokens 均为 64 的倍数，且集中在 0/256/512），与 DeepSeek 前缀缓存行为一致。
+
+**根因（已勘察确认）。** 旧实现有三处让前缀随任务选择变化，导致同一账号连续任务无法复用供应商前缀缓存：
+
+1. `agent/prompts.js` 的 `promptForTasks(tasks, retained, numbered)` 按所选任务过滤/替换 prompt 行（`concise.split("\n").filter(...)`，以及 `retained`/`numbered` 分支整体替换 tokens/intent/sentiment/semantic 行），system 文本随任务组合变化。
+2. `agent/provider.js` 的 user 消息把 `tasks` 放在 JSON 首位，换任务组合时 user 前缀立即不同，即使原文相同也整段 miss。
+3. `agent/agent.js` 的 `tokensPerChar = 8 + 未包含任务数*2` 使 `chunkLimit` 随任务选择变化，同一原文换任务后分块边界改变，本地 annotation-cache 与远程前缀同时失效。
+
+**决策（2.8.0）。** 三条同时实施，改动只涉及 `agent/**`：
+
+- **A. system 固定。** `promptForTasks()` 不再接收/使用任务参数，恒返回 `systemPrompt`；原按任务过滤的 schema 与 retained/numbered 分支规则合并为一段固定全文，保留全部安全、schema、接地与条件输出规则（含 posLabels/intentLabels/sentimentLabels/semanticLabels、sentenceIndex、共享 evidence 字典）。`promptVersion` 由 `2.7.0` 升为 `2.8.0`。任务选择改为只出现在 user 消息末尾。
+- **B. user 字段顺序固定为** `text → sentences → semanticSegments → segmentation → tasks`。字段名与语义不变，`tasks` 最后，因此同一原文块在不同任务组合下共享最长前缀。抽成纯函数 `buildUserMessage(text, tasks, context)`（`agent/prompts.js`）与 `buildRequest(config, text, tasks, context)`（`agent/provider.js`）以便测试。
+- **C. 分块与任务解耦。** `tokensPerChar` 固定为 `10`，`chunkLimit = min(650, max(32, floor((tokenBudget-192)/10)))` 只由 `tokenBudget` 决定；同一原文在任意任务组合下 chunk 边界完全相同。本地 `cacheIdentity` 保持不含 tasks（现为 `hash(apiKey)`+model+jsonMode+maxOutputTokens+规则版本 `2.8.0`+`hash(systemPrompt)`+`hash(chunk.text)`），命中后仍逐任务校验（POS 依赖 segmentation 词面），复用安全。
+- **D. 可观测性。** 远程调用日志新增 `cacheScope: "prefix"` 与 `stablePrefixTokensEstimate`（估算值，字段名含 Estimate，注释说明不参与计费与统计口径；真实命中仍以供应商 usage 为准）。
+- **E. 顺序。** 复核 `agent/agent.js` 的 chunk 循环为 `for (const chunk of textChunks) { ... await providerCall(...) }`，同一 job 内顺序执行，无并发打散，无需改动。
+
+**离线命中率推算（估算，非真实远程验证）。** 模型见 `agent/cache-model.mjs`，假设：中文约 0.7 token/码点；user JSON 结构开销约 35 token；供应商按 64 token 块前缀匹配，块内不足 64 的尾部不计；每个调用至少共享完整 system 前缀。固定 system 实测 2958 个码点，按 0.7 估算约 2070 token。
+
+- 单块示例（system≈2070 token、原文块≈150 token）：prompt ≈ 2070 + 0.7×214 + 35 = 2255 token，命中 ≈ floor(2070/64)×64 = 2048 token，命中率 2048/2255 ≈ **90.8%**。
+- 整批估算：用真实日志 75 条远程调用的 inputCodePoints 分布，按 `chunkLimit=650` 切块，合计命中率 ≈ **91.8%**（旧结构 system 仅约 700 token 时约 84%，与实测 48.2% 的差距来自旧实现 tasks 前置与 system 随任务变化造成的额外 miss）。
+- 敏感性：system 估算 1600 token 时约 90.8%，1400 token 时约 86.0%；即稳定前缀必须足够长才能稳过 90%。当前 2958 字符的固定 system 满足该条件。
+
+**诚实边界（未做真实远程验证）。** 以上均为离线算术推算：本轮没有向任何供应商发送请求，没有新的真实 `cachedTokens`/`promptTokens` 观测，**不能声称已在真实供应商上验证到 ≥90%**。真实命中率还受供应商侧缓存存活时间、调度、限流、是否命中 64 token 块边界、以及 `promptTokens` 中是否包含额外模板开销影响，必须用下一轮真实运行的 `profile/runtime/model-logs` 按上述口径复算。同时 `stablePrefixTokensEstimate` 是估算字段，不得当作计费数字。真实语料外发仍受 `TBD[D09]` 约束，本轮只用原创合成文本与本地日志做推算。
+
+## 2026-12-10 · 本轮圆角、表格、窄屏与图表（用户需求 2/4/6/9）
+
+用户要求圆角参照其提供的设置弹窗截图整体改小、更自然；表格改为 Notion 风格、按钮补阴影避免"塑料感"；修复窄屏排版错位；并允许引入 `Ceeyu-iooi/Lingxi-Workspace` 的图表组件形态与设置界面。决策：圆角收敛为 `--radius-xs 4 / small 6 / input 8 / medium 10 / large 14 / card 16 / pill 9999` 的阶梯，业务页、开发者页与 HTML 预览统一引用 `docs/design/tokens.css`，硬编码 18/20/22/26/32px 全部替换；新增三档极轻语义阴影 `--shadow-control(-hover/-active)`、`--shadow-card`、`--shadow-elevated`，深色主题单独重定义（黑阴影在深底不可见，改用浅色内描边）；五张数据表统一走 `dashboard-theme.css` 的 Notion 块（无外框、无斑马、sticky 弱化表头、1px 行线、hover 珍珠底、选中行主色浅底），833px 以下横向滚动而非压缩列宽；700px 与 833px 两级断点修复仪表盘标题堆叠、动作换行与侧栏收起。Lingxi-Workspace 为私有仓库、许可为 CC BY-NC 4.0，因此本轮只参考其交互形态（分段控件、环形图选中、图例与悬停、设置面板折叠），组件为 Vue 3 + 手写 SVG 的独立实现，未复制上游源码、未引入其依赖，来源与边界登记在根 `THIRD_PARTY_NOTICES.md`。
+
+影响：设计语言保持"浅灰紫外壳 + 白画布 + 深紫操作 + 青绿强调"不变，只调整几何与层次；`docs/design/README.md` 顶部新增本轮规范段落，`CHANGELOG.md` 同步。验证：`npm run build` 通过（CSS 397.04 kB、JS 277.14 kB），`node --test` 前端 37 项、全量 93 项通过；真实浏览器逐屏验收（粘顶表头、深色对比度、窄屏滚动）仍需在部署后人工确认。
+
+## 2026-12-10 · 开发者中心改为同源内嵌（用户需求 7）
+
+用户指出设计规范页只显示"打开预览"按钮、需跳转才能看到内容，要求直接呈现。根因：`DeveloperCenter.vue` 在 `sessionUser.authEnabled` 为真（服务器模式）时走 `ReferenceLauncher` 新标签跳转，本地模式才内嵌 iframe。决策：删除 `ReferenceLauncher.vue` 与 `ArchitectureExplorer` 的 `standalone` 分支，两种模式都同源 iframe 内嵌；`deploy/nginx.conf.example` 的 `X-Frame-Options` 改为 `SAMEORIGIN` 以允许同源框架。影响：不再有新标签跳转路径，服务器模式下也要能直接看到预览；跨域内嵌仍被拒绝，因为预览与主站同源部署。验证：前端构建与测试通过；真实服务器模式下 iframe 显示需部署后确认。
+
+## 2026-12-10 · 文本库导入与列表性能（用户需求 8）
+
+用户反馈 admin 导入大量文本库后页面响应极慢。勘察发现列表与统计接口对每条文档回表读取全文、SQL 无覆盖索引，导入后一次列表请求放大成数千次全表扫描。决策：新增 `data/DocumentQueries.java`、`data/SchemaIndexes.java`、`data/SnapshotMetricsStore.java` 与 `service/DocumentQuery.java`、`service/ShortTtlCache.java`；`schema.sql` 增加派生计数表与任务/文档组合索引；列表查询改为覆盖索引直接取 `textLength`/`preview` 而不取全文（90 码点预览由 SQL 侧截断），统计指标走短 TTL 缓存并在导入/保存后失效；`application.properties` 调整连接池与批处理参数。影响：接口返回字段与前端契约不变，只是数据来源从全量回表改为索引与缓存；缓存 TTL 很短，接受"刚导入后统计最多滞后一个 TTL"的取舍。验证：`javac` 全量编译通过，JUnit 16 项全部通过（含新增查询与缓存用例）；真实千级文本库的响应时间需要在部署后用实际数据测量，本轮没有伪造性能数字。

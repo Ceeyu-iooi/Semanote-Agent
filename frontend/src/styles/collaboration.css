@@ -18,11 +18,11 @@
 .task-actions label { display: grid; gap: 4px; }
 .task-review-note { margin: 8px 0 0; max-width: 32ch; overflow-wrap: anywhere; }
 .collaboration-view .table { min-width: 800px; }
+/* 表格外观（无外框、浅行线、粘顶表头、悬停底色）集中在 dashboard-theme.css
+   的 Notion 表格块；这里只声明协作表独有的列宽与换行约束，避免在两处
+   各自定义边框和底色。 */
 .collaboration-view .table th:first-child, .collaboration-view .table td:first-child { min-width: 200px; }
 .collaboration-view .table td:nth-child(2), .collaboration-view .table td:nth-child(3) { min-width: 128px; overflow-wrap: anywhere; }
 .collaboration-view .table th:nth-child(4), .collaboration-view .table td:nth-child(4) { white-space: nowrap; }
 .task-history li { margin: 12px 0; }
-.reference-launcher { display: grid; align-content: start; justify-items: start; gap: 24px; padding: 32px; }
-.reference-launcher h1 { font-size: 32px; font-weight: 500; margin: 0; }
-.reference-modules { display: flex; flex-wrap: wrap; gap: 12px; }
 @media (max-width: 833px) { .collaboration-forms { grid-template-columns: 1fr; } .navigation-utilities button { min-height: 44px; min-width: 44px; } }

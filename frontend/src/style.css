@@ -48,8 +48,9 @@ button {
     background-color var(--motion-fast),
     color var(--motion-fast);
 }
-button:active:not(:disabled),
-.btn:active {
+/* 普通图标按钮沿用整体缩放的按压反馈；.btn 排除在外，因为它的按压语言
+   已经统一为“阴影变浅 + 位移归零”，两套 transform 同时命中会互相覆盖。 */
+button:active:not(:disabled):not(.btn) {
   transform: scale(0.95);
 }
 h1,
@@ -108,9 +109,16 @@ b {
   --bs-btn-font-size: 14px;
   --bs-btn-padding-x: 22px;
   --bs-btn-padding-y: 11px;
-  --bs-btn-border-radius: var(--radius-pill);
+  --bs-btn-border-radius: var(--radius-medium);
   min-height: 44px;
-  box-shadow: none !important;
+  /* 静态态用极轻的双层阴影把按钮从底面上分离出来。之前强制 none 看似“干净”，
+     但扁平的实心块同页面共用一层，视觉上像塑料贴纸；1px 描边阴影 + 2px 投影
+     只负责分层，不制造装饰。 */
+  box-shadow: var(--shadow-control) !important;
+  transition:
+    box-shadow 140ms var(--motion-ease),
+    transform 140ms var(--motion-ease),
+    background-color 140ms var(--motion-ease);
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -126,6 +134,11 @@ b {
   --bs-btn-active-border-color: var(--color-primary);
   --bs-btn-disabled-bg: var(--color-primary);
   --bs-btn-disabled-border-color: var(--color-primary);
+  /* 主按钮是同屏唯一的强意图入口，阴影可以比次级按钮重一档；层级靠阴影
+     强度而非发光区分，否则深色底上会出现彩色光斑。 */
+  box-shadow:
+    0 1px 2px rgba(33, 29, 56, 0.12),
+    0 4px 10px rgba(33, 29, 56, 0.1) !important;
 }
 .btn-outline-primary {
   --bs-btn-color: var(--color-primary);
@@ -136,7 +149,59 @@ b {
   --bs-btn-active-bg: var(--color-selection);
   --bs-btn-active-color: var(--color-primary);
   --bs-btn-active-border-color: var(--color-primary);
+  /* 次级动作本来就该看起来贴得近一些，只保留 1px 描边阴影。 */
+  box-shadow: inset 0 0 0 1px rgba(33, 29, 56, 0.04) !important;
 }
+/* Hover 只抬 1px：位移描述“可按”而不模拟物理漂浮；:active 立刻落回原位，
+   让按压有确定反馈。阴影的分级（静态/悬停/按下）因此承担了全部层级语言。 */
+.btn:hover,
+.btn:focus-visible {
+  box-shadow: var(--shadow-control-hover) !important;
+  transform: translateY(-1px);
+}
+.btn:not(.btn-primary):not(:disabled):not(.disabled):hover,
+.btn:not(.btn-primary):not(:disabled):not(.disabled):focus-visible {
+  box-shadow:
+    inset 0 0 0 1px rgba(33, 29, 56, 0.06),
+    0 2px 5px rgba(33, 29, 56, 0.08) !important;
+}
+.btn-primary:hover,
+.btn-primary:focus-visible {
+  box-shadow:
+    0 2px 4px rgba(33, 29, 56, 0.14),
+    0 8px 18px rgba(33, 29, 56, 0.14) !important;
+}
+.btn:active,
+.btn.active,
+.btn.show {
+  box-shadow: var(--shadow-control-active) !important;
+  transform: translateY(0);
+}
+.btn:disabled,
+.btn.disabled {
+  box-shadow: none !important;
+  transform: none;
+}
+/* 减少动效时保留阴影层级（信息量），只取消位移（运动量）。 */
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: box-shadow 140ms linear;
+  }
+  .btn:hover,
+  .btn:focus-visible,
+  .btn:active {
+    transform: none;
+  }
+}
+:root[data-motion="reduced"] .btn {
+  transition: box-shadow 140ms linear;
+}
+:root[data-motion="reduced"] .btn:hover,
+:root[data-motion="reduced"] .btn:focus-visible,
+:root[data-motion="reduced"] .btn:active {
+  transform: none;
+}
+
 .text-action {
   background: none;
   border: 0;
@@ -165,7 +230,7 @@ b {
   background: transparent;
   border: 0;
   color: var(--color-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
   min-height: 44px;
   padding: 8px 12px;
   font-size: 14px;
@@ -184,11 +249,13 @@ b {
   color: var(--color-ink);
   background-color: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   font-size: 14px;
   min-height: 44px;
   padding: 10px 12px;
-  box-shadow: none !important;
+  /* 输入框用内阴影而不是外阴影：外投影会把输入区“抬起来”，与它承载
+     文字的关系相反；1px 内阴影只说明“这里是凹进去的书写槽”。 */
+  box-shadow: var(--shadow-inset-control) !important;
 }
 .form-control:focus,
 .form-select:focus {
@@ -228,7 +295,7 @@ b {
   width: 24px;
   height: 26px;
   border: 1px solid var(--color-chip);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   font-size: 19px;
 }
 .global-caption {
@@ -281,7 +348,10 @@ b {
 .surface {
   border: 1px solid var(--color-border);
   background: var(--color-canvas);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
+  /* 卡片用第二级阴影：柔和的双层投影让面板“浮在页面上”，与按钮的
+     1px 描边阴影形成清晰层级，避免所有元素同深度。 */
+  box-shadow: var(--shadow-card);
   overflow: hidden;
   min-width: 0;
 }
@@ -289,7 +359,7 @@ b {
   font-size: 11px;
   padding: 4px 9px;
   border: 1px solid var(--color-border);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   color: var(--color-muted);
   line-height: 1.3;
@@ -308,7 +378,7 @@ b {
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
   border-left: 3px solid var(--color-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
   margin-bottom: 17px;
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -376,12 +446,12 @@ b {
   gap: 4px;
   padding: 4px;
   background: var(--color-page);
-  border-radius: 9999px;
+  border-radius: var(--radius-medium);
 }
 .segmented-control button {
   background: transparent;
   border: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-medium);
   padding: 8px 17px;
   font-size: 14px;
   color: var(--color-muted);
@@ -407,7 +477,7 @@ b {
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--color-border);
-  border-radius: 9999px;
+  border-radius: var(--radius-input);
   font-size: 14px;
   color: var(--color-muted);
 }
@@ -449,7 +519,7 @@ b {
   width: 40px;
   height: 48px;
   background: var(--color-page);
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   flex-shrink: 0;
 }
 .document-main {
@@ -581,7 +651,7 @@ b {
 .editor-surface {
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   min-width: 0;
   overflow: clip;
 }
@@ -609,7 +679,7 @@ b {
   min-height: 36px;
   padding: 4px 8px;
   color: var(--color-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   max-width: 150px;
 }
 .editor-toolbar select:hover {
@@ -639,7 +709,7 @@ b {
   font-size: 12px;
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   padding: 6px 10px;
   min-height: 36px;
   color: var(--color-muted);
@@ -666,7 +736,7 @@ b {
 .layer-toggle.ner .layer-sample {
   background: var(--annotation-person-bg);
   color: var(--annotation-person);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 2px;
 }
 .document-page {
@@ -694,7 +764,7 @@ b {
     background-color 160ms,
     color 160ms;
   position: relative;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .annotation-canvas .has-annotation {
   cursor: pointer;
@@ -836,7 +906,7 @@ b {
   min-width: 0;
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   position: sticky;
   top: 65px;
@@ -919,7 +989,7 @@ b {
   font-size: 9px;
   padding: 3px 5px;
   border: 1px solid var(--color-border);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
   color: var(--color-muted);
 }
@@ -958,7 +1028,7 @@ b {
 .annotation-item-detail > span {
   padding: 3px 6px;
   background: var(--color-page);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 .annotation-item-detail .form-select {
   font-size: 12px;
@@ -1036,7 +1106,7 @@ b {
 }
 .inference-progress {
   padding: 17px 24px;
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--color-dark);
   color: var(--color-on-dark);
   margin-bottom: 17px;
@@ -1147,9 +1217,12 @@ b {
 .workspace-dialog {
   padding: 0;
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--color-canvas);
   color: var(--color-ink);
+  /* 弹层用第三级阴影：它必须明显高于页面内容，否则 backdrop 模糊与阴影
+     两套深度语言会互相打架。 */
+  box-shadow: var(--shadow-elevated);
   width: min(660px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   margin: auto;
@@ -1217,14 +1290,14 @@ b {
   gap: 12px;
   padding: 17px;
   background: var(--color-page);
-  border-radius: 11px;
+  border-radius: var(--radius-large);
   font-size: 14px;
 }
 .consent-panel {
   padding: 17px;
   margin-top: 24px;
   background: var(--color-page);
-  border-radius: 11px;
+  border-radius: var(--radius-large);
   font-size: 14px;
 }
 .consent-panel > strong {
@@ -1261,7 +1334,7 @@ b {
   height: 24px;
   background: var(--color-chip);
   border: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   position: relative;
   cursor: pointer;
   transition: background-color 160ms;
@@ -1293,7 +1366,7 @@ b {
   padding: 24px;
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1333,7 +1406,7 @@ b {
   width: 100%;
   background: transparent;
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--radius-input);
 }
 .bar-row:hover,
 .bar-row:focus-visible {
@@ -1347,14 +1420,14 @@ b {
 .bar-track {
   height: 8px;
   background: var(--color-page);
-  border-radius: 9999px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 .bar-track > span {
   display: block;
   height: 100%;
   background: var(--color-primary);
-  border-radius: 9999px;
+  border-radius: var(--radius-xs);
 }
 .bar-row strong {
   text-align: right;
@@ -1430,7 +1503,7 @@ b {
   padding: 8px;
   background: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   width: 100%;
   text-align: left;
   font-size: 12px;
@@ -1544,7 +1617,7 @@ b {
   text-align: left;
   min-height: 80px;
   color: var(--color-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
 }
 .commit-row.selected {
   background: var(--color-selection);
@@ -1609,7 +1682,7 @@ b {
   height: 30px;
   border-top: 1px solid var(--color-muted);
   border-right: 1px solid var(--color-muted);
-  border-radius: 0 8px 0 0;
+  border-radius: 0 var(--radius-input) 0 0;
 }
 .commit-rail .merge-dot {
   position: absolute;
@@ -1896,7 +1969,7 @@ b {
     font-size: 10px;
   }
   .library-surface {
-    border-radius: 18px;
+    border-radius: var(--radius-card);
   }
   .panel-toolbar {
     align-items: stretch;
@@ -1990,7 +2063,7 @@ b {
   }
   .editor-surface,
   .annotation-inspector {
-    border-radius: 11px;
+    border-radius: var(--radius-large);
   }
   .editor-toolbar {
     gap: 4px;
@@ -2061,7 +2134,7 @@ b {
   }
   .inference-progress {
     padding: 17px;
-    border-radius: 11px;
+    border-radius: var(--radius-large);
   }
   .stage-list {
     gap: 12px;
@@ -2133,7 +2206,7 @@ b {
   .workspace-dialog {
     max-height: calc(100dvh - 24px);
     width: calc(100vw - 24px);
-    border-radius: 18px;
+    border-radius: var(--radius-card);
   }
   .workspace-dialog form {
     max-height: calc(100dvh - 24px);
@@ -2574,7 +2647,7 @@ b {
 }
 .graph-card {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-medium);
+  border-radius: var(--radius-large);
   background: var(--color-pearl);
   padding: 17px;
   text-align: left;
@@ -2661,7 +2734,7 @@ b {
   width: 100%;
   border: 0;
   background: var(--color-page);
-  border-radius: 8px;
+  border-radius: var(--radius-input);
   padding: 12px 17px;
   color: var(--color-secondary);
   font-size: 12px;
@@ -2783,21 +2856,20 @@ b {
   overflow: auto;
 }
 .log-table {
-  border-collapse: collapse;
+  /* 边框模型、字号与行线由 dashboard-theme.css 的 Notion 表格块统一给出
+     （那里用 separate 才能让粘顶表头把 1px 底边一起停住），这里只保留
+     日志表必须的最小宽度。 */
   width: 100%;
-  font-size: 12px;
   min-width: 820px;
 }
 .log-table th {
-  font-weight: 600;
-  color: var(--color-muted);
-  background: var(--color-pearl);
   white-space: nowrap;
 }
 .log-table th,
 .log-table td {
-  padding: 14px 17px;
-  border-bottom: 1px solid var(--color-divider);
+  /* 单元格内边距、行线、粘顶表头与悬停由 dashboard-theme.css 的
+     Notion 表格共享块统一负责，这里只保留日志表的既有排版约束，
+     避免两套规则互相覆盖。 */
   vertical-align: top;
 }
 .log-table td small {
@@ -2860,7 +2932,7 @@ b {
   margin: 0 8px;
   flex-shrink: 0;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: var(--radius-large);
   background: var(--color-canvas);
   text-align: left;
   padding: 17px;
@@ -2899,7 +2971,7 @@ b {
   direction: ltr;
   appearance: none;
   height: 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(
     to right,
     var(--color-primary) 0 var(--range-fill),

@@ -4,8 +4,6 @@ import GitTimeline from "./GitTimeline.vue";
 import ModelLogs from "./ModelLogs.vue";
 import ArchitectureExplorer from "./ArchitectureExplorer.vue";
 import ThemeToggle from "./ThemeToggle.vue";
-import ReferenceLauncher from "./ReferenceLauncher.vue";
-import { sessionUser } from "../session.js";
 import logo from "../assets/semanote-logo.png";
 import { useNavIndicator } from "../useNavIndicator.js";
 const selected = ref(
@@ -127,9 +125,8 @@ function choose(id) {
             )
           "
           :view="current"
-          :standalone="sessionUser?.authEnabled === true"
           @navigate="choose"
-        /><ReferenceLauncher v-else-if="sessionUser?.authEnabled" :view="current" /><iframe
+        /><iframe
           v-else
           ref="designFrame"
           @load="syncFrameMotion"
