@@ -1403,7 +1403,7 @@ function nextPage(delta) {
     <div class="app-layout">
       <main class="main-content" :class="{ 'workspace-content': page === 'workspace' }">
       <Transition name="page" mode="out-in" appear><div :key="page" class="page-content">
-          <CollaborationView v-if="page === 'collaboration'" :documents="documents" @open-document="id => openDocument(id)" @open-snapshot="openSubmittedSnapshot" />
+          <CollaborationView v-if="page === 'collaboration'" :documents="documents" @open-document="id => openDocument(id)" @open-snapshot="openSubmittedSnapshot" @manage-documents="navigate('library')" />
         <div v-if="loadError" role="alert" class="feedback error-feedback">
           <span>{{ loadError }}</span
           ><button class="text-action" @click="refresh">重新连接</button>

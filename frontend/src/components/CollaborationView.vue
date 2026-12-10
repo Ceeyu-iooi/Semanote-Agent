@@ -3,12 +3,14 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
 const props = defineProps({ documents: { type: Array, default: () => [] } });
-const emit = defineEmits(["open-document", "open-snapshot"]);
+const emit = defineEmits(["open-document", "open-snapshot", "manage-documents"]);
 const assignments = ref([]), users = ref([]), error = ref(""), notice = ref(""), loading = ref(true), busy = ref(false), events = ref([]), selected = ref(null);
 const account = reactive({ username: "", password: "", role: "annotator" });
 const allocation = reactive({ documentId: "", assigneeId: "", reviewerId: "" });
 const notes = reactive({});
+const management = ref('');
 const admin = computed(() => sessionUser.value?.role === "admin");
+const availableDocuments = computed(() => props.documents.filter(document => !document.archived && !assignments.value.some(task => task.documentId === document.id)));
 const states = { assigned: "待标注", submitted: "待验收", returned: "已退回", accepted: "已通过" };
 const roles = { admin: "管理员", annotator: "标注员", reviewer: "验收员" };
 async function load() {
@@ -40,16 +42,23 @@ onMounted(load);
     <header class="section-header"><div><h1>协作任务</h1><p>{{ sessionUser.username }} · {{ roles[sessionUser.role] }}</p></div><button class="btn btn-outline-secondary" :disabled="loading || busy" @click="load">刷新</button></header>
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
     <p v-if="notice" role="status" class="feedback">{{ notice }}</p>
+    <div v-if="admin" class="task-actions">
+      <button class="btn btn-primary" :aria-expanded="management === 'assign'" @click="management = management === 'assign' ? '' : 'assign'">分配文本</button>
+      <button class="btn btn-outline-secondary" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>
+    </div>
     <div v-if="admin" class="collaboration-forms">
-      <form @submit.prevent="allocate"><h2>分配文本</h2>
-        <label>文本<select v-model="allocation.documentId" required class="form-select"><option value="" disabled>选择文本</option><option v-for="item in props.documents.filter(d => !d.archived)" :key="item.id" :value="item.id">{{ item.title }}</option></select></label>
+      <form v-if="management === 'assign'" @submit.prevent="allocate"><h2>分配文本</h2>
+        <p v-if="!availableDocuments.length">暂无可分配文本。<button type="button" class="text-action" @click="emit('manage-documents')">前往文本库新建或导入</button></p>
+        <label>文本<select v-model="allocation.documentId" required class="form-select" :disabled="!availableDocuments.length"><option value="" disabled>选择文本</option><option v-for="item in availableDocuments" :key="item.id" :value="item.id">{{ item.title }}</option></select></label>
         <label>标注员<select v-model="allocation.assigneeId" required class="form-select"><option value="" disabled>选择标注员</option><option v-for="user in users.filter(u => ['admin','annotator'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
         <label>验收员<select v-model="allocation.reviewerId" required class="form-select"><option value="" disabled>选择验收员</option><option v-for="user in users.filter(u => ['admin','reviewer'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
-        <button class="btn btn-primary" :disabled="busy">分配任务</button>
+        <button class="btn btn-primary" :disabled="busy || !availableDocuments.length || !allocation.documentId || !allocation.assigneeId || !allocation.reviewerId">分配任务</button>
       </form>
-      <form @submit.prevent="createAccount"><h2>添加成员</h2>
-        <label>账号<input v-model="account.username" required minlength="3" maxlength="64" class="form-control" autocomplete="off" /></label>
-        <label>初始密码<input v-model="account.password" type="password" required minlength="12" maxlength="256" class="form-control" autocomplete="new-password" /></label>
+      <form v-if="management === 'member'" @submit.prevent="createAccount"><h2>添加成员</h2>
+        <label>账号<input v-model="account.username" required minlength="3" maxlength="64" class="form-control" autocomplete="off" aria-describedby="account-rule" /></label>
+        <p id="account-rule" class="muted">3–64 位英文、数字或 ._-</p>
+        <label>初始密码<input v-model="account.password" type="password" required minlength="12" maxlength="256" class="form-control" autocomplete="new-password" aria-describedby="password-rule" /></label>
+        <p id="password-rule" class="muted">至少 12 个字符</p>
         <label>角色<select v-model="account.role" class="form-select"><option value="annotator">标注员</option><option value="reviewer">验收员</option><option value="admin">管理员</option></select></label>
         <button class="btn btn-outline-secondary" :disabled="busy">创建成员</button>
       </form>
@@ -67,6 +76,6 @@ onMounted(load);
         <button class="text-action" :disabled="busy" @click="history(task)">记录</button>
       </div></td></tr>
     </tbody></table></div>
-    <section v-if="selected" class="task-history"><h2>{{ selected.title }} · 流转记录</h2><p v-if="!events.length">尚无提交或验收记录</p><ol><li v-for="event in events" :key="event.id">{{ event.username }} · {{ states[event.toState] }} · {{ new Date(event.createdAt).toLocaleString() }}<p v-if="event.note">{{ event.note }}</p></li></ol></section>
+    <section v-if="selected" class="task-history"><h2>{{ selected.title }} · 流转记录</h2><button class="text-action" @click="selected = null">关闭记录</button><p v-if="!events.length">尚无提交或验收记录</p><ol><li v-for="event in events" :key="event.id">{{ event.username }} · {{ states[event.toState] }} · {{ new Date(event.createdAt).toLocaleString() }}<p v-if="event.note">{{ event.note }}</p></li></ol></section>
   </section>
 </template>
