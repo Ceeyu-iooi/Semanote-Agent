@@ -10,6 +10,7 @@ const entries = [
   ["oil-frontend",resolve(agents,"oil-frontend")], ["ui-ux-pro-max",resolve(agents,"ui-ux-pro-max")],
   ["unslop",resolve(agents,"unslop")], ["grill-me",resolve(agents,"grill-me")],
   ["ego-browser",resolve(agents,"ego-browser")],
+  ["webapp-testing",resolve(agents,"webapp-testing")],
   ["1panel-skills",resolve(codex,"skills/1panel-skills")],
   ["git-repo-beginner-guide",resolve(codex,"skills/git-repo-beginner-guide")],
   ["impeccable",resolve(codex,"skills/impeccable")],

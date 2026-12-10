@@ -34,6 +34,7 @@ services:
       SEMANOTE_BOOTSTRAP_PASSWORD: ${SEMANOTE_BOOTSTRAP_PASSWORD:?required}
       SEMANOTE_PUBLIC_ORIGIN: https://semanote.ceeyuiooi.com
       SEMANOTE_JOB_WORKERS: 2
+      SEMANOTE_DB_POOL_SIZE: 8
     volumes:
       - ../../runtime:/app/profile
       - ../.git:/app/.git:ro

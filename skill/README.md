@@ -1,13 +1,13 @@
 # 协作技能与工具
 
-本目录收录本轮明确调用、用户指定或可由项目资料核实的 23 个技能包，资源摘要见 [manifest.json](manifest.json)。它是项目级资源目录；Codex 自动发现目录仍为用户安装目录。协作者可先读各包 `SKILL.md`，按自己的 Agent 安装方式引用。`tools/vendor-skills.mjs` 只从列出的安装位置更新文本与源码，不扫描账号配置、语料或凭据。
+本目录收录本轮明确调用、用户指定或可由项目资料核实的 24 个技能包，资源摘要见 [manifest.json](manifest.json)。它是项目级资源目录；Codex 自动发现目录仍为用户安装目录。协作者可先读各包 `SKILL.md`，按自己的 Agent 安装方式引用。`tools/vendor-skills.mjs` 只从列出的安装位置更新文本与源码，不扫描账号配置、语料或凭据。
 
 | 用途 | 技能 |
 | --- | --- |
 | 需求与表达 | vibehub、oil-tone、grill-me |
 | 前端工程与审美 | oil-frontend、ui-ux-pro-max、impeccable、unslop |
 | 服务器、域名与 Git | 1panel-skills、cloudflare、git-repo-beginner-guide |
-| 浏览器、图像与架构 | ego-browser、imagegen、archify、visualize |
+| 浏览器、图像与架构 | ego-browser、webapp-testing、imagegen、archify、visualize |
 | 安装 | skill-installer |
 | BugHunter 检查 | hunt-springboot、hunt-idor、hunt-session、hunt-race-condition、hunt-llm-ai、hunt-cicd、triage-validation、evidence-hygiene |
 

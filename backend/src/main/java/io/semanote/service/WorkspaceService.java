@@ -31,6 +31,10 @@ public class WorkspaceService {
     }
 
     public static String identity() { return UUID.randomUUID().toString(); }
+    public void checkDatabase() {
+        try { repository.jdbc().queryForObject("SELECT 1", Integer.class); }
+        catch (org.springframework.dao.DataAccessException failure) { throw new ApiFailure(503,"databaseUnavailable","数据库暂不可用。"); }
+    }
     public static String now() { return Instant.now().toString(); }
     public static String requiredText(JsonNode body, String field) {
         if (!body.path(field).isTextual()) throw new ApiFailure(400, "invalidField", "缺少有效字段：" + field);

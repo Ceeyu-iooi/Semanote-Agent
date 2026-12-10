@@ -5,9 +5,10 @@ RUN npm ci --prefix frontend --no-audit --no-fund
 COPY frontend frontend
 COPY docs docs
 COPY tools tools
+COPY agent agent
 COPY README.md CHANGELOG.md LICENSE ./
 COPY assets/readme assets/readme
-RUN npm --prefix frontend run build && node tools/sync-reference.mjs
+RUN node --test agent/*.test.js tools/tests/*.test.mjs && npm --prefix frontend run build && node tools/sync-reference.mjs
 
 FROM maven:3.9-eclipse-temurin-21 AS backend
 WORKDIR /src
