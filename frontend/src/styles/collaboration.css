@@ -22,4 +22,7 @@
 .collaboration-view .table td:nth-child(2), .collaboration-view .table td:nth-child(3) { min-width: 128px; overflow-wrap: anywhere; }
 .collaboration-view .table th:nth-child(4), .collaboration-view .table td:nth-child(4) { white-space: nowrap; }
 .task-history li { margin: 12px 0; }
+.reference-launcher { display: grid; align-content: start; justify-items: start; gap: 24px; padding: 32px; }
+.reference-launcher h1 { font-size: 32px; font-weight: 500; margin: 0; }
+.reference-modules { display: flex; flex-wrap: wrap; gap: 12px; }
 @media (max-width: 833px) { .collaboration-forms { grid-template-columns: 1fr; } .navigation-utilities button { min-height: 44px; min-width: 44px; } }

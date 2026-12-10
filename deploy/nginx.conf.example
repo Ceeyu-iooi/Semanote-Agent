@@ -11,7 +11,7 @@ server {
     ssl_certificate_key /www/sites/semanote/tls/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options SAMEORIGIN always;
+    add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     client_max_body_size 65m;
     location / {

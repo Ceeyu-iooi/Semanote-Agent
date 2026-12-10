@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from "vue";
-const props = defineProps({ view: Object });
+import ReferenceLauncher from "./ReferenceLauncher.vue";
+const props = defineProps({ view: Object, standalone: Boolean });
 const emit = defineEmits(["navigate"]);
 const frame = ref(null);
 function syncTheme() { const doc = frame.value?.contentDocument; const theme = document.documentElement.dataset.theme || 'light'; if (doc?.documentElement.dataset.theme !== theme) doc?.getElementById('btn-theme')?.click(); }
@@ -62,7 +63,12 @@ function connect() {
           : "独立框架 · 可缩放与查看源码"
       }}</span>
     </div>
-    <Transition name="architecture-zoom" mode="out-in"
+    <ReferenceLauncher v-if="standalone" :view="view">
+      <nav v-if="view.id === 'system'" class="reference-modules" aria-label="模块架构">
+        <button v-for="(name, id) in names" :key="id" class="btn btn-outline-secondary" @click="emit('navigate', id)">{{ name }}</button>
+      </nav>
+    </ReferenceLauncher>
+    <Transition v-else name="architecture-zoom" mode="out-in"
       ><iframe
         ref="frame"
         :key="view.id"
