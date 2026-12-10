@@ -26,9 +26,13 @@
 
 GitHub Actions 工作流在 `develop` 更新时触发，并串行执行部署：集成分支的每次合并都会自动构建并发布到服务器。`main` 仍是发布基线，release PR 只做版本事实记录，不再承担部署触发；需要固定版本时用 `workflow_dispatch` 手动指定提交。
 
-仓库 Secret 为 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_KEY`、`DEPLOY_KNOWN_HOSTS`。连接器不提供 Secret 写入接口，本轮使用已登录的 GitHub 设置页写入，并核对四项名称。部署 SSH 公钥在服务器设置为只能执行固定部署入口，禁用转发和交互终端；不复用登录密码。主机密钥固定后再连接，不关闭主机校验。
+仓库 Secret 为 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_KEY`、`DEPLOY_KNOWN_HOSTS`。连接器不提供 Secret 写入接口，本轮使用已登录的 GitHub 设置页写入，并核对四项名称。部署 SSH 公钥在服务器设置为只能执行固定部署入口（`/opt/semanote/actions-entry.sh` 的 `command=` 强制命令，只接受 `/opt/semanote/source/deploy/deploy.sh <40 位 SHA>`），禁用转发和交互终端；不复用登录密码。主机密钥固定后再连接，不关闭主机校验。
 
 `deploy/deploy.sh` 获取 `origin/develop`，核验提交是 develop 祖先、干净检出及互斥锁；先构建和测试，再备份数据库，启动新镜像并检查健康。失败时切回上一应用镜像；数据库不自动降级或删除新增表。备份恢复须先停写、核对目标和新数据，不能把代码回滚当作数据恢复。
+
+切换部署分支时存在一次引导依赖：脚本由服务器检出自身的副本执行，而强制命令只放行那个固定路径，所以从 main 切到 develop 前必须先让磁盘上的脚本变成 develop 版本——在服务器用管理员通道执行 `cd /opt/semanote/source && git fetch origin develop && git checkout -B develop origin/develop`，之后 Actions 触发的自动部署才会通过祖先校验。不要再尝试把脚本通过 `ssh "bash -s"` 内联下发，强制命令会拒绝并输出 `This key only deploys a main revision`。
+
+`deploy/nginx.conf.example` 只是样例，线上反代由 1Panel 管理，站点配置为 `/opt/1panel/www/conf.d/semanote.conf`，不随代码发布。为允许开发者中心同源内嵌，本轮把该文件的 `X-Frame-Options` 从 `DENY` 改为 `SAMEORIGIN`（改前备份 `semanote.conf.bak-20261210`），`docker exec <openresty 容器> nginx -t` 通过后 `nginx -s reload`。修改该文件需要管理员通道，不在 Actions 权限范围内。
 
 首次部署及后续运维凭据保存在本地受忽略资料中，不放入本文件。管理员使用页面「协作任务」创建其他成员。当前没有自助注册、邮件找回密码或组织隔离。
 
