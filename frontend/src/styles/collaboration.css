@@ -4,6 +4,7 @@
 .session-form p { margin: 0; }
 .session-form label { margin-bottom: -8px; }
 .session-form .btn { margin-top: 8px; }
+[data-theme="dark"] .product-monogram, [data-theme="dark"] .session-form > img { filter: brightness(0) invert(1); }
 .collaboration-view { display: grid; gap: 24px; }
 .collaboration-view .section-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .collaboration-view .section-header h1 { margin: 0 0 8px; font-size: 32px; font-weight: 500; }
@@ -16,5 +17,9 @@
 .task-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .task-actions label { display: grid; gap: 4px; }
 .task-review-note { margin: 8px 0 0; max-width: 32ch; overflow-wrap: anywhere; }
+.collaboration-view .table { min-width: 800px; }
+.collaboration-view .table th:first-child, .collaboration-view .table td:first-child { min-width: 200px; }
+.collaboration-view .table td:nth-child(2), .collaboration-view .table td:nth-child(3) { min-width: 128px; overflow-wrap: anywhere; }
+.collaboration-view .table th:nth-child(4), .collaboration-view .table td:nth-child(4) { white-space: nowrap; }
 .task-history li { margin: 12px 0; }
 @media (max-width: 833px) { .collaboration-forms { grid-template-columns: 1fr; } .navigation-utilities button { min-height: 44px; min-width: 44px; } }
