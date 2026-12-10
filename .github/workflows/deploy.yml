@@ -14,15 +14,6 @@ jobs:
     timeout-minutes: 20
     environment: production
     steps:
-      # The deployment script lives in the repository, but the server checkout can only run the
-      # copy it already has. Sending this revision's script over stdin means the workflow always
-      # executes the version it was built with, which is also how the checkout moves from an old
-      # deploy branch to a new one (bootstrap) without a manual edit on the host.
-      - name: Check out deployment script
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: deploy
-          sparse-checkout-cone-mode: false
       - name: Deploy verified develop revision
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -37,5 +28,4 @@ jobs:
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s -- '$REVISION'" < deploy/deploy.sh
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" /opt/semanote/source/deploy/deploy.sh "$REVISION"
