@@ -4,10 +4,10 @@ set -euo pipefail
 cd /opt/semanote/source
 exec 9>/opt/semanote/deploy.lock
 flock -n 9 || { echo 'Another deployment is running'; exit 1; }
-revision="${1:?Expected main commit SHA}"
+revision="${1:?Expected develop commit SHA}"
 [[ "$revision" =~ ^[a-f0-9]{40}$ ]] || exit 2
-timeout 120 git fetch origin main
-git merge-base --is-ancestor "$revision" origin/main
+timeout 120 git fetch origin develop
+git merge-base --is-ancestor "$revision" origin/develop
 [[ -z "$(git status --porcelain)" ]] || { echo 'Deployment checkout is dirty'; exit 3; }
 git checkout --detach "$revision"
 if [[ ! -d /opt/semanote/runtime ]]; then install -d -o 10001 -g 10001 -m 700 /opt/semanote/runtime; fi

@@ -126,25 +126,132 @@ function expandNer(raw, text) {
       return true;
     });
 }
-function paragraphs(text, semantic = []) {
-  const chars = Array.from(text),
-    boundaries = new Set([0, chars.length]);
-  for (let i = 0; i < chars.length; i++)
-    if (chars[i] === "\n") boundaries.add(i + 1);
-  for (const item of semantic) {
-    boundaries.add(item.spans[0].start);
+/** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
+export const paragraphSoftLimit = 800;
+/** 语义弱边界左侧至少保留的码点数：不足说明本句尚未说完，不能断段。 */
+export const paragraphSemanticMinLeft = 60;
+/** 语义弱边界右侧至少保留的码点数：避免切出过短尾段。 */
+export const paragraphSemanticMinRight = 20;
+const sentenceEnd = /[。！？!?；;]/u;
+const sentenceCloser = /[”’」』）】》〉〕］"']/u;
+const softSplitMark = /[，、：,:]/u;
+
+function lowerBound(points, value) {
+  let low = 0,
+    high = points.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (points[middle] < value) low = middle + 1;
+    else high = middle;
   }
-  if (!semantic.length)
-    for (let index = 0; index < chars.length; index++)
-      if (/[。！？!?]/u.test(chars[index])) {
-        let end = index + 1;
-        while (end < chars.length && /[”’」』]/u.test(chars[end])) end++;
-        boundaries.add(end);
+  return low;
+}
+/** 超长段落按句内逗号/分号向下寻找切点；码点下标，绝不切开可能由代理对组成的字符。 */
+function splitLongParagraph(chars, start, end) {
+  const pieces = [];
+  let cursor = start;
+  while (end - cursor > paragraphSoftLimit) {
+    const floor = cursor + Math.floor(paragraphSoftLimit * 0.4);
+    let split = -1;
+    for (let index = cursor + paragraphSoftLimit; index > floor; index--)
+      if (softSplitMark.test(chars[index - 1])) {
+        split = index;
+        break;
       }
-  const points = [...boundaries].sort((a, b) => a - b);
-  return points.slice(0, -1).map((start, index) => ({
-    itemText: chars.slice(start, points[index + 1]).join(""),
-  }));
+    if (split <= cursor) break;
+    // 与段落选用同一归属规则：切点后的空白留给前一段尾，后一段以非空白开头。
+    while (split < end && /\s/u.test(chars[split])) split++;
+    pieces.push([cursor, split]);
+    cursor = split;
+  }
+  pieces.push([cursor, end]);
+  return pieces;
+}
+/**
+ * 原文分段（paragraphs 层）：只切强边界（换行与句末标点），语义边界仅作弱边界。
+ * 强边界：`\r\n`、单独的 `\r`、`\n` 之后，以及 `。！？!?；;` 连同其后的收尾引号/括号之后。
+ * 弱边界：语义片段起点，只有恰好落在强边界上，或夹在两个强边界之间、左侧已积累
+ * >=60 码点且右侧还剩 >=20 码点时，才允许断段，避免在有语义层时把短句切碎。
+ * 边界之间的纯空白并入前一段落，因此段首不出现空白（全文首段可保留原文前导空白），
+ * 段落之间原有的空白/换行仍留在前一段尾部以保证拼接 == 原文。全空白文本返回单个段。
+ * 返回值保持 items 结构（itemText 与码点 spans），由 convertItems 重新校验并重建身份。
+ */
+export function paragraphs(text, semantic = []) {
+  const chars = Array.from(text);
+  if (!chars.length) return [];
+  const strong = new Set([0, chars.length]);
+  for (let index = 0; index < chars.length; index++) {
+    const char = chars[index];
+    if (char === "\r") {
+      strong.add(chars[index + 1] === "\n" ? index + 2 : index + 1);
+      continue;
+    }
+    if (char === "\n") {
+      strong.add(index + 1);
+      continue;
+    }
+    if (sentenceEnd.test(char)) {
+      let end = index + 1;
+      while (
+        end < chars.length &&
+        (sentenceCloser.test(chars[end]) || sentenceEnd.test(chars[end]))
+      )
+        end++;
+      strong.add(end);
+    }
+  }
+  const strongPoints = [...strong].sort((a, b) => a - b);
+  for (const item of semantic) {
+    const start = item?.spans?.[0]?.start;
+    if (
+      !Number.isInteger(start) ||
+      start <= 0 ||
+      start >= chars.length ||
+      strong.has(start)
+    )
+      continue;
+    const index = lowerBound(strongPoints, start);
+    const left = strongPoints[index - 1],
+      right = strongPoints[index];
+    if (
+      start - left >= paragraphSemanticMinLeft &&
+      right - start >= paragraphSemanticMinRight
+    )
+      strong.add(start);
+  }
+  const points = [...strong].sort((a, b) => a - b),
+    ranges = [];
+  for (let index = 0; index < points.length - 1; index++)
+    ranges.push([points[index], points[index + 1]]);
+  const isBlank = ([start, end]) =>
+    chars.slice(start, end).every((char) => /\s/u.test(char));
+  // 纯空白片段并入前一段落；位于最前的原文前导空白无处可并入，改为并入下一段，
+  // 这样既没有空白段，也不丢失原文任何字符（拼接仍 == 原文）。
+  const merged = [];
+  for (const range of ranges) {
+    if (!merged.length) {
+      merged.push([...range]);
+      continue;
+    }
+    if (isBlank(range)) merged[merged.length - 1][1] = range[1];
+    else if (merged.length === 1 && isBlank(merged[0]))
+      merged[0][1] = range[1];
+    else merged.push([...range]);
+  }
+  // 段首不能是空白：把后一段开头的空白并入前一段尾部，保证每段都以非空白开头
+  // （唯一例外是全文首段，它保留原文前导空白，否则无法无损覆盖）。
+  for (let index = 1; index < merged.length; index++) {
+    let start = merged[index][0];
+    while (start < merged[index][1] && /\s/u.test(chars[start])) start++;
+    merged[index - 1][1] = start;
+    merged[index][0] = start;
+  }
+  return merged
+    .flatMap(([start, end]) => splitLongParagraph(chars, start, end))
+    .map(([start, end]) => ({
+      itemText: chars.slice(start, end).join(""),
+      spans: [{ start, end }],
+    }));
 }
 function mergeItems(task, parts, text) {
   if (task === "keywords") {
@@ -261,7 +368,8 @@ export async function annotate(
     // remain explicit failures; neither shortening nor retries occur after billing.
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
-    tokensPerChar = 8 + taskTypes.filter((task) => !["segmentation", "pos", "paragraphs"].includes(task)).length * 2,
+    // 2.8.0：每字符 token 估计固定为 10，只由 tokenBudget 决定，任务选择不影响 chunk 边界。
+    tokensPerChar = 10,
     chunkLimit = Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / tokensPerChar))),
     textChunks = chunks(request.text, chunkLimit, layers.segmentation.result?.items);
   onProgress({

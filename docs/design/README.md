@@ -1,5 +1,19 @@
 # Semanote 设计规范
 
+## 2026-12-10 圆角收缩、控件阴影与 Notion 表格
+
+本轮按用户给的两张参考图（VibeHub 设置弹窗、Lingxi 工作台）校正几何与层次，全部落在 [tokens.css](tokens.css)，业务页、开发者页和 HTML 预览共用同一套值，不再各自硬编码。
+
+**圆角阶梯**：`--radius-xs: 4px`、`--radius-small: 6px`、`--radius-input: 8px`、`--radius-medium: 10px`、`--radius-large: 14px`、`--radius-card: 16px`、`--radius-pill: 9999px`。原 18/20/22/26/32px 一类大圆角改由 `--radius-card` 承担，输入框、标签、小按钮走 6–8px，胶囊只用于导航选中态、筛选 chip 等真正的胶囊语义。Bootstrap 的 `--bs-border-radius*` 全部映射到这套变量，避免第三方控件出现第二套圆角。
+
+**控件阴影**：新增 `--shadow-control`、`--shadow-control-hover`、`--shadow-control-active`、`--shadow-inset-control`、`--shadow-card`、`--shadow-elevated` 三档极轻语义阴影。实心按钮在扁平同层背景下会像塑料贴纸，因此 `.btn` 静态带一层 1px 近距阴影，hover 上浮 1px 并加深，active 落回。主按钮用双层阴影区分层级。深色主题单独重定义，改用浅色内描边加更深外阴影，否则黑阴影在 `#171620` 上不可见。
+
+**Notion 风格表格**：`compact-table`、`dashboard table`、协作任务表、日志表统一为无外框、无斑马纹、表头 sticky 且 12px/500 弱化、行线 1px `--color-divider`、行 hover `--color-pearl` 120ms、选中行 `--color-primary-soft`、首列左对齐末列右对齐。833px 以下容器横向滚动而不是压缩列宽。
+
+**图表组件**：新增 `frontend/src/components/charts/` 与 `frontend/src/charts/`（环形图、趋势/堆叠面积图、热力日历、图例状态），数据缩放与图例开关自行实现，交互沿用 PointerTip。组件形态参考用户给出的 Lingxi-Workspace，许可与来源见根目录 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)；没有直接引入其运行时依赖。
+
+**窄屏断点**：700px 与 833px 两级。833px 收起侧栏、工作面去掉左右圆角，700px 让仪表盘标题纵向堆叠、动作区换行、栅格单列。
+
 ## 2026-12-10 协作页补充
 
 沿用现有仪表盘变量、字体、按钮与主题。协作任务为主要内容，分配与成员管理按需展开；规则提示贴近输入，空文本状态提供返回文本库的入口。服务器模式用退出登录替代停止本机服务，成员不展示管理员日志和配置入口。产品标识见 [Logo 记录](logo.md)。本轮不替换既有设计语言。
@@ -24,7 +38,7 @@
 | 表面 | 白色 #ffffff、灰白 #f5f5f7、珍珠白 #fafafc、近黑 #272729；全宽区块用表面切换分层 |
 | 文字 | #1d1d1f 主文字、#333333 次文字、#7a7a7a 辅助；暗面白色/#cccccc。正文 17px/400/1.47，强调 600 |
 | 字体 | 使用系统已安装的 SF Pro Display/Text；Windows 回退 system-ui、Microsoft YaHei，不下载或再分发 Apple 字体 |
-| 几何 | 操作胶囊、8px 工具、11px 珍珠控件、18px 卡片；细边框，无卡片/文字/按钮投影，无装饰渐变 |
+| 几何 | 操作胶囊、6px 小控件、8px 输入、10px 按钮、14px 嵌套、16px 卡片；细边框 + 三档语义轻阴影（控件/卡片/浮层），表格行与文字不加阴影，无装饰渐变 |
 | 间距 | 4/8/12/17/24/32/48/80px；最大内容宽 1440px，业务工作区按信息密度适配 |
 | 动效 | 按下 scale(.95)，短透明度/背景过渡；尊重 prefers-reduced-motion；状态不改变控件几何 |
 | 响应式 | 1068/833/640/419px 断点；窄屏单列、工具换行、原文断行，操作触区至少 44px |

@@ -38,7 +38,32 @@ public class WorkspaceController {
                 "maxCsvBytes", ImportParser.MAX_CSV_BYTES, "maxCsvTexts", ImportParser.MAX_CSV_TEXTS,
                 "offsetUnit", "unicodeCodePoint");
     }
-    @GetMapping("/documents") public Object documents() { return workspace.documents(); }
+    /**
+     * Document list with two compatible shapes.
+     *
+     * <ul>
+     *   <li><b>No parameter at all</b> → the historical JSON array of every visible document with
+     *       full text ({@code searchText}). This keeps the shipped Vue page and
+     *       {@code tools/verify-web.mjs} working unchanged.</li>
+     *   <li><b>Any parameter present</b> ({@code page/size/query/archived/source/fields}) → a page
+     *       envelope {@code {rows,total,page,size,pageCount,hasMore}} whose rows carry
+     *       {@code textLength} and a 90-character {@code preview} but no full text; keyword
+     *       filtering happens in SQL. {@code fields=full} opts back into the full-text array.</li>
+     * </ul>
+     *
+     * All parameters are optional so that an old client cannot get a 400; the choice is made from
+     * "was anything supplied" rather than from defaults. See docs/web-contract.md.
+     */
+    @GetMapping("/documents")
+    public Object documents(@RequestParam(required = false) Integer page,
+                            @RequestParam(required = false) Integer size,
+                            @RequestParam(required = false) String query,
+                            @RequestParam(required = false) String archived,
+                            @RequestParam(required = false) String source,
+                            @RequestParam(required = false) String fields) {
+        if (!io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
+        return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields));
+    }
     @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.requireAdmin(); return ResponseEntity.status(201).body(workspace.create(body)); }
     @GetMapping("/documents/{id}") public Object document(@PathVariable String id) { return workspace.document(id); }
     @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireAdmin(); return workspace.update(id, body); }
@@ -46,7 +71,8 @@ public class WorkspaceController {
     @GetMapping("/documents/{id}/revisions") public Object history(@PathVariable String id) { collaboration.requireRead(id); return workspace.history(id); }
     @PostMapping("/imports")
     public Object importFile(@RequestParam("file") MultipartFile file, @RequestParam(required = false) Integer limit,
-                             @RequestParam(defaultValue = "") String requestId) throws IOException {
+                             @RequestParam(defaultValue = "") String requestId,
+                             @RequestParam(defaultValue = "true") boolean includeIds) throws IOException {
         collaboration.requireAdmin();
         if (!requestId.isEmpty() && !requestId.matches("[A-Za-z0-9_-]{1,36}"))
             throw new ApiFailure(400, "invalidRequestId", "导入请求身份不正确。");
@@ -54,7 +80,7 @@ public class WorkspaceController {
             throw new ApiFailure(409, "importBusy", "另一份文件正在导入，请稍后重试。");
         try {
             return workspace.importFile(file.getOriginalFilename() == null ? "upload" : file.getOriginalFilename(),
-                    file.getBytes(), limit, (completed, total) -> {
+                    file.getBytes(), limit, includeIds, (completed, total) -> {
                         if (!requestId.isEmpty()) imports.put(requestId, Map.of("completed", completed, "total", total));
                     });
         } finally {
@@ -83,6 +109,8 @@ public class WorkspaceController {
     }
     private String safeIdentity(String value) { return value.replaceAll("[^A-Za-z0-9_-]", ""); }
     @GetMapping("/statistics") public Object statistics() { return workspace.statistics(); }
+    /** Reference implementation of statistics for verification; not part of the public contract. */
+    @GetMapping("/statistics/reference") public Object statisticsReference() { collaboration.requireAdmin(); return workspace.statisticsFromJson(); }
     @GetMapping("/development/git") public Object gitHistory() { collaboration.requireAdmin(); return git.history(); }
     @GetMapping("/development/git/{revision}") public Object gitChanges(@PathVariable String revision) { collaboration.requireAdmin(); return git.changes(revision); }
     @GetMapping("/settings/model") public Object modelSettings() { collaboration.requireAdmin(); return modelSettings.read(); }

@@ -3,6 +3,8 @@ package io.semanote.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.semanote.agent.AgentBridge;
 import io.semanote.api.ApiFailure;
+import io.semanote.data.DocumentQueries;
+import io.semanote.data.SnapshotMetricsStore;
 import io.semanote.data.WorkspaceRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -13,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,12 +25,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class WorkspaceService {
     @org.springframework.beans.factory.annotation.Autowired private CollaborationService collaboration;
     public static final List<String> TASKS=List.of("segmentation","keywords","pos","ner","paragraphs","relations","events","sentiment","intent","semantic","errors");
+    /** JDBC batch size for imports: small enough to bound driver memory, large enough to amortize round trips. */
+    static final int IMPORT_BATCH_SIZE = 500;
+
     private final WorkspaceRepository repository;
     private final AgentBridge bridge;
     private final TransactionTemplate transaction;
+    private final SnapshotMetricsStore metrics;
+    @Autowired(required = false) private ShortTtlCache cache;
 
-    public WorkspaceService(WorkspaceRepository repository, AgentBridge bridge, PlatformTransactionManager manager) {
+    public WorkspaceService(WorkspaceRepository repository, AgentBridge bridge, PlatformTransactionManager manager,
+                            SnapshotMetricsStore metrics) {
         this.repository = repository; this.bridge = bridge; this.transaction = new TransactionTemplate(manager);
+        this.metrics = metrics;
     }
 
     public static String identity() { return UUID.randomUUID().toString(); }
@@ -54,13 +64,80 @@ public class WorkspaceService {
         catch (Exception exception) { throw new IllegalStateException(exception); }
     }
 
+    /**
+     * Legacy document list: every visible document with full text, returned as a plain array.
+     *
+     * <p>Kept for clients that call {@code GET /api/v1/documents} with no query parameter (the
+     * shipped Vue page and {@code tools/verify-web.mjs}). New clients should send at least
+     * {@code page} or {@code size} and receive the paged envelope from
+     * {@link #documents(DocumentQuery)}. The controller chooses between the two shapes.
+     */
     public List<Map<String, Object>> documents() {
-        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.*, r.revisionNumber, r.textBody, r.textHash FROM textDocument d JOIN textRevision r ON r.id=d.currentRevisionId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY d.updatedAt DESC, d.id");
+        return listRows(DocumentQueries.Filters.all(), true);
+    }
+
+    /**
+     * Paged, server-side searched document list.
+     *
+     * <p>Order of operations is fixed and testable: run {@code COUNT(*)} with the same filters,
+     * then fetch exactly one page with {@code LIMIT/OFFSET}. Nothing is filtered in Java, so a
+     * 50,000-document library costs the same per request as a 50-document one.
+     *
+     * <p>The response envelope is {@code {rows,total,page,size,pageCount,hasMore}}; rows never
+     * contain {@code searchText}. {@code fields=full} keeps the historical array shape (full text
+     * included) for callers that still need it.
+     */
+    public Object documents(DocumentQuery query) {
+        DocumentQueries.Filters filters = filtersOf(query);
+        if (query.wantsFull()) return listRows(filters, true);
+        long total = countDocuments(filters);
+        List<Map<String, Object>> rows = total == 0 ? List.of()
+                : mapRows(repository.jdbc().queryForList(
+                        DocumentQueries.pageSql(filters, scope()),
+                        DocumentQueries.pageParameters(filters, query.page(), query.size())), false);
+        int pageCount = total == 0 ? 0 : (int) ((total + query.size() - 1) / query.size());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("rows", rows);
+        result.put("total", total);
+        result.put("page", query.page());
+        result.put("size", query.size());
+        result.put("pageCount", pageCount);
+        result.put("hasMore", (long) query.page() * query.size() < total);
+        return result;
+    }
+
+    private DocumentQueries.Filters filtersOf(DocumentQuery query) {
+        return new DocumentQueries.Filters(query.archived(), query.source(), query.query(),
+                DocumentQuery.likePattern(query.query()));
+    }
+
+    private long countDocuments(DocumentQueries.Filters filters) {
+        Long total = repository.jdbc().queryForObject(DocumentQueries.countSql(filters, scope()), Long.class,
+                DocumentQueries.countParameters(filters));
+        return total == null ? 0 : total;
+    }
+
+    private String scope() { return collaboration == null ? "1=1" : collaboration.scope("d"); }
+
+    private List<Map<String, Object>> listRows(DocumentQueries.Filters filters, boolean withText) {
+        return mapRows(repository.jdbc().queryForList(
+                DocumentQueries.fullSql(filters, scope()), DocumentQueries.fullParameters(filters)), withText);
+    }
+
+    /**
+     * Shapes rows for JSON. {@code textBody} is present only for the legacy full shape; otherwise
+     * {@code textLength} and {@code preview} already came from SQL. {@code source.occurrences} is
+     * stripped in both shapes, matching the historical response.
+     */
+    private List<Map<String, Object>> mapRows(List<Map<String, Object>> rows, boolean withText) {
         for (Map<String, Object> row : rows) {
-            String text = row.remove("textBody").toString();
-            row.put("textLength", text.codePointCount(0, text.length()));
-            row.put("searchText", text);
-            row.put("preview", text.substring(0, text.offsetByCodePoints(0, Math.min(90, text.codePointCount(0, text.length())))));
+            Object text = row.remove("textBody");
+            if (withText && text != null) {
+                String body = text.toString();
+                row.put("textLength", body.codePointCount(0, body.length()));
+                row.put("searchText", body);
+                row.put("preview", body.substring(0, body.offsetByCodePoints(0, Math.min(90, body.codePointCount(0, body.length())))));
+            }
             JsonNode source = repository.parse(row.remove("sourceJson"));
             if (source.isObject()) ((com.fasterxml.jackson.databind.node.ObjectNode) source).remove("occurrences");
             row.put("source", source);
@@ -123,10 +200,24 @@ public class WorkspaceService {
     }
 
     public Map<String, Object> importFile(String fileName, byte[] bytes) {
-        return importFile(fileName, bytes, null, (completed, total) -> {});
+        return importFile(fileName, bytes, null, true, (completed, total) -> {});
     }
 
+    /**
+     * Imports one file in one transaction.
+     *
+     * <p>{@code includeIds=false} omits the {@code documentIds} array from the response (a 50,000
+     * row import would otherwise serialize 50,000 UUIDs, roughly 1.9 MB of JSON) and keeps
+     * {@code documentCount} instead. The field {@code documentIds} is still present as an empty
+     * array so older clients that read the field do not crash; new clients should check
+     * {@code includeIds}/{@code documentCount}.
+     */
     public Map<String, Object> importFile(String fileName, byte[] bytes, Integer limit,
+                                          java.util.function.BiConsumer<Integer, Integer> progress) {
+        return importFile(fileName, bytes, limit, true, progress);
+    }
+
+    public Map<String, Object> importFile(String fileName, byte[] bytes, Integer limit, boolean includeIds,
                                           java.util.function.BiConsumer<Integer, Integer> progress) {
         ImportParser.ImportResult parsed = ImportParser.parse(fileName, bytes);
         if (limit != null && (!fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".csv")
@@ -146,10 +237,10 @@ public class WorkspaceService {
             List<String> ids = new ArrayList<>(selected.size());
             String timestamp = now();
             // Bound each JDBC batch while keeping the whole file in one transaction.
-            for (int offset = 0; offset < selected.size(); offset += 200) {
+            for (int offset = 0; offset < selected.size(); offset += IMPORT_BATCH_SIZE) {
                 List<Object[]> documents = new ArrayList<>();
                 List<Object[]> revisions = new ArrayList<>();
-                for (var item : selected.subList(offset, Math.min(offset + 200, selected.size()))) {
+                for (var item : selected.subList(offset, Math.min(offset + IMPORT_BATCH_SIZE, selected.size()))) {
                     String documentId = identity(), revisionId = identity();
                     Map<String, Object> source = Map.of("kind", "import", "batchId", batchId, "fileName", finalName,
                             "rowNumber", item.rowNumber(), "columnNumber", item.columnNumber(), "columnName", item.columnName());
@@ -165,7 +256,10 @@ public class WorkspaceService {
             }
             return ids;
         });
-        summary.put("documentIds", documentIds);
+        summary.put("documentIds", includeIds ? documentIds : List.of());
+        summary.put("documentCount", documentIds.size());
+        summary.put("includeIds", includeIds);
+        invalidateCaches();
         return summary;
     }
 
@@ -216,7 +310,10 @@ public class WorkspaceService {
             int changed = repository.jdbc().update("UPDATE textDocument SET currentSnapshotId=?,rowVersion=rowVersion+1,updatedAt=? WHERE id=? AND rowVersion=? AND currentRevisionId=? AND archived=FALSE", snapshotId, now(), documentId, rowVersion, revisionId);
             if (changed != 1) conflict();
             repository.jdbc().update("INSERT INTO annotationSnapshot(id,documentId,revisionId,producerKind,baseSnapshotId,jobId,layersJson,createdAt) VALUES (?,?,?,?,?,?,?,?)", snapshotId, documentId, revisionId, finalKind, finalBaseId, finalJobId, repository.json(layers), now());
+            // Same transaction: derived statistics counters never disagree with layersJson.
+            metrics.record(snapshotId, documentId, revisionId, layers);
         });
+        invalidateCaches();
         return document(documentId);
     }
 
@@ -284,8 +381,84 @@ public class WorkspaceService {
         return output.toString();
     }
 
+    /** Drops the short-TTL cache entries after any write that can change aggregates. */
+    private void invalidateCaches() { if (cache != null) cache.clear(); }
+
+    /**
+     * Workspace-wide statistics.
+     *
+     * <p>Fast path: aggregate the derived counter tables in SQL
+     * ({@code snapshotMetrics}, {@code snapshotLabelCount}, {@code snapshotKeywordCount}). That is
+     * a handful of index-backed {@code SUM}/{@code COUNT} queries regardless of document count,
+     * instead of parsing every document's {@code layersJson} in Java.
+     *
+     * <p>Fallback: if the derived tables are unavailable (restricted database account) the old
+     * JSON-parsing implementation runs, so the endpoint never breaks. Both paths must produce
+     * identical numbers; {@code StatisticsConsistencyTest} asserts that against
+     * {@link #statisticsFromJson()} on the same fixture.
+     *
+     * <p>The result is cached for {@code semanote.cache-ttl-ms} (default 10 s) because it is a
+     * dashboard query read far more often than it is written.
+     */
     public Map<String, Object> statistics() {
-        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.id,s.layersJson FROM textDocument d LEFT JOIN annotationSnapshot s ON s.id=d.currentSnapshotId AND s.revisionId=d.currentRevisionId WHERE d.archived=FALSE AND " + (collaboration == null ? "1=1" : collaboration.scope("d")));
+        if (cache == null) return statisticsFromCounters();
+        return cache.get("statistics", this::statisticsFromCounters);
+    }
+
+    private Map<String, Object> statisticsFromCounters() {
+        try {
+            return statisticsFromCountersUnchecked();
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            return statisticsFromJson();
+        }
+    }
+
+    private Map<String, Object> statisticsFromCountersUnchecked() {
+        String scope = scope();
+        Map<String, Integer> itemCounts = new LinkedHashMap<>(), coverage = new LinkedHashMap<>();
+        Map<String, Integer> entityLabels = new LinkedHashMap<>(), posLabels = new LinkedHashMap<>();
+        for (String task : TASKS) { itemCounts.put(task, 0); coverage.put(task, 0); }
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.METRIC_TOTALS + scope)) {
+            String task = row.get("task").toString();
+            if (!itemCounts.containsKey(task)) continue;
+            itemCounts.put(task, ((Number) row.get("itemCount")).intValue());
+            coverage.put(task, ((Number) row.get("coverage")).intValue());
+        }
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.LABEL_TOTALS + scope)) {
+            Map<String, Integer> target = "ner".equals(row.get("task")) ? entityLabels
+                    : "pos".equals(row.get("task")) ? posLabels : null;
+            if (target != null) target.put(row.get("label").toString(), ((Number) row.get("itemCount")).intValue());
+        }
+        Map<String, Integer> keywords = new LinkedHashMap<>();
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.KEYWORD_TOTALS + scope)) {
+            keywords.put(row.get("itemText").toString(), ((Number) row.get("itemCount")).intValue());
+        }
+        long documentCount = countQuery(DocumentQueries.DOCUMENT_COUNT + scope);
+        long savedCount = countQuery(DocumentQueries.SAVED_COUNT + scope);
+        return statisticsResult((int) documentCount, (int) savedCount, itemCounts, coverage, entityLabels, posLabels, keywords);
+    }
+
+    private long countQuery(String sql) {
+        Long value = repository.jdbc().queryForObject(sql, Long.class);
+        return value == null ? 0 : value;
+    }
+
+    private static Map<String, Object> statisticsResult(int documentCount, int savedCount,
+            Map<String, Integer> itemCounts, Map<String, Integer> coverage,
+            Map<String, Integer> entityLabels, Map<String, Integer> posLabels, Map<String, Integer> keywords) {
+        List<Map<String, Object>> topKeywords = keywords.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(20).map(entry -> Map.<String, Object>of("itemText", entry.getKey(), "count", entry.getValue())).toList();
+        return Map.of("documentCount", documentCount, "savedCount", savedCount, "itemCounts", itemCounts,
+                "coverage", coverage, "entityLabels", entityLabels, "posLabels", posLabels, "keywords", topKeywords);
+    }
+
+    /**
+     * Historical implementation, kept as the fallback and as the reference for the consistency
+     * test. Loads every visible document's current {@code layersJson} and aggregates in Java.
+     */
+    public Map<String, Object> statisticsFromJson() {
+        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.id,s.layersJson FROM textDocument d LEFT JOIN annotationSnapshot s ON s.id=d.currentSnapshotId AND s.revisionId=d.currentRevisionId WHERE d.archived=FALSE AND " + scope());
         Map<String, Integer> itemCounts = new LinkedHashMap<>(), coverage = new LinkedHashMap<>(), entityLabels = new LinkedHashMap<>(), posLabels = new LinkedHashMap<>(), keywords = new LinkedHashMap<>();
         int savedCount = 0;
         for (String task : TASKS) { itemCounts.put(task, 0); coverage.put(task, 0); }
@@ -304,7 +477,6 @@ public class WorkspaceService {
                 }
             }
         }
-        List<Map<String, Object>> topKeywords = keywords.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey())).limit(20).map(entry -> Map.<String, Object>of("itemText", entry.getKey(), "count", entry.getValue())).toList();
-        return Map.of("documentCount", rows.size(), "savedCount", savedCount, "itemCounts", itemCounts, "coverage", coverage, "entityLabels", entityLabels, "posLabels", posLabels, "keywords", topKeywords);
+        return statisticsResult(rows.size(), savedCount, itemCounts, coverage, entityLabels, posLabels, keywords);
     }
 }

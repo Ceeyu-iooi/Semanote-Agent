@@ -3,6 +3,8 @@ import { computed, ref, watch } from "vue";
 import { entityNames, taskNames } from "../api.js";
 import PointerTip from "./PointerTip.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
+import DonutChart from "./charts/DonutChart.vue";
+import TrendChart from "./charts/TrendChart.vue";
 const tip = ref(null);
 function showTip(event, label, count) {
   const rectangle = event.currentTarget.getBoundingClientRect();
@@ -16,7 +18,6 @@ function showTip(event, label, count) {
 const props = defineProps({ statistics: Object });
 const emit = defineEmits(["refresh"]);
 const activeEntity = ref(null),
-  activePos = ref(null),
   activeKeyword = ref(null),
   activeCoverage = ref(null);
 watch(
@@ -27,11 +28,6 @@ watch(
       current?.entityLabels?.[activeEntity.value] === undefined
     )
       activeEntity.value = null;
-    if (activePos.value) {
-      const label = activePos.value[0],
-        count = current?.posLabels?.[label];
-      activePos.value = count === undefined ? null : [label, count];
-    }
     if (activeKeyword.value)
       activeKeyword.value =
         current?.keywords?.find(
@@ -52,12 +48,7 @@ const entityRows = computed(() =>
 const totalEntities = computed(() =>
   entityRows.value.reduce((sum, [, count]) => sum + count, 0),
 );
-const maxEntity = computed(() =>
-    Math.max(1, ...entityRows.value.map(([, count]) => count)),
-  ),
-  maxPos = computed(() =>
-    Math.max(1, ...posRows.value.map(([, count]) => count)),
-  );
+
 const entityColors = {
   PERSON: "var(--annotation-person)",
   LOCATION: "var(--annotation-location)",
@@ -65,15 +56,24 @@ const entityColors = {
   TIME: "var(--annotation-time)",
   MONEY: "var(--annotation-money)",
 };
-const rings = computed(() => {
-  let offset = 0;
-  return entityRows.value.map(([label, count]) => {
-    const length = (count / Math.max(1, totalEntities.value)) * 440;
-    const ring = { label, count, length, offset };
-    offset += length;
-    return ring;
-  });
-});
+
+/** 环形图数据：类别色沿用标注语义色，环内文字用中文类别名，不只用颜色区分。 */
+const entityChartRows = computed(() =>
+  entityRows.value.map(([label, count]) => ({
+    label: `${entityNames[label] || label}`,
+    value: count,
+    color: entityColors[label],
+  })),
+);
+/** 词性柱状图：与环形图共用同一份保存快照统计，只换呈现方式。 */
+const posChartSeries = computed(() => [
+  {
+    key: "pos",
+    label: "词性条目",
+    type: "bar",
+    points: posRows.value.map(([label, count]) => ({ x: label, y: count })),
+  },
+]);
 const selectedEntity = computed(() =>
   entityRows.value.find(([label]) => label === activeEntity.value),
 );
@@ -148,67 +148,13 @@ const percentage = (count, total) =>
           当前保存结果中没有实体。
         </div>
         <div v-else class="donut-layout">
-          <svg
-            viewBox="0 0 200 200"
-            width="180"
-            height="180"
-            role="group"
-            aria-label="实体类别环形图"
-          >
-            <circle
-              cx="100"
-              cy="100"
-              r="70"
-              fill="none"
-              stroke="var(--color-page)"
-              stroke-width="28"
-            />
-            <circle
-              v-for="ring in rings"
-              :key="ring.label"
-              cx="100"
-              cy="100"
-              r="70"
-              fill="none"
-              :stroke="entityColors[ring.label]"
-              :stroke-width="activeEntity === ring.label ? 34 : 28"
-              :stroke-dasharray="`${ring.length} ${440 - ring.length}`"
-              :stroke-dashoffset="-ring.offset"
-              transform="rotate(-90 100 100)"
-              tabindex="0"
-              role="button"
-              :aria-label="`${entityNames[ring.label]} ${ring.count} 次，${percentage(ring.count, totalEntities)}`"
-              @pointermove="
-                activeEntity = ring.label;
-                showTip($event, entityNames[ring.label], ring.count);
-              "
-              @focus="activeEntity = ring.label"
-              @click="activeEntity = ring.label"
-            >
-              <title>{{ entityNames[ring.label] }}：{{ ring.count }} 次</title>
-            </circle>
-            <text
-              x="100"
-              y="99"
-              text-anchor="middle"
-              fill="var(--color-ink)"
-              font-size="28"
-              font-weight="600"
-            >
-              {{ selectedEntity?.[1] ?? totalEntities }}
-            </text>
-            <text
-              x="100"
-              y="121"
-              text-anchor="middle"
-              fill="var(--color-muted)"
-              font-size="10"
-            >
-              {{
-                selectedEntity ? entityNames[selectedEntity[0]] : "实体出现总数"
-              }}
-            </text>
-          </svg>
+          <DonutChart
+            :rows="entityChartRows"
+            :selected="activeEntity"
+            title="实体类别环形图"
+            :center-label="selectedEntity ? entityNames[selectedEntity[0]] : '实体出现总数'"
+            @select="activeEntity = $event"
+          />
           <div class="donut-legend">
             <button
               v-for="[label, count] in entityRows"
@@ -259,31 +205,21 @@ const percentage = (count, total) =>
       <article class="surface chart-panel" v-reveal="2">
         <h2>词性分布</h2>
         <p class="caption muted chart-selection">
-          {{
-            activePos
-              ? `${activePos[0]} · ${activePos[1]} 次`
-              : "选择柱条查看词性数量"
-          }}
+          悬停柱条查看词性数量
         </p>
         <p v-if="!posRows.length" class="muted caption">暂无保存的词性结果。</p>
-        <div class="pos-columns"><button
-          v-for="[label, count] in posRows"
-          :key="label"
-          class="pos-column"
-          :class="{ active: activePos?.[0] === label }"
-          @pointermove="
-            activePos = [label, count];
-            showTip($event, label, count);
-          "
-          @focus="activePos = [label, count]"
-          @click="activePos = [label, count]"
-        >
-          <strong>{{ count }}</strong><span class="pos-column-track"
-            ><span
-              :style="{ height: `${(count / maxPos) * 100}%` }"
-            ></span></span
-          ><span>{{ label }}</span>
-        </button></div>
+        <div v-if="posRows.length" class="pos-columns">
+          <TrendChart
+            :series="posChartSeries"
+            type="bar"
+            :height="220"
+            :show-points="false"
+            :smooth="false"
+            :show-legend="false"
+            title="词性分布"
+            empty-text="暂无保存的词性结果。"
+          />
+        </div>
       </article>
       <article class="surface chart-panel" v-reveal="3">
         <h2>关键词频次</h2>

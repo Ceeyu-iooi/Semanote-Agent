@@ -35,6 +35,7 @@ import { createRequestId } from "./requestIdentity.js";
 import {
   resolveDisplayLayers,
   sourcePositions as positions,
+  visualBreaks as paragraphBreaks,
 } from "./annotationPresentation.js";
 
 const page = ref("dashboard"),
@@ -1156,17 +1157,12 @@ const insightLayers = computed(() =>
       )
     : visibleLayers.value,
 );
-const visualBreaks = computed(() => [
-  ...new Set(
-    ["paragraphs", "semantic"]
-      .filter((task) => enabledLayers.value.includes(task))
-      .flatMap((task) =>
-        (insightLayers.value[task]?.result?.items || [])
-          .map((item) => item.spans[0]?.start)
-          .filter((start) => start !== undefined),
-      ),
-  ),
-]);
+// 视觉换行只由 paragraphs 层决定：段落边界即原文强边界（换行/句末）。
+// semantic 是弱边界，只在段落内部做片段高亮（.mark-semantic），不能再并入换行，
+// 否则有语义层时句子会被硬切成半行。
+const visualBreaks = computed(() =>
+  paragraphBreaks(insightLayers.value, enabledLayers.value),
+);
 function revealAnnotation(task, itemId, start = null) {
   const documentId = current.value?.id;
   if (itemId && overlayTasks.includes(task) && !enabledLayers.value.includes(task))

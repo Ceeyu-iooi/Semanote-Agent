@@ -57,7 +57,7 @@
   overflow-y: hidden;
   min-height: max-content;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--color-canvas);
   padding: 17px 0;
   scrollbar-width: thin;
@@ -85,7 +85,7 @@
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
   border-top: 3px solid var(--branch-color);
-  border-radius: 10px;
+  border-radius: var(--radius-medium);
   padding: 13px;
   display: flex;
   flex-direction: column;
@@ -143,7 +143,7 @@
 .git-change-panel {
   background: var(--color-canvas);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   min-height: max-content;
 }

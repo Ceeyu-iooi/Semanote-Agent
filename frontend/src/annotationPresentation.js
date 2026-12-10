@@ -51,6 +51,16 @@ export function frequencyGroups(items, groupBy = "term") {
   return [...groups.values()];
 }
 
+/** 视觉换行只由 paragraphs 层决定：段落边界即原文强边界（换行/句末）。
+ * semantic 是弱边界，只在段落内部做片段高亮（.mark-semantic），并入换行会把句子切成半行。 */
+export function visualBreaks(layers, enabledTasks = []) {
+  if (!enabledTasks.includes("paragraphs")) return [];
+  const starts = (layers?.paragraphs?.result?.items || [])
+    .map((item) => item?.spans?.[0]?.start)
+    .filter((start) => Number.isInteger(start) && start > 0);
+  return [...new Set(starts)].sort((a, b) => a - b);
+}
+
 /** Sweep annotation boundaries once, instead of scanning every item for every text fragment. */
 export function buildSegments(text, items, breaks = [], extraBoundaries = []) {
   const chars = Array.from(text),
