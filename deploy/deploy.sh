@@ -6,7 +6,7 @@ exec 9>/opt/semanote/deploy.lock
 flock -n 9 || { echo 'Another deployment is running'; exit 1; }
 revision="${1:?Expected main commit SHA}"
 [[ "$revision" =~ ^[a-f0-9]{40}$ ]] || exit 2
-git fetch origin main
+timeout 120 git fetch origin main
 git merge-base --is-ancestor "$revision" origin/main
 [[ -z "$(git status --porcelain)" ]] || { echo 'Deployment checkout is dirty'; exit 3; }
 git checkout --detach "$revision"
