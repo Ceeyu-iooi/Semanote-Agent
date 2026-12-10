@@ -19,6 +19,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api/v1")
 public class WorkspaceController {
+    @org.springframework.beans.factory.annotation.Autowired private io.semanote.service.CollaborationService collaboration;
     private final WorkspaceService workspace;
     private final JobService jobs;
     private final GitService git;
@@ -28,7 +29,7 @@ public class WorkspaceController {
 
     private final java.util.concurrent.atomic.AtomicBoolean importing = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.ConcurrentMap<String, Map<String, Integer>> imports = new java.util.concurrent.ConcurrentHashMap<>();
-    @GetMapping("/health") public Map<String, Object> health() { return Map.of("status", "ready", "contractVersion", "1.0.0", "runtime", "spring"); }
+    @GetMapping("/health") public Map<String, Object> health() { workspace.checkDatabase(); return Map.of("status", "ready", "contractVersion", "1.0.0", "runtime", "spring"); }
     @GetMapping("/meta") public Map<String, Object> meta() {
         return Map.of("tasks", WorkspaceService.TASKS,
                 "entityLabels", List.of("PERSON", "LOCATION", "ORGANIZATION", "TIME", "MONEY"),
@@ -38,14 +39,15 @@ public class WorkspaceController {
                 "offsetUnit", "unicodeCodePoint");
     }
     @GetMapping("/documents") public Object documents() { return workspace.documents(); }
-    @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { return ResponseEntity.status(201).body(workspace.create(body)); }
+    @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.requireAdmin(); return ResponseEntity.status(201).body(workspace.create(body)); }
     @GetMapping("/documents/{id}") public Object document(@PathVariable String id) { return workspace.document(id); }
-    @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { return workspace.update(id, body); }
-    @PostMapping("/documents/{id}/archive") public Object archive(@PathVariable String id, @RequestBody JsonNode body) { return workspace.archive(id, body); }
-    @GetMapping("/documents/{id}/revisions") public Object history(@PathVariable String id) { return workspace.history(id); }
+    @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireAdmin(); return workspace.update(id, body); }
+    @PostMapping("/documents/{id}/archive") public Object archive(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireAdmin(); return workspace.archive(id, body); }
+    @GetMapping("/documents/{id}/revisions") public Object history(@PathVariable String id) { collaboration.requireRead(id); return workspace.history(id); }
     @PostMapping("/imports")
     public Object importFile(@RequestParam("file") MultipartFile file, @RequestParam(required = false) Integer limit,
                              @RequestParam(defaultValue = "") String requestId) throws IOException {
+        collaboration.requireAdmin();
         if (!requestId.isEmpty() && !requestId.matches("[A-Za-z0-9_-]{1,36}"))
             throw new ApiFailure(400, "invalidRequestId", "导入请求身份不正确。");
         if (!importing.compareAndSet(false, true))
@@ -63,6 +65,7 @@ public class WorkspaceController {
 
     @GetMapping("/imports/{requestId}")
     public Object importProgress(@PathVariable String requestId) {
+        collaboration.requireAdmin();
         var checkpoint = imports.get(requestId);
         return checkpoint == null ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : checkpoint;
     }
@@ -70,7 +73,7 @@ public class WorkspaceController {
     @GetMapping("/jobs") public Object jobs() { return jobs.list(); }
     @GetMapping("/jobs/{id}") public Object job(@PathVariable String id) { return jobs.job(id); }
     @PostMapping("/jobs/{id}/retry") public ResponseEntity<?> retry(@PathVariable String id, @RequestBody JsonNode body) { return ResponseEntity.accepted().body(jobs.retry(id, body)); }
-    @PostMapping("/documents/{id}/snapshots") public Object saveSnapshot(@PathVariable String id, @RequestBody JsonNode body) { return workspace.saveSnapshot(id, body); }
+    @PostMapping("/documents/{id}/snapshots") public Object saveSnapshot(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireWrite(id); return workspace.saveSnapshot(id, body); }
     @GetMapping("/documents/{id}/snapshots/{snapshotId}") public Object snapshot(@PathVariable String id, @PathVariable String snapshotId) { return workspace.snapshot(id, snapshotId); }
     @GetMapping(value="/documents/{id}/exports/{snapshotId}")
     public ResponseEntity<?> export(@PathVariable String id, @PathVariable String snapshotId, @RequestParam(defaultValue="json") String format) {
@@ -80,9 +83,15 @@ public class WorkspaceController {
     }
     private String safeIdentity(String value) { return value.replaceAll("[^A-Za-z0-9_-]", ""); }
     @GetMapping("/statistics") public Object statistics() { return workspace.statistics(); }
-    @GetMapping("/development/git") public Object gitHistory() { return git.history(); }
-    @GetMapping("/development/git/{revision}") public Object gitChanges(@PathVariable String revision) { return git.changes(revision); }
-    @GetMapping("/settings/model") public Object modelSettings() { return modelSettings.read(); }
-    @PutMapping("/settings/model") public Object updateModelSettings(@RequestBody JsonNode body) { return modelSettings.save(body); }
-    @GetMapping("/model-logs") public Object modelLogs(@RequestParam(defaultValue="") String provider,@RequestParam(defaultValue="") String model,@RequestParam(defaultValue="") String state,@RequestParam(defaultValue="") String cache,@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="30") int size,@RequestParam(defaultValue="time") String sort) { return modelLogs.list(provider,model,state,cache,query,page,size,sort); }
+    @GetMapping("/development/git") public Object gitHistory() { collaboration.requireAdmin(); return git.history(); }
+    @GetMapping("/development/git/{revision}") public Object gitChanges(@PathVariable String revision) { collaboration.requireAdmin(); return git.changes(revision); }
+    @GetMapping("/settings/model") public Object modelSettings() { collaboration.requireAdmin(); return modelSettings.read(); }
+    @GetMapping("/models") public Object availableModels() {
+        JsonNode stored = modelSettings.read();
+        var providers = new java.util.ArrayList<Map<String,Object>>();
+        for (JsonNode entry : stored.path("providers")) providers.add(Map.of("id",entry.path("id").asText(),"name",entry.path("name").asText(),"model",entry.path("model").asText(),"hasApiKey",entry.path("hasApiKey").asBoolean()));
+        return Map.of("provider",stored.path("provider").asText(),"providers",providers);
+    }
+    @PutMapping("/settings/model") public Object updateModelSettings(@RequestBody JsonNode body) { collaboration.requireAdmin(); return modelSettings.save(body); }
+    @GetMapping("/model-logs") public Object modelLogs(@RequestParam(defaultValue="") String provider,@RequestParam(defaultValue="") String model,@RequestParam(defaultValue="") String state,@RequestParam(defaultValue="") String cache,@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="30") int size,@RequestParam(defaultValue="time") String sort) { collaboration.requireAdmin(); return modelLogs.list(provider,model,state,cache,query,page,size,sort); }
 }

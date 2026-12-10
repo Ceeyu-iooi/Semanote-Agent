@@ -61,3 +61,32 @@ CREATE TABLE IF NOT EXISTS annotationSnapshot (
   CONSTRAINT snapshotJob FOREIGN KEY (jobId) REFERENCES annotationJob(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (1);
+
+-- Additive collaboration schema. Existing text and snapshot identities remain unchanged.
+CREATE TABLE IF NOT EXISTS workspaceUser (
+  id CHAR(36) PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE,
+  passwordHash VARCHAR(180) NOT NULL, role VARCHAR(16) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE, createdAt VARCHAR(32) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS workspaceSession (
+  tokenHash CHAR(64) PRIMARY KEY, userId CHAR(36) NOT NULL, expiresAt BIGINT NOT NULL,
+  KEY sessionExpiry (expiresAt), FOREIGN KEY (userId) REFERENCES workspaceUser(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS annotationAssignment (
+  id CHAR(36) PRIMARY KEY, documentId CHAR(36) NOT NULL UNIQUE,
+  assigneeId CHAR(36) NOT NULL, reviewerId CHAR(36) NOT NULL,
+  state VARCHAR(16) NOT NULL, snapshotId CHAR(36) NULL, reviewNote VARCHAR(1000) NOT NULL DEFAULT '',
+  rowVersion BIGINT NOT NULL DEFAULT 1, updatedAt VARCHAR(32) NOT NULL,
+  KEY assigneeState (assigneeId,state), KEY reviewerState (reviewerId,state),
+  FOREIGN KEY (documentId) REFERENCES textDocument(id),
+  FOREIGN KEY (assigneeId) REFERENCES workspaceUser(id), FOREIGN KEY (reviewerId) REFERENCES workspaceUser(id),
+  FOREIGN KEY (snapshotId) REFERENCES annotationSnapshot(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS assignmentEvent (
+  id CHAR(36) PRIMARY KEY, assignmentId CHAR(36) NOT NULL, actorId CHAR(36) NOT NULL,
+  fromState VARCHAR(16) NOT NULL, toState VARCHAR(16) NOT NULL, snapshotId CHAR(36) NOT NULL,
+  note VARCHAR(1000) NOT NULL, createdAt VARCHAR(32) NOT NULL,
+  KEY assignmentHistory (assignmentId,createdAt),
+  FOREIGN KEY (assignmentId) REFERENCES annotationAssignment(id), FOREIGN KEY (actorId) REFERENCES workspaceUser(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (2);

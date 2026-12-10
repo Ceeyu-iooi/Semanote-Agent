@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Immutable revisions/snapshots, optimistic publication, and snapshot-derived statistics. */
 @Service
 public class WorkspaceService {
+    @org.springframework.beans.factory.annotation.Autowired private CollaborationService collaboration;
     public static final List<String> TASKS=List.of("segmentation","keywords","pos","ner","paragraphs","relations","events","sentiment","intent","semantic","errors");
     private final WorkspaceRepository repository;
     private final AgentBridge bridge;
@@ -30,6 +31,10 @@ public class WorkspaceService {
     }
 
     public static String identity() { return UUID.randomUUID().toString(); }
+    public void checkDatabase() {
+        try { repository.jdbc().queryForObject("SELECT 1", Integer.class); }
+        catch (org.springframework.dao.DataAccessException failure) { throw new ApiFailure(503,"databaseUnavailable","数据库暂不可用。"); }
+    }
     public static String now() { return Instant.now().toString(); }
     public static String requiredText(JsonNode body, String field) {
         if (!body.path(field).isTextual()) throw new ApiFailure(400, "invalidField", "缺少有效字段：" + field);
@@ -50,7 +55,7 @@ public class WorkspaceService {
     }
 
     public List<Map<String, Object>> documents() {
-        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.*, r.revisionNumber, r.textBody, r.textHash FROM textDocument d JOIN textRevision r ON r.id=d.currentRevisionId ORDER BY d.updatedAt DESC, d.id");
+        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.*, r.revisionNumber, r.textBody, r.textHash FROM textDocument d JOIN textRevision r ON r.id=d.currentRevisionId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY d.updatedAt DESC, d.id");
         for (Map<String, Object> row : rows) {
             String text = row.remove("textBody").toString();
             row.put("textLength", text.codePointCount(0, text.length()));
@@ -64,8 +69,10 @@ public class WorkspaceService {
     }
 
     public Map<String, Object> document(String documentId) {
+        if (collaboration != null) collaboration.requireRead(documentId);
         Map<String, Object> document = repository.one("SELECT * FROM textDocument WHERE id=?", documentId);
         document.put("source", repository.parse(document.remove("sourceJson")));
+        if (collaboration != null) document.put("permissions", collaboration.permissions(documentId));
         document.put("revision", repository.one("SELECT * FROM textRevision WHERE id=?", document.get("currentRevisionId")));
         document.put("snapshot", document.get("currentSnapshotId") == null ? null : snapshot(documentId, document.get("currentSnapshotId").toString()));
         return document;
@@ -205,6 +212,7 @@ public class WorkspaceService {
         String snapshotId = identity(), finalJobId = jobId, finalBaseId = baseSnapshotId, finalKind = producerKind;
         transaction.executeWithoutResult(status -> {
             // Compare-and-set before insert: a concurrent text edit rolls back publication.
+            if (collaboration != null) collaboration.lockWrite(documentId);
             int changed = repository.jdbc().update("UPDATE textDocument SET currentSnapshotId=?,rowVersion=rowVersion+1,updatedAt=? WHERE id=? AND rowVersion=? AND currentRevisionId=? AND archived=FALSE", snapshotId, now(), documentId, rowVersion, revisionId);
             if (changed != 1) conflict();
             repository.jdbc().update("INSERT INTO annotationSnapshot(id,documentId,revisionId,producerKind,baseSnapshotId,jobId,layersJson,createdAt) VALUES (?,?,?,?,?,?,?,?)", snapshotId, documentId, revisionId, finalKind, finalBaseId, finalJobId, repository.json(layers), now());
@@ -213,6 +221,7 @@ public class WorkspaceService {
     }
 
     public Map<String, Object> snapshot(String documentId, String snapshotId) {
+        if (collaboration != null) collaboration.requireRead(documentId);
         Map<String, Object> snapshot = repository.one("SELECT * FROM annotationSnapshot WHERE id=? AND documentId=?", snapshotId, documentId);
         JsonNode layers = repository.parse(snapshot.remove("layersJson"));
         snapshot.put("layers", layers);
@@ -276,7 +285,7 @@ public class WorkspaceService {
     }
 
     public Map<String, Object> statistics() {
-        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.id,s.layersJson FROM textDocument d LEFT JOIN annotationSnapshot s ON s.id=d.currentSnapshotId AND s.revisionId=d.currentRevisionId WHERE d.archived=FALSE");
+        List<Map<String, Object>> rows = repository.jdbc().queryForList("SELECT d.id,s.layersJson FROM textDocument d LEFT JOIN annotationSnapshot s ON s.id=d.currentSnapshotId AND s.revisionId=d.currentRevisionId WHERE d.archived=FALSE AND " + (collaboration == null ? "1=1" : collaboration.scope("d")));
         Map<String, Integer> itemCounts = new LinkedHashMap<>(), coverage = new LinkedHashMap<>(), entityLabels = new LinkedHashMap<>(), posLabels = new LinkedHashMap<>(), keywords = new LinkedHashMap<>();
         int savedCount = 0;
         for (String task : TASKS) { itemCounts.put(task, 0); coverage.put(task, 0); }

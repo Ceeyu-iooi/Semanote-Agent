@@ -76,6 +76,7 @@ export async function syncReference() {
     ["README.md", "frontend/dist/README.md"],
     ["LICENSE", "frontend/dist/LICENSE"],
     ["frontend/src/assets/semanote-mark.svg", "frontend/dist/frontend/src/assets/semanote-mark.svg"],
+    ["frontend/src/assets/semanote-logo.png", "frontend/dist/frontend/src/assets/semanote-logo.png"],
   );
   for (const name of await readdir(resolve(projectRoot, "docs/licenses")))
     copies.push([`docs/licenses/${name}`, `frontend/dist/licenses/${name}`]);

@@ -1,0 +1,49 @@
+name: semanote
+services:
+  database:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: semanote
+      MYSQL_USER: semanote
+      MYSQL_PASSWORD: ${SEMANOTE_DB_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?required}
+    volumes:
+      - database:/var/lib/mysql
+    command: ["--innodb-buffer-pool-size=512M", "--max-connections=80", "--performance-schema=OFF"]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -u$$MYSQL_USER -e 'SELECT 1' $$MYSQL_DATABASE >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 1536m
+  web:
+    image: semanote:${SEMANOTE_IMAGE_TAG:-current}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      network: host
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      SEMANOTE_DB_URL: jdbc:mysql://database:3306/semanote?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_bin&serverTimezone=UTC
+      SEMANOTE_DB_USER: semanote
+      SEMANOTE_DB_PASSWORD: ${SEMANOTE_DB_PASSWORD:?required}
+      SEMANOTE_BOOTSTRAP_PASSWORD: ${SEMANOTE_BOOTSTRAP_PASSWORD:?required}
+      SEMANOTE_PUBLIC_ORIGIN: https://semanote.ceeyuiooi.com
+      SEMANOTE_JOB_WORKERS: 2
+      SEMANOTE_DB_POOL_SIZE: 8
+    volumes:
+      - ../../runtime:/app/profile
+      - ../.git:/app/.git:ro
+    depends_on:
+      database:
+        condition: service_healthy
+    mem_limit: 1536m
+    cpus: 3
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  database:
