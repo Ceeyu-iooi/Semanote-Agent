@@ -5,3 +5,13 @@
 固定 SHA-256：`8cffe2b03b5aa7364f58152b3205a110430b3976f413a72940be1029d27e3be7`。核验对象就是纳入既有公开白名单的同一 PNG 文件，不以 DOM 检查或另一次截图替代。
 
 本轮业务界面截图仅在 `profile/verification/final-ui` 保存，不纳入公开截图白名单。Logo 的生成来源见 [记录](logo.md)。
+
+
+## 2026-12-11 · Papilot 工作台配图
+
+已逐张打开并核验实际保存的 assets/readme/dashboard.png 与 assets/readme/annotation-demo.png，随后固定摘要。两图来自本轮真实 Vue＋Spring Boot＋隔离 MySQL；仅含原创合成读书会文本、人工标注和合成 CSV 文本，无真实语料、凭据、日志或真实用户身份。截图采用减少动效偏好，数字与图表已进入实际终态。
+
+- dashboard.png：6beada6eb2edc5e3a721c4e5f11f4ace83b59b5ac024c0fa59972c22e9b2cfdf
+- annotation-demo.png：9dced0d05a5bcbf73444a9effc74cd8e8754fc536b4d1dc51bc53415b72547c5
+
+这两个同一文件沿用已有逐文件公开白名单；不把另一份截图或 DOM 检查当作本文件的视觉核验。

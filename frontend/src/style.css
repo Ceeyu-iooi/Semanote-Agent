@@ -2856,7 +2856,7 @@ b {
   overflow: auto;
 }
 .log-table {
-  /* 边框模型、字号与行线由 dashboard-theme.css 的 Notion 表格块统一给出
+  /* 边框模型、字号与行线由 papilot-workspace.css 的 共享表格块统一给出
      （那里用 separate 才能让粘顶表头把 1px 底边一起停住），这里只保留
      日志表必须的最小宽度。 */
   width: 100%;
@@ -2867,8 +2867,8 @@ b {
 }
 .log-table th,
 .log-table td {
-  /* 单元格内边距、行线、粘顶表头与悬停由 dashboard-theme.css 的
-     Notion 表格共享块统一负责，这里只保留日志表的既有排版约束，
+  /* 单元格内边距、行线、粘顶表头与悬停由 papilot-workspace.css 的
+     共享表格共享块统一负责，这里只保留日志表的既有排版约束，
      避免两套规则互相覆盖。 */
   vertical-align: top;
 }

@@ -99,7 +99,7 @@ node tools/setup.mjs
 
 ## 致谢
 
-感谢 Vue、Bootstrap、Spring Boot、Node.js 和 MySQL 社区。
+界面组件由 [Papilot](https://github.com/PapilotAI/papilot) 移植为 Vue，交互图表引入 [Lingxi-Workspace](https://github.com/Ceeyu-iooi/Lingxi-Workspace)。感谢 Vue、Bootstrap、Spring Boot、Node.js 和 MySQL 社区。来源与许可见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 许可证
 
