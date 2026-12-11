@@ -46,7 +46,6 @@ const page = ref("dashboard"),
   jobs = ref([]),
   statistics = ref(null),
   meta = ref(null);
-const isAdmin = computed(() => sessionUser.value?.role === "admin");
 const canAnnotate = computed(
   () => current.value?.permissions?.annotate !== false,
 );
@@ -77,12 +76,7 @@ const settingEntries = computed(() => [
   ["appearance", "外观"],
   ["notifications", "通知"],
   ["shortcuts", "快捷键"],
-  ...(isAdmin.value
-    ? [
-        ["model", "模型 API"],
-        ["usage", "使用统计"],
-      ]
-    : []),
+  ["model", "模型 API"], ["usage", "使用统计"],
 ]);
 async function switchAccount() {
   if (accountBusy.value) return;
@@ -398,7 +392,6 @@ async function openCandidate(id) {
   }
 }
 function openEditor(document = null) {
-  if (!isAdmin.value) return;
   if (editorBusy.value) return;
   editorSession++;
   const text = document?.revision.textBody ?? "";
@@ -618,6 +611,21 @@ async function importFiles(files) {
   } finally {
     importBusy.value = false;
   }
+}
+const archiveBusy = ref(false);
+async function archiveDocuments(rows) {
+  if (archiveBusy.value) return;
+  if (!window.confirm('将选中的 ' + rows.length + ' 份文本移入回收站？可以恢复。')) return;
+  if (editing.value && !leaveDraft()) return;
+  archiveBusy.value = true;
+  let saved = 0;
+  try {
+  for (const row of rows) {
+    try { await send('/documents/' + row.id + '/archive', {rowVersion: row.rowVersion, archived: true}); saved++; }
+    catch (error) { actionError.value = '已删除 ' + saved + ' 份；其余保留。' + message(error); break; }
+  }
+  await refresh(); notice.value = '已将 ' + saved + ' 份文本移入回收站。';
+  } finally { archiveBusy.value = false; }
 }
 async function archiveDocument(document, archived) {
   if (editing.value && !leaveDraft()) return;
@@ -1375,7 +1383,6 @@ function selectAnnotationRange(range) {
     activeLayer.value = "ner";
 }
 function startSourceEditing() {
-  if (!isAdmin.value) return;
   if (editing.value || editorBusy.value) return;
   editorSession++;
   const document = current.value;
@@ -1412,7 +1419,6 @@ async function openSettings() {
   const sequence = ++settingsSequence;
   settingsError.value = "";
   settingsDialog.value.showModal();
-  if (!isAdmin.value) return;
   settingsLoading.value = true;
   try {
     const value = await request("/settings/model");
@@ -1484,6 +1490,8 @@ function canExport() {
       :documents="documents"
       :current-id="current?.id"
       @open="openDocument"
+      @archive="archiveDocument"
+      @rename="async id => { if (await openDocument(id)) openEditor(current); }"
       :active-count="activeCount"
       :running-count="runningJobs.length"
       :has-document="Boolean(current)"
@@ -1585,11 +1593,12 @@ function canExport() {
               />
               <TextLibrary
                 :documents="documents"
-                :busy="importBusy"
+                :busy="importBusy || archiveBusy"
                 @open="openDocument"
                 @create="openEditor()"
                 @import="importInput.click()"
                 @archive="archiveDocument"
+                @bulk-archive="archiveDocuments"
                 @batch="showModel"
               />
             </div>
@@ -1708,7 +1717,7 @@ function canExport() {
                   class="button-row"
                 >
                   <span class="caption muted"
-                    >部分结果不可用，可保留成功层后重试。</span
+                    >{{ Object.entries(candidate.response?.layers || {}).filter(([, layer]) => layer.status === 'failed').map(([task]) => taskNames[task]).join('、') || '部分图层' }}未通过校验；成功层已保留，可仅重试失败层。</span
                   ><button
                     class="text-action"
                     @click="showModel([current], candidate)"
@@ -1783,7 +1792,7 @@ function canExport() {
                     </div>
                     <div class="tool-group">
                       <button
-                        v-if="!sourceEditing && isAdmin"
+                        v-if="!sourceEditing"
                         class="tool-button"
                         :disabled="
                           editing ||
@@ -2635,7 +2644,7 @@ function canExport() {
               :aria-current="settingsTab === id ? 'page' : undefined"
               @click="settingsTab = id"
             >
-              {{ label }}
+              <AppIcon :name="({general:'settings',appearance:'sun',notifications:'bell',shortcuts:'keyboard',model:'code',usage:'chart'})[id]" :size="18" />{{ label }}
             </button>
           </nav>
           <div class="settings-content">
@@ -2664,7 +2673,7 @@ function canExport() {
                   {{ accountBusy ? "正在退出…" : "切换账户" }}</button
                 ><span v-else class="muted">本机单人模式</span>
               </div>
-              <div v-if="isAdmin" class="settings-row">
+              <div class="settings-row">
                 <div>
                   <strong>开发者中心</strong>
                   <p>设计规范、系统架构与真实 Git 时间轴</p>
@@ -2724,7 +2733,7 @@ function canExport() {
               v-else-if="settingsTab === 'appearance'"
               class="settings-fields"
             >
-              <div class="settings-row"><span>外观</span><ThemeToggle /></div>
+              <div class="settings-row"><span>模式</span><ThemeToggle previews /></div>
               <label
                 >文字大小
                 <select
@@ -2763,7 +2772,7 @@ function canExport() {
               </p>
             </div>
             <fieldset
-              v-else-if="settingsTab === 'model' && isAdmin"
+              v-else-if="settingsTab === 'model'"
               class="settings-fields model-preferences-fields"
               :disabled="settingsLoading || settingsBusy"
             >

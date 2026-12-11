@@ -4,16 +4,21 @@ import { computed, ref, watch } from "vue";
 import AppIcon from "./AppIcon.vue";
 import LibrarySummary from "./LibrarySummary.vue";
 import DocumentHistory from "./DocumentHistory.vue";
-import { sessionUser } from "../session.js";
 const props = defineProps({ documents: Array, busy: Boolean });
-const emit = defineEmits(["open", "create", "import", "archive", "batch"]);
+const emit = defineEmits([
+  "open",
+  "create",
+  "import",
+  "archive",
+  "batch",
+  "bulk-archive",
+]);
 const query = ref(""),
   filter = ref("all"),
   selectedId = ref(null),
   selection = ref([]),
   page = ref(1),
   tab = ref("summary");
-const isAdmin = computed(() => sessionUser.value?.role === "admin");
 const rows = computed(() =>
   (props.documents || []).filter(
     (row) =>
@@ -74,7 +79,7 @@ const date = (value) =>
               份待标注
             </p>
           </div>
-          <div v-if="isAdmin" class="button-row">
+          <div class="button-row">
             <button
               class="button secondary"
               :disabled="busy"
@@ -112,6 +117,28 @@ const date = (value) =>
             {{ label }}
           </button>
         </div>
+        <div
+          v-if="filter !== 'archived' && shown.length"
+          class="library-select-page"
+        >
+          <label
+            ><input
+              type="checkbox"
+              :checked="shown.every((row) => selection.includes(row.id))"
+              :indeterminate="
+                shown.some((row) => selection.includes(row.id)) &&
+                !shown.every((row) => selection.includes(row.id))
+              "
+              @change="
+                selection = $event.target.checked
+                  ? [...new Set([...selection, ...shown.map((row) => row.id)])]
+                  : selection.filter(
+                      (id) => !shown.some((row) => row.id === id),
+                    )
+              "
+            />选择本页 {{ shown.length }} 份</label
+          ><small>已选 {{ selection.length }} 份</small>
+        </div>
         <div v-if="selection.length" class="library-selection">
           <span>已选 {{ selection.length }} 份</span
           ><button
@@ -124,6 +151,17 @@ const date = (value) =>
             "
           >
             批量标注</button
+          ><button
+            class="text-action danger-text"
+            :disabled="busy"
+            @click="
+              emit(
+                'bulk-archive',
+                documents.filter((row) => selection.includes(row.id)),
+              )
+            "
+          >
+            批量删除</button
           ><button class="text-action" @click="selection = []">取消</button>
         </div>
         <div class="library-list-scroll">
@@ -217,7 +255,6 @@ const date = (value) =>
                   >
                     <AppIcon name="annotate" :size="16" />打开标注</button
                   ><button
-                    v-if="isAdmin"
                     class="button secondary"
                     @click="
                       selected.archived
@@ -283,11 +320,7 @@ const date = (value) =>
           <AppIcon name="library" :size="32" />
           <h2>选择一份文本</h2>
           <p>查看概要、更改历史，或继续标注</p>
-          <button
-            v-if="isAdmin"
-            class="button secondary"
-            @click="emit('create')"
-          >
+          <button class="button secondary" @click="emit('create')">
             <AppIcon name="plus" :size="16" />新建文本
           </button>
         </div>

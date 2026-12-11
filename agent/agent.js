@@ -26,7 +26,7 @@ import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "
 
 import { lockCache } from './cacheLock.js';
 
-export const adapterVersion = "2.3.0";
+export const adapterVersion = "2.4.0";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -87,7 +87,7 @@ function candidate(task, payload, sentences, semanticSegments) {
   if (task === "ner")
     return value.map((tuple) => ({
       itemText: tuple[0],
-      label: tuple[1],
+      label: ({ PER: 'PERSON', LOC: 'LOCATION', ORG: 'ORGANIZATION' })[tuple[1]] || tuple[1],
       ...(tuple.length > 2 ? { occurrence: tuple[2] } : {}),
     }));
   if (["sentiment", "intent", "semantic"].includes(task))
@@ -176,7 +176,7 @@ function splitLongParagraph(chars, start, end) {
  * 段落之间原有的空白/换行仍留在前一段尾部以保证拼接 == 原文。全空白文本返回单个段。
  * 返回值保持 items 结构（itemText 与码点 spans），由 convertItems 重新校验并重建身份。
  */
-export function paragraphs(text, semantic = []) {
+export function paragraphUnits(text, semantic = []) {
   const chars = Array.from(text);
   if (!chars.length) return [];
   const strong = new Set([0, chars.length]);
@@ -252,6 +252,35 @@ export function paragraphs(text, semantic = []) {
       itemText: chars.slice(start, end).join(""),
       spans: [{ start, end }],
     }));
+}
+/** Build readable paragraphs locally: preserve explicit lines, group short related
+ * sentences, and never break an unfinished quotation/bracket at a sentence mark.
+ * Semantic evidence can suggest a topic boundary only at a complete source unit.
+ */
+export function paragraphs(text, semantic = []) {
+  const units = paragraphUnits(text);
+  const topicStarts = new Set(semantic.map(item => item?.spans?.[0]?.start));
+  const output = [];
+  let start = 0, end = 0, size = 0, depth = 0, doubleQuote = false, singleQuote = false;
+  const flush = () => { if (end > start) output.push({ itemText: Array.from(text).slice(start,end).join(''), spans: [{start,end}] }); start=end; size=0; };
+  for (let index=0; index<units.length; index++) {
+    const unit=units[index];
+    if (size >= 80 && depth === 0 && !doubleQuote && !singleQuote && topicStarts.has(unit.spans[0].start)) flush();
+    const chars = Array.from(unit.itemText);
+    for (let i = 0; i < chars.length; i++) {
+      const char = chars[i];
+      if (char === '"') doubleQuote = !doubleQuote;
+      else if (char === "'" && !(/[A-Za-z0-9]/.test(chars[i-1] || '') && /[A-Za-z0-9]/.test(chars[i+1] || ''))) singleQuote = !singleQuote;
+      else if (/[“‘「『（【《(\[]/u.test(char)) depth++;
+      else if (/[”’」』）】》)\]]/u.test(char)) depth=Math.max(0,depth-1);
+    }
+    end=unit.spans[0].end; size=end-start;
+    const explicitLine=/[\r\n]\s*$/u.test(unit.itemText);
+    const next=units[index+1];
+    const nextLength=next ? next.spans[0].end-next.spans[0].start : 0;
+    if (explicitLine || (depth===0 && !doubleQuote && !singleQuote && (size>=320 || (size>=160 && size+nextLength>320)))) flush();
+  }
+  flush(); return output;
 }
 function mergeItems(task, parts, text) {
   if (task === "keywords") {
@@ -368,8 +397,8 @@ export async function annotate(
     // remain explicit failures; neither shortening nor retries occur after billing.
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
-    // 2.8.0：每字符 token 估计固定为 10，只由 tokenBudget 决定，任务选择不影响 chunk 边界。
-    tokensPerChar = 10,
+    // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
+    tokensPerChar = 24,
     chunkLimit = Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / tokensPerChar))),
     textChunks = chunks(request.text, chunkLimit, layers.segmentation.result?.items);
   onProgress({

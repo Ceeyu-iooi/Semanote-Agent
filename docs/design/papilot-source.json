@@ -36,6 +36,26 @@
     {
       "path": "frontend/src/charts/lingxi/activity-skyline3d.js",
       "sha256": "f0af0d54531006338295d62a0227a8145c54dfec2d0ea4d44b42e9dc230d13ca"
+    },
+    {
+      "path": "frontend/src/components/ActionMenu.vue",
+      "sha256": "5317c8618aa8330cc7a287475883ddb2260f1dc883b0cfbda7e86851179c559f"
+    },
+    {
+      "path": "frontend/src/styles/papilot/settings.css",
+      "sha256": "068953d1aeb0cda958c3de983346107ed935bd1a668c11865b7effe8c4533f9f"
+    },
+    {
+      "path": "frontend/src/styles/papilot/appearance-settings.css",
+      "sha256": "03627d84e54679037d41e7a6cab7dda7e3d0c4a7ad096302b69cd3f59ec49b2b"
+    },
+    {
+      "path": "frontend/src/styles/papilot-refinement.css",
+      "sha256": "b3aa0ba5369a71f90e6ed2aa329e38946e6514a7f065ebd4f8a626f9924a36b3"
+    },
+    {
+      "path": "frontend/src/styles/evidence-charts.css",
+      "sha256": "0f58330bf3298efd1a3b974e1cd6c847e7180501629dd3e31ff5916311a40a16"
     }
   ]
 }

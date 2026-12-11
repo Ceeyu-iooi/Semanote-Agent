@@ -73,12 +73,16 @@ const eventModel = computed(() => ({
     }],
   })),
   links: events.value.slice(1).map((_, i) => ({
-    id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1),
+    id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1), label: "先后顺序",
   })),
 }));
 const model = computed(() => tab.value === "events" ? eventModel.value : relationModel.value);
-const source = computed(() => template.value && model.value.nodes.length
-  ? workspaceDiagram(template.value, model.value, theme.value, reduced.value) : "");
+const rendered = computed(() => {
+  if (!template.value || !model.value.nodes.length) return {source: '', error: false};
+  try { return {source: workspaceDiagram(template.value, model.value, theme.value, reduced.value), error: false}; }
+  catch { return {source: '', error: true}; }
+});
+const source = computed(() => rendered.value.source);
 const entries = computed(() => [...model.value.nodes, ...model.value.links]);
 const active = computed(() => entries.value.find(entry => entry.id === selection.value));
 watch(() => props.layers, () => { selection.value = null; detailPosition.value = null; });
@@ -196,7 +200,7 @@ onUnmounted(() => {
       </div>
     </header>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
-    <p v-else-if="loadError" class="empty-state">无法加载 Archify 图谱，请刷新页面重试。</p>
+    <p v-else-if="loadError || rendered.error" class="empty-state">无法加载 Archify 图谱，请刷新页面重试。</p>
     <div v-else-if="source" class="workspace-graph-stage">
       <Transition name="workspace-graph-fade" mode="out-in">
         <iframe :key="tab" ref="frame" :srcdoc="source" :title="model.title" class="workspace-graph-frame" @load="bindViewer"></iframe>

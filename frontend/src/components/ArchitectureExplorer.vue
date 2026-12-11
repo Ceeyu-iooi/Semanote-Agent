@@ -3,9 +3,17 @@ import { ref, onMounted, onUnmounted } from "vue";
 const props = defineProps({ view: Object });
 const emit = defineEmits(["navigate"]);
 const frame = ref(null);
-function syncTheme() { const doc = frame.value?.contentDocument; const theme = document.documentElement.dataset.theme || 'light'; if (doc?.documentElement.dataset.theme !== theme) doc?.getElementById('btn-theme')?.click(); }
+function syncTheme() {
+  const doc = frame.value?.contentDocument;
+  const theme = document.documentElement.dataset.theme || 'light';
+  if (doc?.documentElement.dataset.theme !== theme) doc?.getElementById('btn-theme')?.click();
+  if (doc) {
+    if (document.documentElement.dataset.motion === 'reduced') doc.documentElement.dataset.motion = 'still';
+    else delete doc.documentElement.dataset.motion;
+  }
+}
 let observer;
-onMounted(() => { observer = new MutationObserver(syncTheme); observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); });
+onMounted(() => { observer = new MutationObserver(syncTheme); observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-motion'] }); });
 onUnmounted(() => observer?.disconnect());
 const destinations = {
   vue: "frontend",

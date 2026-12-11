@@ -36,7 +36,8 @@ function between(from, to) {
 export function workspaceDiagram(template, diagram, theme, reduced) {
   const doc = new DOMParser().parseFromString(template, "text/html");
   const svg = doc.querySelector(".diagram-container > svg");
-  const card = svg.querySelector("[data-node-id][data-node-kind=frontend]");
+  const card = svg?.querySelector('[data-node-id]');
+  if (!svg || !card) throw new Error('invalidGraphTemplate');
   const { width, height, positions } = layout(diagram.nodes.length, diagram.timeline);
   const pointById = new Map(diagram.nodes.map((node, index) => [node.id, positions[index]]));
   const make = (kind, attrs, wording) => {

@@ -2,6 +2,8 @@
 
 2026-12-10 增补：[多用户协作契约](collaboration-contract.md) 与 [服务器部署](server-deployment.md) 覆盖下方历史单人/局域网范围；十一层标注、码点、不可变修订及快照规则继续适用。
 
+2026-12-11 用户统一登录成员的工作区功能，仅账户管理和派发任务限管理员；详见现行协作契约。
+
 ## 当前实现
 
 Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并通过本地 JSON/NDJSON 管道调用 JavaScript 智能体。独立智能体 JSON/NDJSON 契约保持。发布端口 8090，开发后端 8081，Vite 5173。

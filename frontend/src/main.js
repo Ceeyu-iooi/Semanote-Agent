@@ -14,12 +14,17 @@ import { reveal } from "./motion.js";
 import "./styles/interaction.css";
 import "./styles/review-workspace.css";
 import "./styles/papilot/shell.css";
+import "./styles/papilot/settings.css";
+import "./styles/papilot/appearance-settings.css";
 import "./styles/papilot/library-panel.css";
 import "./styles/lingxi-charts.css";
+import "./styles/evidence-charts.css";
 import "./styles/papilot-workspace.css";
+import "./styles/papilot-refinement.css";
 
 try {
-  document.documentElement.dataset.theme = localStorage.getItem("semanote.theme") === "dark" ? "dark" : "light";
+  const followsSystem = localStorage.getItem('semanote.themeMode') === 'system';
+  document.documentElement.dataset.theme = (followsSystem ? matchMedia('(prefers-color-scheme: dark)').matches : localStorage.getItem("semanote.theme") === "dark") ? "dark" : "light";
   const preferences = JSON.parse(
     localStorage.getItem("semanote.preferences") || "{}",
   );
