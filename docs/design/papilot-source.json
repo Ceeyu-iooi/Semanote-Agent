@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-11",
+  "sources": [
+    {
+      "repository": "PapilotAI/papilot",
+      "commit": "8a4c12f8b7636bfc905cb753c7210c748db92dec",
+      "license": "MIT"
+    },
+    {
+      "repository": "Ceeyu-iooi/Lingxi-Workspace",
+      "commit": "fdcaa1198fe06b597252d456da8fc3a83864cc95",
+      "license": "CC BY-NC 4.0; skyline MIT"
+    }
+  ],
+  "files": [
+    {
+      "path": "docs/design/tokens.css",
+      "sha256": "da1a531ed3aa63b97983021168dd79fda9a01696ceada26bc9ddef6941747c67"
+    },
+    {
+      "path": "frontend/src/styles/papilot/shell.css",
+      "sha256": "7f38276d82150e868eab33b3b9621edf98e9e5b0a4a3d90916b914c88057f782"
+    },
+    {
+      "path": "frontend/src/styles/papilot/library-panel.css",
+      "sha256": "e3e029b3798b24fcb7accd8c06c8bcb770a56b0c44e1a72e9420f41ece1d2054"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/usage-charts.js",
+      "sha256": "6c9ca92c9a15238fa352c0b01be12085090e6611f830943c5d511521ea44856a"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/chart-scale.js",
+      "sha256": "9dc87eeb5de6850eb821897e7c4264ddf58e504e3f9a96a4a55b31f85cc24569"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/activity-skyline3d.js",
+      "sha256": "f0af0d54531006338295d62a0227a8145c54dfec2d0ea4d44b42e9dc230d13ca"
+    }
+  ]
+}

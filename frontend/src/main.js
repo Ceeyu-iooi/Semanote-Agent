@@ -13,7 +13,10 @@ import DeveloperCenter from "./components/DeveloperCenter.vue";
 import { reveal } from "./motion.js";
 import "./styles/interaction.css";
 import "./styles/review-workspace.css";
-import "./styles/dashboard-theme.css";
+import "./styles/papilot/shell.css";
+import "./styles/papilot/library-panel.css";
+import "./styles/lingxi-charts.css";
+import "./styles/papilot-workspace.css";
 
 try {
   document.documentElement.dataset.theme = localStorage.getItem("semanote.theme") === "dark" ? "dark" : "light";

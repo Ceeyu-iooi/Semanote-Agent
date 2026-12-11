@@ -16,6 +16,9 @@ import DocumentInsights from "./components/DocumentInsights.vue";
 import ModelLogs from "./components/ModelLogs.vue";
 import ModelProviders from "./components/ModelProviders.vue";
 import ExtraLayerEditor from "./components/ExtraLayerEditor.vue";
+import TextLibrary from "./components/TextLibrary.vue";
+import ThemeToggle from "./components/ThemeToggle.vue";
+import DocumentHistory from "./components/DocumentHistory.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
 import FrequencyDetails from "./components/FrequencyDetails.vue";
@@ -43,22 +46,23 @@ const page = ref("dashboard"),
   jobs = ref([]),
   statistics = ref(null),
   meta = ref(null);
-const isAdmin = computed(() => sessionUser.value?.role === 'admin');
-const canAnnotate = computed(() => current.value?.permissions?.annotate !== false);
+const isAdmin = computed(() => sessionUser.value?.role === "admin");
+const canAnnotate = computed(
+  () => current.value?.permissions?.annotate !== false,
+);
 const loading = ref(true),
   refreshBusy = ref(false),
   loadError = ref(""),
   notice = ref(""),
   actionError = ref("");
-const query = ref(""),
-  showArchived = ref(false),
-  selectedIds = ref([]),
-  current = ref(null);
+const current = ref(null);
 watch(
   () => [page.value, current.value?.id],
   async () => {
     await nextTick();
-    document.querySelector('.main-content')?.scrollTo({ top: 0, behavior: "instant" });
+    document
+      .querySelector(".main-content")
+      ?.scrollTo({ top: 0, behavior: "instant" });
   },
 );
 const candidate = ref(null),
@@ -66,6 +70,53 @@ const candidate = ref(null),
   history = ref(null),
   showHistory = ref(false);
 const graphFocus = ref(null);
+const accountBusy = ref(false);
+const settingsSearch = ref("");
+const settingEntries = computed(() => [
+  ["general", "通用"],
+  ["appearance", "外观"],
+  ["notifications", "通知"],
+  ["shortcuts", "快捷键"],
+  ...(isAdmin.value
+    ? [
+        ["model", "模型 API"],
+        ["usage", "使用统计"],
+      ]
+    : []),
+]);
+async function switchAccount() {
+  if (accountBusy.value) return;
+  accountBusy.value = true;
+  try {
+    await send("/auth/logout", {});
+    location.reload();
+  } catch (error) {
+    settingsError.value = message(error);
+  } finally {
+    accountBusy.value = false;
+  }
+}
+function shortcut(event) {
+  if (
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.target.closest('input,textarea,select,[contenteditable="true"]')
+  )
+    return;
+  const destination = { 1: "dashboard", 2: "library", 3: "statistics" }[
+    event.key
+  ];
+  if (destination) {
+    event.preventDefault();
+    navigate(destination);
+  } else if (event.key === ",") {
+    event.preventDefault();
+    openSettings();
+  }
+}
+onMounted(() => window.addEventListener("keydown", shortcut));
+onUnmounted(() => window.removeEventListener("keydown", shortcut));
 const activeLayer = ref("ner"),
   focusedIds = ref([]),
   editing = ref(false),
@@ -115,7 +166,13 @@ const detailTaskNames = computed(() =>
     Object.entries(taskNames).filter(
       ([task]) =>
         editing.value ||
-        !["segmentation", "paragraphs", "relations", "events", "semantic"].includes(task),
+        ![
+          "segmentation",
+          "paragraphs",
+          "relations",
+          "events",
+          "semantic",
+        ].includes(task),
     ),
   ),
 );
@@ -123,7 +180,9 @@ const detailAllowed = computed(
   () =>
     editing.value || Object.hasOwn(detailTaskNames.value, activeLayer.value),
 );
-const detailLayer = computed(() => detailAllowed.value ? activeLayer.value : "ner");
+const detailLayer = computed(() =>
+  detailAllowed.value ? activeLayer.value : "ner",
+);
 const frequencyMap = computed(() =>
   displayItems.value.reduce((map, item) => {
     const key = JSON.stringify([item.itemText, item.label]);
@@ -133,7 +192,9 @@ const frequencyMap = computed(() =>
 );
 const itemFrequency = (item) =>
   frequencyMap.value.get(JSON.stringify([item.itemText, item.label])) || 0;
-const detailRows = computed(() => displayItems.value.map((item, index) => ({ item, index })));
+const detailRows = computed(() =>
+  displayItems.value.map((item, index) => ({ item, index })),
+);
 watch(editing, (value) => {
   if (!value) pendingExtraForms.clear();
 });
@@ -143,15 +204,6 @@ let pollTimer,
   editSession = 0,
   historySequence = 0,
   editorSession = 0;
-const filteredDocuments = computed(() =>
-  documents.value.filter(
-    (item) =>
-      Boolean(item.archived) === showArchived.value &&
-      `${item.title}\n${item.searchText ?? item.preview}`
-        .toLowerCase()
-        .includes(query.value.toLowerCase()),
-  ),
-);
 const activeCount = computed(
   () => documents.value.filter((item) => !item.archived).length,
 );
@@ -159,7 +211,11 @@ const runningJobs = computed(() =>
   jobs.value.filter((job) => ["queued", "running"].includes(job.state)),
 );
 const jobTab = ref("pending");
-const visibleJobs = computed(() => jobs.value.filter((job) => (job.state === "success") === (jobTab.value === "completed")));
+const visibleJobs = computed(() =>
+  jobs.value.filter(
+    (job) => (job.state === "success") === (jobTab.value === "completed"),
+  ),
+);
 const displayText = computed(
   () =>
     historicalSnapshot.value?.revision.textBody ??
@@ -309,12 +365,17 @@ async function openDocument(id) {
   }
 }
 async function openSubmittedSnapshot(documentId, snapshotId) {
-  if (!await openDocument(documentId)) return;
+  if (!(await openDocument(documentId))) return;
   const sequence = documentSequence;
   try {
-    const snapshot = await request(`/documents/${documentId}/snapshots/${snapshotId}`);
-    if (sequence === documentSequence && current.value?.id === documentId) historicalSnapshot.value = snapshot;
-  } catch (error) { actionError.value = message(error); }
+    const snapshot = await request(
+      `/documents/${documentId}/snapshots/${snapshotId}`,
+    );
+    if (sequence === documentSequence && current.value?.id === documentId)
+      historicalSnapshot.value = snapshot;
+  } catch (error) {
+    actionError.value = message(error);
+  }
 }
 async function openCandidate(id) {
   if (!leaveDraft()) return;
@@ -408,7 +469,8 @@ async function saveText() {
   }
 }
 const importDragDepth = ref(0);
-const dragHasFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+const dragHasFiles = (event) =>
+  Array.from(event.dataTransfer?.types || []).includes("Files");
 function enterImportZone(event) {
   if (!dragHasFiles(event)) return;
   event.preventDefault();
@@ -433,12 +495,20 @@ function selectImportFiles(event) {
   event.target.value = "";
   void importFiles(files);
 }
-const importDialog = ref(null), importChoice = ref(null), importProgress = ref(null);
-const exitDialog = ref(null), exitBusy = ref(false), exitError = ref(""), stopped = ref(false);
+const importDialog = ref(null),
+  importChoice = ref(null),
+  importProgress = ref(null);
+const exitDialog = ref(null),
+  exitBusy = ref(false),
+  exitError = ref(""),
+  stopped = ref(false);
 function previewCsv(file) {
-  const worker = new Worker(new URL("./csvPreview.js", import.meta.url), { type: "module" });
+  const worker = new Worker(new URL("./csvPreview.js", import.meta.url), {
+    type: "module",
+  });
   return new Promise((resolve, reject) => {
-    worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.count);
+    worker.onmessage = ({ data }) =>
+      data.error ? reject(new Error(data.error)) : resolve(data.count);
     worker.onerror = () => reject(new Error("CSV 预览无法读取。"));
     worker.postMessage(file);
   }).finally(() => worker.terminate());
@@ -450,14 +520,23 @@ async function chooseCsvLimit(file) {
   await nextTick();
   const dialog = importDialog.value;
   dialog.returnValue = "";
-  const result = new Promise((resolve) => dialog.addEventListener("close", () => {
-    resolve(dialog.returnValue === "import" ? importChoice.value.limit : null);
-  }, { once: true }));
+  const result = new Promise((resolve) =>
+    dialog.addEventListener(
+      "close",
+      () => {
+        resolve(
+          dialog.returnValue === "import" ? importChoice.value.limit : null,
+        );
+      },
+      { once: true },
+    ),
+  );
   dialog.showModal();
   return result;
 }
 async function uploadFile(file, limit) {
-  const form = new FormData(), id = createRequestId();
+  const form = new FormData(),
+    id = createRequestId();
   form.append("file", file);
   form.append("requestId", id);
   if (limit) form.append("limit", String(limit));
@@ -468,13 +547,24 @@ async function uploadFile(file, limit) {
     if (pending) return;
     pending = true;
     try {
-      const checkpoint = await request("/imports/" + id, { signal: controller.signal });
-      if (!controller.signal.aborted && checkpoint) importProgress.value = { name: file.name, ...checkpoint };
-    } catch { /* A progress read can fail independently of the import. */ }
-    finally { pending = false; }
+      const checkpoint = await request("/imports/" + id, {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted && checkpoint)
+        importProgress.value = { name: file.name, ...checkpoint };
+    } catch {
+      /* A progress read can fail independently of the import. */
+    } finally {
+      pending = false;
+    }
   }, 180);
-  try { return await request("/imports", { method: "POST", body: form }); }
-  finally { clearInterval(poll); controller.abort(); importProgress.value = null; }
+  try {
+    return await request("/imports", { method: "POST", body: form });
+  } finally {
+    clearInterval(poll);
+    controller.abort();
+    importProgress.value = null;
+  }
 }
 function openExit() {
   exitError.value = "";
@@ -490,20 +580,27 @@ async function stopWorkspace() {
     stopped.value = true;
     clearInterval(pollTimer);
     window.removeEventListener("beforeunload", beforeUnload);
-  } catch (error) { exitError.value = message(error); }
-  finally { exitBusy.value = false; }
+  } catch (error) {
+    exitError.value = message(error);
+  } finally {
+    exitBusy.value = false;
+  }
 }
 async function importFiles(files) {
   if (!files.length || importBusy.value) return;
   importBusy.value = true;
   actionError.value = "";
   notice.value = "";
-  let imported = 0, skipped = 0, completed = 0;
+  let imported = 0,
+    skipped = 0,
+    completed = 0;
   const failures = [];
   try {
     for (const file of files) {
       try {
-        const limit = /\.csv$/i.test(file.name) ? await chooseCsvLimit(file) : undefined;
+        const limit = /\.csv$/i.test(file.name)
+          ? await chooseCsvLimit(file)
+          : undefined;
         if (limit === null) continue;
         const result = await uploadFile(file, limit);
         imported += result.importedCount;
@@ -522,9 +619,6 @@ async function importFiles(files) {
     importBusy.value = false;
   }
 }
-function clearHiddenSelection() {
-  selectedIds.value = [];
-}
 async function archiveDocument(document, archived) {
   if (editing.value && !leaveDraft()) return;
   const session = editSession;
@@ -538,14 +632,18 @@ async function archiveDocument(document, archived) {
       current.value = updated;
     }
     await refresh();
-    selectedIds.value = selectedIds.value.filter((id) => id !== document.id);
     notice.value = archived ? "文本已归档，可在归档列表恢复。" : "文本已恢复。";
   } catch (error) {
     actionError.value = message(error);
   }
 }
 function showModel(targets, retryJob = null) {
-  if (current.value && targets.some(item => item.id === current.value.id) && !canAnnotate.value) return;
+  if (
+    current.value &&
+    targets.some((item) => item.id === current.value.id) &&
+    !canAnnotate.value
+  )
+    return;
   if (targets.length > 500) {
     actionError.value = "单批最多 500 份文本，请减少选择。";
     return;
@@ -1019,15 +1117,20 @@ onUnmounted(() => {
   window.removeEventListener("beforeunload", beforeUnload);
 });
 
-const libraryPage = ref(1),
-  librarySource = ref("all"),
-  sourceEditing = ref(false),
+const sourceEditing = ref(false),
   settingsDialog = ref(null),
-  settingsTab = ref("appearance"),
+  settingsTab = ref("general"),
   settingsError = ref(""),
   settingsBusy = ref(false),
   settingsLoading = ref(false);
-const overlayTasks = ["segmentation", "keywords", "pos", "ner", "paragraphs", "errors"];
+const overlayTasks = [
+  "segmentation",
+  "keywords",
+  "pos",
+  "ner",
+  "paragraphs",
+  "errors",
+];
 const enabledLayers = ref(["keywords", "ner", "paragraphs"]),
   exportFormat = ref("json");
 const defaultPreferences = {
@@ -1036,6 +1139,7 @@ const defaultPreferences = {
   lineHeight: 2.1,
   compact: false,
   reduceMotion: false,
+  taskNotifications: true,
   paper: "white",
 };
 function readPreferences() {
@@ -1049,6 +1153,17 @@ function readPreferences() {
   }
 }
 const preferences = reactive(readPreferences());
+watch(jobs, (next, previous) => {
+  if (!preferences.taskNotifications || !previous?.length) return;
+  const finished = next.filter(
+    (job) =>
+      previous.some(
+        (old) => old.id === job.id && ["queued", "running"].includes(old.state),
+      ) && !["queued", "running"].includes(job.state),
+  );
+  if (finished.length)
+    notice.value = finished.length + " 个标注任务已结束，请查看队列中的结果";
+});
 const modelPreferences = ref({ provider: "aliyun", providers: [] });
 const modelSettingsDraft = ref({ provider: "aliyun", providers: [] });
 let settingsSequence = 0;
@@ -1063,32 +1178,6 @@ watch(
       : "full";
   },
   { deep: true, immediate: true },
-);
-watch([query, showArchived, librarySource], () => {
-  libraryPage.value = 1;
-  selectedIds.value = [];
-});
-const sourceDocuments = computed(() =>
-  filteredDocuments.value.filter(
-    (item) =>
-      librarySource.value === "all" ||
-      (item.source.kind === "corpus") === (librarySource.value === "corpus"),
-  ),
-);
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(sourceDocuments.value.length / 24)),
-);
-const pagedDocuments = computed(() =>
-  sourceDocuments.value.slice(
-    (Math.min(libraryPage.value, pageCount.value) - 1) * 24,
-    Math.min(libraryPage.value, pageCount.value) * 24,
-  ),
-);
-const corpusCount = computed(
-  () =>
-    documents.value.filter(
-      (item) => !item.archived && item.source.kind === "corpus",
-    ).length,
 );
 const combinedItems = computed(() =>
   enabledLayers.value.flatMap((task) =>
@@ -1165,7 +1254,11 @@ const visualBreaks = computed(() =>
 );
 function revealAnnotation(task, itemId, start = null) {
   const documentId = current.value?.id;
-  if (itemId && overlayTasks.includes(task) && !enabledLayers.value.includes(task))
+  if (
+    itemId &&
+    overlayTasks.includes(task) &&
+    !enabledLayers.value.includes(task)
+  )
     enabledLayers.value.push(task);
   nextTick(() => {
     if (
@@ -1183,7 +1276,7 @@ function revealAnnotation(task, itemId, start = null) {
               ? ".evidence-explorer"
               : ["paragraphs", "semantic"].includes(task)
                 ? ".annotation-canvas"
-            : ".annotation-inspector",
+                : ".annotation-inspector",
       )
       ?.scrollIntoView({
         block: "center",
@@ -1197,8 +1290,9 @@ function revealAnnotation(task, itemId, start = null) {
 }
 const sourceEvidence = computed(() => {
   if (overlayTasks.includes(activeLayer.value)) return null;
-  return insightLayers.value[activeLayer.value]?.result?.items
-    ?.find(item => focusedIds.value.includes(item.itemId))?.spans?.[0];
+  return insightLayers.value[activeLayer.value]?.result?.items?.find((item) =>
+    focusedIds.value.includes(item.itemId),
+  )?.spans?.[0];
 });
 function focusInsight({ task, itemId, locateSource = false }) {
   if (["relations", "events"].includes(task) && !locateSource) {
@@ -1318,6 +1412,7 @@ async function openSettings() {
   const sequence = ++settingsSequence;
   settingsError.value = "";
   settingsDialog.value.showModal();
+  if (!isAdmin.value) return;
   settingsLoading.value = true;
   try {
     const value = await request("/settings/model");
@@ -1333,7 +1428,7 @@ async function openSettings() {
 }
 async function saveSettings() {
   if (settingsLoading.value || settingsBusy.value) return;
-  if (settingsTab.value === "appearance") {
+  if (settingsTab.value !== "model") {
     settingsDialog.value.close();
     notice.value = "界面设置已保存。";
     return;
@@ -1376,19 +1471,19 @@ function canExport() {
           current.value?.currentSnapshotId,
       );
 }
-function nextPage(delta) {
-  libraryPage.value = Math.max(
-    1,
-    Math.min(pageCount.value, libraryPage.value + delta),
-  );
-}
-
 </script>
 
 <template>
-  <div v-if="!stopped" class="workspace-app" :class="{ 'compact-mode': preferences.compact }">
+  <div
+    v-if="!stopped"
+    class="workspace-app"
+    :class="{ 'compact-mode': preferences.compact }"
+  >
     <TopNavigation
       :page="page"
+      :documents="documents"
+      :current-id="current?.id"
+      @open="openDocument"
       :active-count="activeCount"
       :running-count="runningJobs.length"
       :has-document="Boolean(current)"
@@ -1397,910 +1492,916 @@ function nextPage(delta) {
       @exit="openExit"
     />
     <div class="app-layout">
-      <main class="main-content" :class="{ 'workspace-content': page === 'workspace' }">
-      <Transition name="page" mode="out-in" appear><div :key="page" class="page-content">
-          <CollaborationView v-if="page === 'collaboration'" :documents="documents" @open-document="id => openDocument(id)" @open-snapshot="openSubmittedSnapshot" @manage-documents="navigate('library')" />
-        <div v-if="loadError" role="alert" class="feedback error-feedback">
-          <span>{{ loadError }}</span
-          ><button class="text-action" @click="refresh">重新连接</button>
-        </div>
-        <div v-if="conflictPending && editing" class="feedback">
-          <span>检测到其他页面的修改，草稿已保留。</span
-          ><button class="text-action" @click="reloadKeepingDraft">
-            载入最新版本
-          </button>
-        </div>
-        <div v-if="actionError" role="alert" class="feedback error-feedback">
-          <span>{{ actionError }}</span
-          ><button class="text-action" @click="actionError = ''">关闭</button>
-        </div>
-        <div v-if="notice" role="status" class="feedback">
-          <span>{{ notice }}</span
-          ><button class="text-action" @click="notice = ''">知道了</button>
-        </div>
-        <div v-if="importProgress" class="surface import-progress" role="status">
-          <strong>正在导入 {{ importProgress.name }}</strong>
-          <progress v-if="importProgress.total" :value="importProgress.completed" :max="importProgress.total" aria-label="导入进度"></progress>
-          <progress v-else aria-label="正在上传和检查文件"></progress>
-          <span v-if="importProgress.total">{{ importProgress.completed.toLocaleString() }} / {{ importProgress.total.toLocaleString() }} 份，提交后完成</span>
-          <span v-else>正在上传和检查文件…</span>
-        </div>
-        <div v-if="loading" class="empty-state">
-          <span class="loading-indicator"></span>
-          <h2>正在打开工作空间…</h2>
-        </div>
-        <div v-else-if="loadError && !meta" class="empty-state">
-          <h2>暂时无法读取工作空间</h2>
-          <p>请检查服务连接后重试。</p>
-        </div>
-        <DashboardView
-          v-else-if="page === 'dashboard'"
-          :documents="documents"
-          :jobs="jobs"
-          :statistics="statistics"
-          @navigate="navigate"
-          @open="openDocument"
-          @create="openEditor()"
-        />
-        <div v-else-if="page === 'library'" class="library-import-zone"
-          :class="{ 'is-file-over': importDragDepth > 0 }"
-          @dragenter="enterImportZone" @dragover="overImportZone"
-          @dragleave="leaveImportZone" @drop="dropImportFiles">
-          <section class="page-heading">
-            <div>
-              <h1>文本库<span class="heading-period">.</span></h1>
-              <p class="muted">管理文本并进入标注工作台</p>
+      <main
+        class="main-content"
+        :class="{ 'workspace-content': page === 'workspace' }"
+      >
+        <Transition name="page" mode="out-in" appear
+          ><div :key="page" class="page-content">
+            <CollaborationView
+              v-if="page === 'collaboration'"
+              :documents="documents"
+              @open-document="(id) => openDocument(id)"
+              @open-snapshot="openSubmittedSnapshot"
+              @manage-documents="navigate('library')"
+            />
+            <div v-if="loadError" role="alert" class="feedback error-feedback">
+              <span>{{ loadError }}</span
+              ><button class="text-action" @click="refresh">重新连接</button>
             </div>
-            <div v-if="isAdmin" class="button-row">
-              <button
-                class="btn btn-outline-primary library-import-button"
-                :disabled="importBusy"
-                @click="importInput.click()"
+            <div v-if="conflictPending && editing" class="feedback">
+              <span>检测到其他页面的修改，草稿已保留。</span
+              ><button class="text-action" @click="reloadKeepingDraft">
+                载入最新版本
+              </button>
+            </div>
+            <div
+              v-if="actionError"
+              role="alert"
+              class="feedback error-feedback"
+            >
+              <span>{{ actionError }}</span
+              ><button class="text-action" @click="actionError = ''">
+                关闭
+              </button>
+            </div>
+            <div v-if="notice" role="status" class="feedback">
+              <span>{{ notice }}</span
+              ><button class="text-action" @click="notice = ''">知道了</button>
+            </div>
+            <div
+              v-if="importProgress"
+              class="surface import-progress"
+              role="status"
+            >
+              <strong>正在导入 {{ importProgress.name }}</strong>
+              <progress
+                v-if="importProgress.total"
+                :value="importProgress.completed"
+                :max="importProgress.total"
+                aria-label="导入进度"
+              ></progress>
+              <progress v-else aria-label="正在上传和检查文件"></progress>
+              <span v-if="importProgress.total"
+                >{{ importProgress.completed.toLocaleString() }} /
+                {{ importProgress.total.toLocaleString() }} 份，提交后完成</span
               >
-                <AppIcon name="import" />{{
-                  importBusy ? "正在导入…" : "导入文本"
-                }}</button
-              ><button class="btn btn-primary" @click="openEditor()">
-                <AppIcon name="plus" />新建文本</button
-              ><input
+              <span v-else>正在上传和检查文件…</span>
+            </div>
+            <div v-if="loading" class="empty-state">
+              <span class="loading-indicator"></span>
+              <h2>正在打开工作空间…</h2>
+            </div>
+            <div v-else-if="loadError && !meta" class="empty-state">
+              <h2>暂时无法读取工作空间</h2>
+              <p>请检查服务连接后重试。</p>
+            </div>
+            <DashboardView
+              v-else-if="page === 'dashboard'"
+              :documents="documents"
+              :jobs="jobs"
+              :statistics="statistics"
+              @navigate="navigate"
+              @open="openDocument"
+              @create="openEditor()"
+            />
+            <div
+              v-else-if="page === 'library'"
+              class="library-import-zone"
+              :class="{ 'is-file-over': importDragDepth > 0 }"
+              @dragenter="enterImportZone"
+              @dragover="overImportZone"
+              @dragleave="leaveImportZone"
+              @drop="dropImportFiles"
+            >
+              <input
                 ref="importInput"
                 class="visually-hidden"
                 type="file"
                 multiple
                 accept=".txt,.md,.csv,.docx"
-                aria-label="导入 DOCX、TXT、MD 或 CSV"
+                aria-label="导入文本文件"
                 @change="selectImportFiles"
               />
+              <TextLibrary
+                :documents="documents"
+                :busy="importBusy"
+                @open="openDocument"
+                @create="openEditor()"
+                @import="importInput.click()"
+                @archive="archiveDocument"
+                @batch="showModel"
+              />
             </div>
-          </section>
-          <section class="library-summary">
-            <div>
-              <span class="summary-number">{{
-                activeCount.toLocaleString()
-              }}</span
-              ><span>份文本</span>
-            </div>
-            <div class="summary-note">
-              <strong>{{ corpusCount.toLocaleString() }} 份初始语料</strong
-              ><span>多维标注 · 自动分析 · 人工校对</span>
-            </div>
-            <button class="text-action" @click="navigate('statistics')">
-              查看统计 <AppIcon name="arrow" />
-            </button>
-          </section>
-          <section class="surface library-surface">
-            <div class="panel-toolbar">
-              <div class="library-filters">
-                <div class="segmented-control">
+            <template v-else-if="page === 'workspace' && current">
+              <section class="workspace-heading">
+                <div>
                   <button
-                    :class="{ selected: !showArchived }"
-                    @click="showArchived = false"
+                    class="text-action caption"
+                    @click="navigate('library')"
                   >
-                    文本</button
-                  ><button
-                    :class="{ selected: showArchived }"
-                    @click="showArchived = true"
-                  >
-                    归档
+                    ← 文本库
                   </button>
+                  <h1>{{ current.title }}</h1>
+                  <div class="workspace-meta">
+                    <span class="quiet-badge">{{ currentState }}</span
+                    ><span>{{ Array.from(displayText).length }} 字符</span
+                    ><span>修订 {{ displayRevisionNumber }}</span>
+                  </div>
                 </div>
-                <select
-                  v-model="librarySource"
-                  class="form-select source-filter"
-                  aria-label="文本来源"
-                >
-                  <option value="all">全部来源</option>
-                  <option value="corpus">初始语料</option>
-                  <option value="personal">我的文本</option>
-                </select>
-              </div>
-              <label class="search-field"
-                ><AppIcon name="search" /><input
-                  v-model="query"
-                  type="search"
-                  placeholder="搜索文本或标题"
-                  aria-label="搜索文本"
-              /></label>
-            </div>
-            <div v-if="selectedIds.length" class="selection-toolbar">
-              <strong>已选 {{ selectedIds.length }} 份</strong
-              ><button
-                class="text-action"
-                @click="
-                  showModel(
-                    documents.filter((item) => selectedIds.includes(item.id)),
-                  )
-                "
-              >
-                批量自动标注</button
-              ><button class="text-action" @click="selectedIds = []">
-                取消选择
-              </button>
-            </div>
-            <div v-if="!sourceDocuments.length" class="empty-state">
-              <AppIcon name="library" />
-              <h2>{{ query ? "没有匹配的文本" : "这里还没有文本" }}</h2>
-              <button
-                v-if="query"
-                class="btn btn-outline-primary"
-                @click="query = ''"
-              >
-                清空搜索</button
-              ><button v-else class="btn btn-primary" @click="openEditor()">
-                新建文本
-              </button>
-            </div>
-            <div v-else class="compact-table-wrap library-table-wrap"><table class="compact-table"><colgroup><col class="library-select-col"><col><col class="library-time-col"><col class="library-state-col"><col class="library-action-col"></colgroup><thead><tr><th><span class="visually-hidden">选择</span></th><th>文件名称</th><th>更新时间</th><th>状态</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="document in pagedDocuments" :key="document.id">
-                <td><label v-if="!showArchived" class="document-select"
-                  ><input
-                    v-model="selectedIds"
-                    class="form-check-input"
-                    type="checkbox"
-                    :value="document.id"
-                    :aria-label="`选择 ${document.title}`"
-                /></label></td>
-                <td><button class="table-title" @click="openDocument(document.id)">{{ document.title }}</button></td>
-                <td>{{ timestamp(document.updatedAt) }}</td><td><span
-                      class="quiet-badge"
-                      :class="{ 'is-saved': document.currentSnapshotId }"
-                      >{{
-                        document.currentSnapshotId ? "已标注" : "待标注"
-                      }}</span
-                    ></td><td><Hint :text="showArchived ? '恢复到文本库' : '归档后可恢复'"
-                  ><button
-                    class="icon-button archive-action"
-                    :aria-label="`${showArchived ? '恢复' : '归档'} ${document.title}`"
-                    @click="archiveDocument(document, !showArchived)"
-                  >
-                    <AppIcon
-                      :name="showArchived ? 'jobs' : 'library'"
-                    /></button></Hint
-                ><button v-if="!showArchived" class="icon-button library-open" :aria-label="`打开 ${document.title}`" @click="openDocument(document.id)">→</button></td>
-              </tr></tbody></table></div>
-            <footer class="list-footer">
-                <span
-                  >{{ sourceDocuments.length.toLocaleString() }} 份文本</span
-                >
-              <div class="pagination-controls">
-                <button
-                  class="utility-button"
-                  :disabled="libraryPage <= 1"
-                  @click="nextPage(-1)"
-                >
-                  上一页</button
-                ><span>{{ libraryPage }} / {{ pageCount }}</span
-                ><button
-                  class="utility-button"
-                  :disabled="libraryPage >= pageCount"
-                  @click="nextPage(1)"
-                >
-                  下一页
-                </button>
-              </div>
-            </footer>
-          </section>
-        </div>
-        <template v-else-if="page === 'workspace' && current">
-          <section class="workspace-heading">
-            <div>
-                <button
-                  class="text-action caption"
-                  @click="navigate('library')"
-                >
-                ← 文本库
-              </button>
-              <h1>{{ current.title }}</h1>
-              <div class="workspace-meta">
-                <span class="quiet-badge">{{ currentState }}</span
-                ><span>{{ Array.from(displayText).length }} 字符</span
-                ><span>修订 {{ displayRevisionNumber }}</span>
-              </div>
-            </div>
-            <div class="button-row">
-              <Hint text="查看文本修订和已保存的标注版本"
-                ><button class="utility-button" @click="toggleHistory">
-                  版本历史
-                </button></Hint
-              ><button
-                v-if="!current.archived && canAnnotate"
-                class="btn btn-primary"
-                :disabled="editing || sourceEditing || processing"
-                @click="showModel([current])"
-              >
-                <AppIcon name="play" />{{
-                  processing ? "正在标注" : "自动标注"
-                }}
-              </button>
-            </div>
-          </section>
-          <div v-if="current.archived" class="feedback">
-            <span>文本已归档</span
-            ><button
-              class="text-action"
-              @click="archiveDocument(current, false)"
-            >
-              恢复文本
-            </button>
-          </div>
-            <section
-              v-if="showHistory && history"
-              class="surface history-panel"
-            >
-            <h2>版本历史</h2>
-            <div class="history-revisions">
-              <button
-                v-for="revision in history.revisions"
-                :key="revision.id"
-                class="utility-button"
-                @click="viewRevision(revision)"
-              >
-                原文修订 {{ revision.revisionNumber }}</button
-              ><button
-                v-for="snapshot in history.snapshots"
-                :key="snapshot.id"
-                class="utility-button"
-                @click="viewHistory(snapshot.id)"
-              >
-                {{ snapshot.producerKind === "manual" ? "人工" : "自动" }} ·
-                {{ timestamp(snapshot.createdAt) }}
-              </button>
-            </div>
-          </section>
-          <div v-if="isHistorical" class="feedback">
-            <span>正在查看历史修订</span
-            ><button class="text-action" @click="returnCurrent">
-              回到当前版本
-            </button>
-          </div>
-          <section
-            v-if="candidate"
-            class="inference-progress"
-            :class="{ 'is-processing': processing }"
-          >
-            <div class="compact-progress-label"><span>{{ processing ? (candidate.state === 'queued' ? '等待标注' : candidate.progress?.phase === 'validating' ? '正在校验标注' : '正在分析文本') : stateNames[candidate.state] }}</span><strong>{{ Math.round((settledLayers / Math.max(1, totalLayers)) * 100) }}%</strong></div>
-            <div class="progress" role="progressbar" aria-label="标注进度" :aria-valuenow="Math.round(settledLayers / Math.max(1, totalLayers) * 100)" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" :style="{ width: settledLayers / Math.max(1,totalLayers) * 100 + '%' }"></div></div>
-            <button class="text-action caption" @click="returnCurrent">
-              返回当前保存版本
-            </button>
-            <p v-if="candidate.errorMessage" class="inline-error">
-              {{ candidate.errorMessage }}
-            </p>
-            <div
-              v-if="
-                ['failed', 'partialFailure', 'interrupted'].includes(
-                  candidate.state,
-                )
-              "
-              class="button-row"
-            >
-              <span class="caption muted"
-                >部分结果不可用，可保留成功层后重试。</span
-              ><button
-                class="text-action"
-                @click="showModel([current], candidate)"
-              >
-                重试失败层
-              </button>
-            </div>
-          </section>
-          <div
-            class="annotation-workspace immersive-workspace"
-            :class="{ 'source-editing': sourceEditing }"
-          >
-            <ExtractionRail
-              v-if="!sourceEditing"
-                :tasks="[
-                  'ner',
-                  'keywords',
-                  'pos',
-                  'errors',
-                ]"
-              :layers="insightLayers"
-              side="left"
-              @activate="activeLayer = $event"
-              :active-task="activeLayer"
-              :processing="Boolean(processing)"
-              :selected-tasks="effectiveTasks"
-              :source="currentState"
-              @focus="focusInsight"
-            />
-            <section
-                class="editor-surface card"
-                :class="{
-                  'paper-parchment': preferences.paper === 'parchment',
-                }"
-            >
-              <div class="editor-toolbar">
-                <div class="tool-group">
-                  <label class="sr-only" for="readingFont">字体</label
-                  ><select
-                    id="readingFont"
-                      class="form-select form-select-sm"
-                    v-model="preferences.fontFamily"
-                    aria-label="字体"
-                  >
-                    <option value="system-ui, sans-serif">系统字体</option>
-                    <option value="SimSun, serif">宋体</option>
-                    <option value="KaiTi, serif">楷体</option>
-                    <option value="monospace">等宽字体</option></select
-                  ><label class="sr-only" for="readingSize">字号</label
-                  ><select
-                    id="readingSize"
-                      class="form-select form-select-sm"
-                    v-model.number="preferences.fontSize"
-                    aria-label="字号"
-                  >
-                    <option
-                      v-for="size in [16, 17, 19, 21, 24, 28]"
-                      :key="size"
-                      :value="size"
-                    >
-                      {{ size }}
-                    </option></select
-                  ><Hint text="调整正文行距"
-                    ><select
-                      v-model.number="preferences.lineHeight"
-                      aria-label="行距"
-                    >
-                      <option
-                        v-for="height in [1.5, 1.8, 2.1, 2.5]"
-                        :key="height"
-                        :value="height"
-                      >
-                        {{ height }} 倍
-                      </option>
-                    </select></Hint
-                  >
-                </div>
-                <div class="tool-group">
-                  <button
-                    v-if="!sourceEditing && isAdmin"
-                    class="tool-button"
-                    :disabled="
-                        editing ||
-                        processing ||
-                        isHistorical ||
-                        current.archived
-                    "
-                    @click="startSourceEditing"
-                  >
-                    编辑原文</button
-                  ><button
-                    v-if="!editing && !sourceEditing && canAnnotate"
-                    class="tool-button"
-                    :disabled="processing || isHistorical || current.archived"
-                    @click="beginEditing"
-                  >
-                    人工标注</button
-                  ><button
-                    v-if="editing"
-                    class="tool-button"
-                    :disabled="saving"
-                    @click="
-                      editing = false;
-                      selection = null;
-                      actionError = '';
-                    "
-                  >
-                    取消草稿</button
-                  ><button
-                    v-if="sourceEditing"
-                    class="tool-button"
-                    :disabled="editorBusy"
-                    @click="cancelSourceEditing"
-                  >
-                    取消修改
-                  </button>
-                  <template v-if="!sourceEditing && canExport()">
-                    <select v-model="exportFormat" class="form-select form-select-sm" aria-label="导出格式">
-                      <option value="json">JSON</option>
-                      <option value="md">Markdown</option>
-                      <option value="txt">TXT</option>
-                    </select>
-                    <a class="tool-button text-action" :href="exportUrl()" download>导出结果 ↗</a>
-                  </template>
-                </div>
-              </div>
-              <div v-if="!sourceEditing" class="layer-toolbar layer-chips" role="group" aria-label="叠加图层">
-                <span class="caption muted">叠加图层</span
-                ><Hint
-                  v-for="task in overlayTasks"
-                  :key="task"
-                  :text="
-                    {
-                      segmentation: '词语边界与分词底线',
-                      keywords: '重要词语以波浪线表示',
-                      pos: '按词性改变文本颜色',
-                      ner: '按实体类别显示背景色',
-                      paragraphs: '仅增加视觉换行，原文不变',
-                    }[task] || taskNames[task] + '图层'
-                  "
-                  ><button
-                    class="layer-toggle"
-                    :class="[task, { enabled: enabledLayers.includes(task) }]"
-                    :aria-pressed="enabledLayers.includes(task)"
-                    @click="toggleLayer(task)"
-                  >
-                    <AppIcon :name="task" />{{ taskNames[task]
-                    }}<span v-if="enabledLayers.includes(task)">✓</span>
-                  </button></Hint
-                >
-              </div>
-              <div v-if="sourceEditing" class="source-edit-area">
-                <input
-                  v-model="editor.title"
-                  :disabled="editorBusy"
-                  class="inline-title"
-                  aria-label="文本标题"
-                  maxlength="200"
-                /><textarea
-                  v-model="editor.text"
-                  :disabled="editorBusy"
-                  class="inline-source-editor"
-                  aria-label="编辑原始文本"
-                  :style="{
-                    fontFamily: preferences.fontFamily,
-                    fontSize: `${preferences.fontSize}px`,
-                    lineHeight: preferences.lineHeight,
-                  }"
-                  maxlength="20000"
-                ></textarea>
-                <p v-if="editorError" class="inline-error" role="alert">
-                  {{ editorError }}
-                </p>
-                <button
-                  v-if="editorConflict"
-                  class="text-action"
-                  @click="reloadTextVersion"
-                >
-                  载入最新版本并保留输入
-                </button>
-                <details v-if="editorLatest">
-                  <summary>对照最新原文</summary>
-                  <p class="text-comparison">
-                    {{ editorLatest.revision.textBody }}
-                  </p>
-                </details>
-              </div>
-              <div
-                v-else
-                class="document-page"
-                :class="{ 'scanning-page': processing }"
-              >
-                <div class="document-running-label" v-if="processing">
-                  <span class="loading-indicator"></span>正在分析 ·
-                  已返回图层实时呈现
-                </div>
-                <p class="document-page-label">
-                  {{
-                    current.source.kind === "corpus"
-                      ? "CORPUS / 原始语料"
-                      : "DOCUMENT / 原始文本"
-                  }}
-                </p>
-                <AnnotationCanvas
-                  :text="displayText"
-                  :items="combinedItems"
-                  :breaks="visualBreaks"
-                  :selectable="editing && !saving"
-                  :focused-item="focusedIds[0]"
-                  :focus-range="sourceEvidence"
-                  :preferences="preferences"
-                  :reveal-key="
-                    preferences.reduceMotion
-                      ? ''
-                      : `${current.id}-${displayRevisionId}`
-                  "
-                  @select="selectAnnotationRange"
-                  @focus="focusAnnotations"
-                />
-              </div>
-              <div
-                v-if="
-                  editing &&
-                  selection &&
-                  ['ner', 'keywords'].includes(activeLayer)
-                "
-                class="selection-actionbar"
-              >
-                <fieldset :disabled="saving" class="selection-fields">
-                  <span>已选「{{ selection.text }}」</span
-                  ><select v-model="activeLayer" aria-label="选区标注类型">
-                    <option value="ner">命名实体</option>
-                    <option value="keywords">关键词</option></select
-                  ><select
-                    v-if="activeLayer === 'ner'"
-                    v-model="chosenLabel"
-                    aria-label="实体类型"
-                  >
-                    <option
-                      v-for="(name, label) in entityNames"
-                      :key="label"
-                      :value="label"
-                    >
-                      {{ name }}
-                    </option></select
-                  ><button class="btn btn-primary" @click="useSelection">
-                    添加标注
-                  </button>
-                </fieldset>
-              </div>
-              <footer v-if="editing || sourceEditing || (candidate && !processing && ['success', 'partialFailure'].includes(candidate.state) && !isHistorical)" class="editor-statusbar">
                 <div class="button-row">
-                  <template v-if="sourceEditing"
-                    ><button
-                      class="btn btn-primary"
+                  <Hint text="查看文本修订和已保存的标注版本"
+                    ><button class="utility-button" @click="toggleHistory">
+                      版本历史
+                    </button></Hint
+                  ><button
+                    v-if="!current.archived && canAnnotate"
+                    class="btn btn-primary"
+                    :disabled="editing || sourceEditing || processing"
+                    @click="showModel([current])"
+                  >
+                    <AppIcon name="play" />{{
+                      processing ? "正在标注" : "自动标注"
+                    }}
+                  </button>
+                </div>
+              </section>
+              <div v-if="current.archived" class="feedback">
+                <span>文本已归档</span
+                ><button
+                  class="text-action"
+                  @click="archiveDocument(current, false)"
+                >
+                  恢复文本
+                </button>
+              </div>
+              <section
+                v-if="showHistory && history"
+                class="surface history-panel"
+              >
+                <h2>更改历史</h2>
+                <DocumentHistory
+                  :document-id="current.id"
+                  @revision="viewRevision"
+                  @snapshot="viewHistory"
+                />
+              </section>
+              <div v-if="isHistorical" class="feedback">
+                <span>正在查看历史修订</span
+                ><button class="text-action" @click="returnCurrent">
+                  回到当前版本
+                </button>
+              </div>
+              <section
+                v-if="candidate"
+                class="inference-progress"
+                :class="{ 'is-processing': processing }"
+              >
+                <div class="compact-progress-label">
+                  <span>{{
+                    processing
+                      ? candidate.state === "queued"
+                        ? "等待标注"
+                        : candidate.progress?.phase === "validating"
+                          ? "正在校验标注"
+                          : "正在分析文本"
+                      : stateNames[candidate.state]
+                  }}</span
+                  ><strong
+                    >{{
+                      Math.round(
+                        (settledLayers / Math.max(1, totalLayers)) * 100,
+                      )
+                    }}%</strong
+                  >
+                </div>
+                <div
+                  class="progress"
+                  role="progressbar"
+                  aria-label="标注进度"
+                  :aria-valuenow="
+                    Math.round((settledLayers / Math.max(1, totalLayers)) * 100)
+                  "
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                >
+                  <div
+                    class="progress-bar"
+                    :style="{
+                      width:
+                        (settledLayers / Math.max(1, totalLayers)) * 100 + '%',
+                    }"
+                  ></div>
+                </div>
+                <button class="text-action caption" @click="returnCurrent">
+                  返回当前保存版本
+                </button>
+                <p v-if="candidate.errorMessage" class="inline-error">
+                  {{ candidate.errorMessage }}
+                </p>
+                <div
+                  v-if="
+                    ['failed', 'partialFailure', 'interrupted'].includes(
+                      candidate.state,
+                    )
+                  "
+                  class="button-row"
+                >
+                  <span class="caption muted"
+                    >部分结果不可用，可保留成功层后重试。</span
+                  ><button
+                    class="text-action"
+                    @click="showModel([current], candidate)"
+                  >
+                    重试失败层
+                  </button>
+                </div>
+              </section>
+              <div
+                class="annotation-workspace immersive-workspace"
+                :class="{ 'source-editing': sourceEditing }"
+              >
+                <ExtractionRail
+                  v-if="!sourceEditing"
+                  :tasks="['ner', 'keywords', 'pos', 'errors']"
+                  :layers="insightLayers"
+                  side="left"
+                  @activate="activeLayer = $event"
+                  :active-task="activeLayer"
+                  :processing="Boolean(processing)"
+                  :selected-tasks="effectiveTasks"
+                  :source="currentState"
+                  @focus="focusInsight"
+                />
+                <section
+                  class="editor-surface card"
+                  :class="{
+                    'paper-parchment': preferences.paper === 'parchment',
+                  }"
+                >
+                  <div class="editor-toolbar">
+                    <div class="tool-group">
+                      <label class="sr-only" for="readingFont">字体</label
+                      ><select
+                        id="readingFont"
+                        class="form-select form-select-sm"
+                        v-model="preferences.fontFamily"
+                        aria-label="字体"
+                      >
+                        <option value="system-ui, sans-serif">系统字体</option>
+                        <option value="SimSun, serif">宋体</option>
+                        <option value="KaiTi, serif">楷体</option>
+                        <option value="monospace">等宽字体</option></select
+                      ><label class="sr-only" for="readingSize">字号</label
+                      ><select
+                        id="readingSize"
+                        class="form-select form-select-sm"
+                        v-model.number="preferences.fontSize"
+                        aria-label="字号"
+                      >
+                        <option
+                          v-for="size in [16, 17, 19, 21, 24, 28]"
+                          :key="size"
+                          :value="size"
+                        >
+                          {{ size }}
+                        </option></select
+                      ><Hint text="调整正文行距"
+                        ><select
+                          v-model.number="preferences.lineHeight"
+                          aria-label="行距"
+                        >
+                          <option
+                            v-for="height in [1.5, 1.8, 2.1, 2.5]"
+                            :key="height"
+                            :value="height"
+                          >
+                            {{ height }} 倍
+                          </option>
+                        </select></Hint
+                      >
+                    </div>
+                    <div class="tool-group">
+                      <button
+                        v-if="!sourceEditing && isAdmin"
+                        class="tool-button"
+                        :disabled="
+                          editing ||
+                          processing ||
+                          isHistorical ||
+                          current.archived
+                        "
+                        @click="startSourceEditing"
+                      >
+                        编辑原文</button
+                      ><button
+                        v-if="!editing && !sourceEditing && canAnnotate"
+                        class="tool-button"
+                        :disabled="
+                          processing || isHistorical || current.archived
+                        "
+                        @click="beginEditing"
+                      >
+                        人工标注</button
+                      ><button
+                        v-if="editing"
+                        class="tool-button"
+                        :disabled="saving"
+                        @click="
+                          editing = false;
+                          selection = null;
+                          actionError = '';
+                        "
+                      >
+                        取消草稿</button
+                      ><button
+                        v-if="sourceEditing"
+                        class="tool-button"
+                        :disabled="editorBusy"
+                        @click="cancelSourceEditing"
+                      >
+                        取消修改
+                      </button>
+                      <template v-if="!sourceEditing && canExport()">
+                        <select
+                          v-model="exportFormat"
+                          class="form-select form-select-sm"
+                          aria-label="导出格式"
+                        >
+                          <option value="json">JSON</option>
+                          <option value="md">Markdown</option>
+                          <option value="txt">TXT</option>
+                        </select>
+                        <a
+                          class="tool-button text-action"
+                          :href="exportUrl()"
+                          download
+                          >导出结果 ↗</a
+                        >
+                      </template>
+                    </div>
+                  </div>
+                  <div
+                    v-if="!sourceEditing"
+                    class="layer-toolbar layer-chips"
+                    role="group"
+                    aria-label="叠加图层"
+                  >
+                    <span class="caption muted">叠加图层</span
+                    ><Hint
+                      v-for="task in overlayTasks"
+                      :key="task"
+                      :text="
+                        {
+                          segmentation: '词语边界与分词底线',
+                          keywords: '重要词语以波浪线表示',
+                          pos: '按词性改变文本颜色',
+                          ner: '按实体类别显示背景色',
+                          paragraphs: '仅增加视觉换行，原文不变',
+                        }[task] || taskNames[task] + '图层'
+                      "
+                      ><button
+                        class="layer-toggle"
+                        :class="[
+                          task,
+                          { enabled: enabledLayers.includes(task) },
+                        ]"
+                        :aria-pressed="enabledLayers.includes(task)"
+                        @click="toggleLayer(task)"
+                      >
+                        <AppIcon :name="task" />{{ taskNames[task]
+                        }}<span v-if="enabledLayers.includes(task)">✓</span>
+                      </button></Hint
+                    >
+                  </div>
+                  <div v-if="sourceEditing" class="source-edit-area">
+                    <input
+                      v-model="editor.title"
                       :disabled="editorBusy"
-                      @click="saveText"
+                      class="inline-title"
+                      aria-label="文本标题"
+                      maxlength="200"
+                    /><textarea
+                      v-model="editor.text"
+                      :disabled="editorBusy"
+                      class="inline-source-editor"
+                      aria-label="编辑原始文本"
+                      :style="{
+                        fontFamily: preferences.fontFamily,
+                        fontSize: `${preferences.fontSize}px`,
+                        lineHeight: preferences.lineHeight,
+                      }"
+                      maxlength="20000"
+                    ></textarea>
+                    <p v-if="editorError" class="inline-error" role="alert">
+                      {{ editorError }}
+                    </p>
+                    <button
+                      v-if="editorConflict"
+                      class="text-action"
+                      @click="reloadTextVersion"
                     >
-                      {{ editorBusy ? "保存中…" : "保存原文" }}
-                    </button></template
-                  ><template v-else-if="editing"
-                    ><label
-                      v-if="draftLayerCount < Object.keys(taskNames).length"
-                      class="caption checkbox-label"
-                      ><input
-                        v-model="allowPartial"
-                        type="checkbox"
-                      />允许部分层</label
-                    ><label
-                      v-if="!conflictReviewed"
-                      class="caption checkbox-label"
-                      ><input
-                        v-model="conflictReviewed"
-                        type="checkbox"
-                      />已核对最新原文</label
-                    ><button
-                      class="btn btn-primary"
-                      :disabled="saving"
-                      @click="saveAnnotation(false)"
-                    >
-                      {{ saving ? "保存中…" : "保存人工标注" }}
-                    </button></template
-                  ><template
-                    v-else-if="
-                      candidate &&
-                      !processing &&
+                      载入最新版本并保留输入
+                    </button>
+                    <details v-if="editorLatest">
+                      <summary>对照最新原文</summary>
+                      <p class="text-comparison">
+                        {{ editorLatest.revision.textBody }}
+                      </p>
+                    </details>
+                  </div>
+                  <div
+                    v-else
+                    class="document-page"
+                    :class="{ 'scanning-page': processing }"
+                  >
+                    <div class="document-running-label" v-if="processing">
+                      <span class="loading-indicator"></span>正在分析 ·
+                      已返回图层实时呈现
+                    </div>
+                    <p class="document-page-label">
+                      {{
+                        current.source.kind === "corpus"
+                          ? "CORPUS / 原始语料"
+                          : "DOCUMENT / 原始文本"
+                      }}
+                    </p>
+                    <AnnotationCanvas
+                      :text="displayText"
+                      :items="combinedItems"
+                      :breaks="visualBreaks"
+                      :selectable="editing && !saving"
+                      :focused-item="focusedIds[0]"
+                      :focus-range="sourceEvidence"
+                      :preferences="preferences"
+                      :reveal-key="
+                        preferences.reduceMotion
+                          ? ''
+                          : `${current.id}-${displayRevisionId}`
+                      "
+                      @select="selectAnnotationRange"
+                      @focus="focusAnnotations"
+                    />
+                  </div>
+                  <div
+                    v-if="
+                      editing &&
+                      selection &&
+                      ['ner', 'keywords'].includes(activeLayer)
+                    "
+                    class="selection-actionbar"
+                  >
+                    <fieldset :disabled="saving" class="selection-fields">
+                      <span>已选「{{ selection.text }}」</span
+                      ><select v-model="activeLayer" aria-label="选区标注类型">
+                        <option value="ner">命名实体</option>
+                        <option value="keywords">关键词</option></select
+                      ><select
+                        v-if="activeLayer === 'ner'"
+                        v-model="chosenLabel"
+                        aria-label="实体类型"
+                      >
+                        <option
+                          v-for="(name, label) in entityNames"
+                          :key="label"
+                          :value="label"
+                        >
+                          {{ name }}
+                        </option></select
+                      ><button class="btn btn-primary" @click="useSelection">
+                        添加标注
+                      </button>
+                    </fieldset>
+                  </div>
+                  <footer
+                    v-if="
+                      editing ||
+                      sourceEditing ||
+                      (candidate &&
+                        !processing &&
                         ['success', 'partialFailure'].includes(
                           candidate.state,
                         ) &&
-                      !isHistorical
+                        !isHistorical)
                     "
-                    ><label
-                      v-if="completedLayers < Object.keys(taskNames).length"
-                      class="caption checkbox-label"
-                      ><input
-                        v-model="allowPartial"
-                        type="checkbox"
-                      />保存成功层</label
-                    ><button
-                      class="btn btn-primary"
-                      :disabled="saving"
-                      @click="saveAnnotation(true)"
-                    >
-                      保存标注结果
-                    </button></template
+                    class="editor-statusbar"
                   >
-                </div>
-              </footer>
-            </section>
-            <ExtractionRail
-              v-if="!sourceEditing"
-              :tasks="[
-                'relations',
-                'events',
-                'sentiment',
-                'intent',
-              ]"
-              :layers="insightLayers"
-              side="right"
-              @activate="activeLayer = $event"
-              :active-task="activeLayer"
-              :processing="Boolean(processing)"
-              :selected-tasks="effectiveTasks"
-              :source="currentState"
-              @focus="focusInsight"
-            />
-            <DocumentInsights
-                :graph-focus="graphFocus"
-              v-if="!sourceEditing"
-              :layers="insightLayers"
-              :source="currentState"
-              :text="displayText"
-                :active-task="activeLayer"
-              @focus="focusInsight"
-            />
-              <aside
-                v-if="!sourceEditing"
-                class="annotation-inspector"
-              >
-              <fieldset :disabled="saving" class="inspector-controls">
-                <header>
-                  <h2>
-                      {{ editing ? "人工标注编辑" : "标注详情"
-                      }}<span>{{ displayItems.length }}</span>
-                  </h2>
-                </header>
-                <div
-                  class="inspector-tabs"
-                  role="tablist"
-                  aria-label="编辑图层"
-                >
-                  <button
-                    v-for="(name, task) in detailTaskNames"
-                    :key="task"
-                    role="tab"
-                    :aria-selected="detailLayer === task"
-                    :class="{ selected: detailLayer === task }"
-                    @click="
-                      activeLayer = task;
-                      focusedIds = [];
-                      selection = null;
-                    "
-                  >
-                    {{ name }}
-                  </button>
-                </div>
-                <KeepAlive v-if="editing"
-                  ><ExtraLayerEditor
-                    :key="activeLayer"
-                    v-if="
-                      !['segmentation', 'keywords', 'pos', 'ner'].includes(
-                        activeLayer,
-                      )
-                    "
-                    :task="activeLayer"
-                    :text="displayText"
-                    :selection="selection"
-                    :existing="
-                      extraEditIndex === null
-                        ? null
-                        : draftLayers[activeLayer]?.[extraEditIndex]
-                    "
-                    @add="addExtra"
-                    @cancel="extraEditIndex = null"
-                    @pending="pendingExtra"
-                /></KeepAlive>
-                <p
-                  v-if="visibleLayers[detailLayer]?.error"
-                  class="inline-error"
-                >
-                  {{ visibleLayers[detailLayer].error.message }}
-                </p>
-                <template v-if="editing && activeLayer === 'segmentation'"
-                  ><label class="caption" for="segmentationEditor"
-                    >每行一个词，按原文顺序</label
-                  ><textarea
-                    id="segmentationEditor"
-                    v-model="segmentationInput"
-                    class="form-control segmentation-editor"
-                    rows="12"
-                  ></textarea
-                  ><button
-                    class="btn btn-outline-primary mt-3"
-                    @click="applySegmentation"
-                  >
-                    应用分词
-                  </button></template
-                >
-                <template v-else-if="editing && activeLayer === 'pos'"
-                  ><button
-                    v-if="!draftLayers.pos"
-                    class="btn btn-outline-primary"
-                    :disabled="!draftLayers.segmentation"
-                    @click="createPos"
-                  >
-                    按分词建立词性</button
-                  ><label
-                    v-for="(item, index) in draftLayers.pos || []"
-                    :key="index"
-                    class="pos-editor-row"
-                    ><span>{{
-                      draftLayers.segmentation?.[index]?.itemText
-                    }}</span
-                    ><select
-                      v-model="item.label"
-                      class="form-select"
-                      :aria-label="`词性 ${index + 1}`"
-                    >
-                      <option disabled value="">选择词性</option>
-                      <option v-for="label in meta?.posLabels" :key="label">
-                        {{ label }}
-                      </option>
-                    </select></label
-                  ></template
-                >
-                <template v-else
-                  ><div v-if="!displayItems.length" class="inspector-empty">
-                    <AppIcon name="layers" /><strong>{{
-                      processing ? "等待这一层返回" : "还没有标注"
-                    }}</strong
-                    ><span>{{
-                      editing
-                        ? "划选正文，添加实体或关键词。"
-                        : "开始自动标注，或进入人工标注。"
-                    }}</span
-                    ><button
-                      v-if="
-                        canAnnotate && !editing &&
-                        !sourceEditing &&
-                        !isHistorical &&
-                        !processing &&
-                        !current.archived
-                      "
-                      class="text-action"
-                      @click="beginEditing"
-                    >
-                      开始人工标注
-                    </button>
-                  </div>
-                  <FrequencyDetails
-                    v-if="!editing"
-                    :rows="detailRows"
-                    :task="detailLayer"
-                    :focused-ids="focusedIds"
-                    @focus="focusInspector"
-                  />
-                  <div v-if="editing" class="annotation-items">
-                    <article
-                      v-for="{ item, index } in detailRows"
-                      :key="item.itemId"
-                      class="annotation-item"
-                      :class="{ focused: focusedIds.includes(item.itemId) }"
+                    <div class="button-row">
+                      <template v-if="sourceEditing"
+                        ><button
+                          class="btn btn-primary"
+                          :disabled="editorBusy"
+                          @click="saveText"
+                        >
+                          {{ editorBusy ? "保存中…" : "保存原文" }}
+                        </button></template
+                      ><template v-else-if="editing"
+                        ><label
+                          v-if="draftLayerCount < Object.keys(taskNames).length"
+                          class="caption checkbox-label"
+                          ><input
+                            v-model="allowPartial"
+                            type="checkbox"
+                          />允许部分层</label
+                        ><label
+                          v-if="!conflictReviewed"
+                          class="caption checkbox-label"
+                          ><input
+                            v-model="conflictReviewed"
+                            type="checkbox"
+                          />已核对最新原文</label
+                        ><button
+                          class="btn btn-primary"
+                          :disabled="saving"
+                          @click="saveAnnotation(false)"
+                        >
+                          {{ saving ? "保存中…" : "保存人工标注" }}
+                        </button></template
+                      ><template
+                        v-else-if="
+                          candidate &&
+                          !processing &&
+                          ['success', 'partialFailure'].includes(
+                            candidate.state,
+                          ) &&
+                          !isHistorical
+                        "
+                        ><label
+                          v-if="completedLayers < Object.keys(taskNames).length"
+                          class="caption checkbox-label"
+                          ><input
+                            v-model="allowPartial"
+                            type="checkbox"
+                          />保存成功层</label
+                        ><button
+                          class="btn btn-primary"
+                          :disabled="saving"
+                          @click="saveAnnotation(true)"
+                        >
+                          保存标注结果
+                        </button></template
+                      >
+                    </div>
+                  </footer>
+                </section>
+                <ExtractionRail
+                  v-if="!sourceEditing"
+                  :tasks="['relations', 'events', 'sentiment', 'intent']"
+                  :layers="insightLayers"
+                  side="right"
+                  @activate="activeLayer = $event"
+                  :active-task="activeLayer"
+                  :processing="Boolean(processing)"
+                  :selected-tasks="effectiveTasks"
+                  :source="currentState"
+                  @focus="focusInsight"
+                />
+                <DocumentInsights
+                  :graph-focus="graphFocus"
+                  v-if="!sourceEditing"
+                  :layers="insightLayers"
+                  :source="currentState"
+                  :text="displayText"
+                  :active-task="activeLayer"
+                  @focus="focusInsight"
+                />
+                <aside v-if="!sourceEditing" class="annotation-inspector">
+                  <fieldset :disabled="saving" class="inspector-controls">
+                    <header>
+                      <h2>
+                        {{ editing ? "人工标注编辑" : "标注详情"
+                        }}<span>{{ displayItems.length }}</span>
+                      </h2>
+                    </header>
+                    <div
+                      class="inspector-tabs"
+                      role="tablist"
+                      aria-label="编辑图层"
                     >
                       <button
-                        class="annotation-item-main"
-                        @click="focusInspector(item)"
+                        v-for="(name, task) in detailTaskNames"
+                        :key="task"
+                        role="tab"
+                        :aria-selected="detailLayer === task"
+                        :class="{ selected: detailLayer === task }"
+                        @click="
+                          activeLayer = task;
+                          focusedIds = [];
+                          selection = null;
+                        "
                       >
-                        <span class="item-index">{{ index + 1 }}</span
-                        ><span
-                          ><strong>{{ item.itemText }}</strong
-                          ><small v-if="item.label">{{
-                            entityNames[item.label] ||
-                            labelNames[item.label] ||
-                            item.label
-                          }}</small
-                            ><small
-                              >{{ itemFrequency(item) }} 次出现</small
-                            ></span
-                        ><span
-                          class="annotation-tag"
-                          :class="`tag-${item.label || activeLayer}`"
-                          >{{
-                            item.label ||
-                            (activeLayer === "keywords"
-                              ? `#${index + 1}`
-                              : "词")
-                          }}</span
-                        >
+                        {{ name }}
                       </button>
-                      <div
-                        v-if="focusedIds.includes(item.itemId)"
-                        class="annotation-item-detail"
+                    </div>
+                    <KeepAlive v-if="editing"
+                      ><ExtraLayerEditor
+                        :key="activeLayer"
+                        v-if="
+                          !['segmentation', 'keywords', 'pos', 'ner'].includes(
+                            activeLayer,
+                          )
+                        "
+                        :task="activeLayer"
+                        :text="displayText"
+                        :selection="selection"
+                        :existing="
+                          extraEditIndex === null
+                            ? null
+                            : draftLayers[activeLayer]?.[extraEditIndex]
+                        "
+                        @add="addExtra"
+                        @cancel="extraEditIndex = null"
+                        @pending="pendingExtra"
+                    /></KeepAlive>
+                    <p
+                      v-if="visibleLayers[detailLayer]?.error"
+                      class="inline-error"
+                    >
+                      {{ visibleLayers[detailLayer].error.message }}
+                    </p>
+                    <template v-if="editing && activeLayer === 'segmentation'"
+                      ><label class="caption" for="segmentationEditor"
+                        >每行一个词，按原文顺序</label
+                      ><textarea
+                        id="segmentationEditor"
+                        v-model="segmentationInput"
+                        class="form-control segmentation-editor"
+                        rows="12"
+                      ></textarea
+                      ><button
+                        class="btn btn-outline-primary mt-3"
+                        @click="applySegmentation"
                       >
-                        <p
-                          v-if="item.suggestion !== undefined"
-                          class="correction-detail"
-                        >
-                          建议：{{ item.suggestion || "删除"
-                          }}<small>{{ item.explanation }}</small>
-                        </p>
-                        <span v-for="span in item.spans" :key="span.start"
-                          >{{ span.start }}–{{ span.end }}</span
+                        应用分词
+                      </button></template
+                    >
+                    <template v-else-if="editing && activeLayer === 'pos'"
+                      ><button
+                        v-if="!draftLayers.pos"
+                        class="btn btn-outline-primary"
+                        :disabled="!draftLayers.segmentation"
+                        @click="createPos"
+                      >
+                        按分词建立词性</button
+                      ><label
+                        v-for="(item, index) in draftLayers.pos || []"
+                        :key="index"
+                        class="pos-editor-row"
+                        ><span>{{
+                          draftLayers.segmentation?.[index]?.itemText
+                        }}</span
                         ><select
-                          v-if="editing && activeLayer === 'ner'"
-                          v-model="draftLayers.ner[index].label"
+                          v-model="item.label"
                           class="form-select"
-                          aria-label="修改实体标签"
+                          :aria-label="`词性 ${index + 1}`"
                         >
-                          <option
-                            v-for="(name, label) in entityNames"
-                            :key="label"
-                            :value="label"
-                          >
-                            {{ name }}
-                          </option></select
+                          <option disabled value="">选择词性</option>
+                          <option v-for="label in meta?.posLabels" :key="label">
+                            {{ label }}
+                          </option>
+                        </select></label
+                      ></template
+                    >
+                    <template v-else
+                      ><div v-if="!displayItems.length" class="inspector-empty">
+                        <AppIcon name="layers" /><strong>{{
+                          processing ? "等待这一层返回" : "还没有标注"
+                        }}</strong
+                        ><span>{{
+                          editing
+                            ? "划选正文，添加实体或关键词。"
+                            : "开始自动标注，或进入人工标注。"
+                        }}</span
                         ><button
                           v-if="
-                            editing &&
-                            ![
-                              'segmentation',
-                              'keywords',
-                              'ner',
-                              'pos',
-                            ].includes(activeLayer)
+                            canAnnotate &&
+                            !editing &&
+                            !sourceEditing &&
+                            !isHistorical &&
+                            !processing &&
+                            !current.archived
                           "
                           class="text-action"
-                          @click="editExtra(index)"
+                          @click="beginEditing"
                         >
-                          编辑条目</button
-                        ><button
-                          v-if="
-                            editing &&
-                            !['segmentation', 'pos'].includes(activeLayer)
-                          "
-                          class="text-action"
-                          @click="removeExtra(index)"
-                        >
-                          移除标注
+                          开始人工标注
                         </button>
                       </div>
-                    </article>
-                  </div></template
+                      <FrequencyDetails
+                        v-if="!editing"
+                        :rows="detailRows"
+                        :task="detailLayer"
+                        :focused-ids="focusedIds"
+                        @focus="focusInspector"
+                      />
+                      <div v-if="editing" class="annotation-items">
+                        <article
+                          v-for="{ item, index } in detailRows"
+                          :key="item.itemId"
+                          class="annotation-item"
+                          :class="{ focused: focusedIds.includes(item.itemId) }"
+                        >
+                          <button
+                            class="annotation-item-main"
+                            @click="focusInspector(item)"
+                          >
+                            <span class="item-index">{{ index + 1 }}</span
+                            ><span
+                              ><strong>{{ item.itemText }}</strong
+                              ><small v-if="item.label">{{
+                                entityNames[item.label] ||
+                                labelNames[item.label] ||
+                                item.label
+                              }}</small
+                              ><small
+                                >{{ itemFrequency(item) }} 次出现</small
+                              ></span
+                            ><span
+                              class="annotation-tag"
+                              :class="`tag-${item.label || activeLayer}`"
+                              >{{
+                                item.label ||
+                                (activeLayer === "keywords"
+                                  ? `#${index + 1}`
+                                  : "词")
+                              }}</span
+                            >
+                          </button>
+                          <div
+                            v-if="focusedIds.includes(item.itemId)"
+                            class="annotation-item-detail"
+                          >
+                            <p
+                              v-if="item.suggestion !== undefined"
+                              class="correction-detail"
+                            >
+                              建议：{{ item.suggestion || "删除"
+                              }}<small>{{ item.explanation }}</small>
+                            </p>
+                            <span v-for="span in item.spans" :key="span.start"
+                              >{{ span.start }}–{{ span.end }}</span
+                            ><select
+                              v-if="editing && activeLayer === 'ner'"
+                              v-model="draftLayers.ner[index].label"
+                              class="form-select"
+                              aria-label="修改实体标签"
+                            >
+                              <option
+                                v-for="(name, label) in entityNames"
+                                :key="label"
+                                :value="label"
+                              >
+                                {{ name }}
+                              </option></select
+                            ><button
+                              v-if="
+                                editing &&
+                                ![
+                                  'segmentation',
+                                  'keywords',
+                                  'ner',
+                                  'pos',
+                                ].includes(activeLayer)
+                              "
+                              class="text-action"
+                              @click="editExtra(index)"
+                            >
+                              编辑条目</button
+                            ><button
+                              v-if="
+                                editing &&
+                                !['segmentation', 'pos'].includes(activeLayer)
+                              "
+                              class="text-action"
+                              @click="removeExtra(index)"
+                            >
+                              移除标注
+                            </button>
+                          </div>
+                        </article>
+                      </div></template
+                    >
+                    <footer class="inspector-footer">
+                      <div
+                        v-for="(name, label) in entityNames"
+                        v-show="activeLayer === 'ner'"
+                        :key="label"
+                      >
+                        <i :class="`entity-dot entity-${label}`"></i>{{ name }}
+                      </div>
+                      <span v-if="activeLayer !== 'ner'"
+                        >{{ taskNames[activeLayer] }} ·
+                        {{ editing ? "人工草稿" : "当前版本" }}</span
+                      >
+                    </footer>
+                  </fieldset>
+                </aside>
+              </div>
+            </template>
+            <template v-else-if="page === 'jobs'"
+              ><section class="page-heading">
+                <div>
+                  <h1>标注任务</h1>
+                  <p class="muted">
+                    {{ runningJobs.length }} 个进行中 · {{ jobs.length }} 个任务
+                  </p>
+                </div>
+                <button
+                  class="btn btn-outline-primary"
+                  :disabled="refreshBusy"
+                  @click="refresh"
                 >
-                <footer class="inspector-footer">
-                  <div
-                    v-for="(name, label) in entityNames"
-                    v-show="activeLayer === 'ner'"
-                    :key="label"
+                  刷新任务
+                </button>
+              </section>
+              <div v-if="!jobs.length" class="empty-state surface">
+                <AppIcon name="jobs" />
+                <h2>暂无标注任务</h2>
+                <button class="text-action" @click="navigate('library')">
+                  从文本库开始 →
+                </button>
+              </div>
+              <template v-else
+                ><nav
+                  class="job-tabs nav nav-pills"
+                  :class="{ completed: jobTab === 'completed' }"
+                  aria-label="任务分类"
+                >
+                  <button
+                    v-for="[id, label] in [
+                      ['pending', '待处理'],
+                      ['completed', '已完成'],
+                    ]"
+                    :key="id"
+                    class="nav-link"
+                    :class="{ active: jobTab === id }"
+                    :aria-pressed="jobTab === id"
+                    @click="jobTab = id"
                   >
-                    <i :class="`entity-dot entity-${label}`"></i>{{ name }}
-                  </div>
-                  <span v-if="activeLayer !== 'ner'"
-                    >{{ taskNames[activeLayer] }} ·
-                    {{ editing ? "人工草稿" : "当前版本" }}</span
-                  >
-                </footer>
-              </fieldset>
-            </aside>
-          </div>
-        </template>
-        <template v-else-if="page === 'jobs'"
-          ><section class="page-heading">
-            <div>
-              <h1>标注任务</h1>
-              <p class="muted">
-                {{ runningJobs.length }} 个进行中 · {{ jobs.length }} 个任务
-              </p>
-            </div>
-            <button
-              class="btn btn-outline-primary"
-              :disabled="refreshBusy"
-              @click="refresh"
+                    {{ label }}
+                    <small>{{
+                      jobs.filter(
+                        (job) =>
+                          (job.state === "success") === (id === "completed"),
+                      ).length
+                    }}</small>
+                  </button>
+                </nav>
+                <section class="surface task-list compact-table-wrap">
+                  <p v-if="!visibleJobs.length" class="muted p-4 mb-0">
+                    此分类暂无任务。
+                  </p>
+                  <table v-else class="compact-table">
+                    <thead>
+                      <tr>
+                        <th>任务名称</th>
+                        <th>创建时间</th>
+                        <th>供应商</th>
+                        <th>状态</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="job in visibleJobs" :key="job.id">
+                        <td>
+                          <button
+                            class="table-title"
+                            @click="openCandidate(job.id)"
+                          >
+                            {{ job.title }}
+                          </button>
+                        </td>
+                        <td>{{ timestamp(job.createdAt) }}</td>
+                        <td>{{ job.provider }}</td>
+                        <td>
+                          <span
+                            class="quiet-badge"
+                            :class="{ 'is-saved': job.state === 'success' }"
+                            >{{ stateNames[job.state] }}</span
+                          >
+                        </td>
+                        <td>
+                          <button
+                            class="text-action"
+                            @click="openCandidate(job.id)"
+                          >
+                            查看 →
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </section></template
+              ></template
             >
-              刷新任务
-            </button>
-          </section>
-          <div v-if="!jobs.length" class="empty-state surface">
-            <AppIcon name="jobs" />
-            <h2>暂无标注任务</h2>
-            <button class="text-action" @click="navigate('library')">
-              从文本库开始 →
-            </button>
-          </div>
-          <template v-else><nav class="job-tabs nav nav-pills" :class="{ completed: jobTab === 'completed' }" aria-label="任务分类"><button v-for="[id, label] in [['pending', '待处理'], ['completed', '已完成']]" :key="id" class="nav-link" :class="{ active: jobTab === id }" :aria-pressed="jobTab === id" @click="jobTab = id">{{ label }} <small>{{ jobs.filter(job => (job.state === 'success') === (id === 'completed')).length }}</small></button></nav>
-          <section class="surface task-list compact-table-wrap">
-            <p v-if="!visibleJobs.length" class="muted p-4 mb-0">此分类暂无任务。</p>
-            <table v-else class="compact-table"><thead><tr><th>任务名称</th><th>创建时间</th><th>供应商</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="job in visibleJobs" :key="job.id"><td><button class="table-title" @click="openCandidate(job.id)">{{ job.title }}</button></td><td>{{ timestamp(job.createdAt) }}</td><td>{{ job.provider }}</td><td><span class="quiet-badge" :class="{ 'is-saved': job.state === 'success' }">{{ stateNames[job.state] }}</span></td><td><button class="text-action" @click="openCandidate(job.id)">查看 →</button></td></tr></tbody></table>
-          </section></template></template
-        >
-        <ModelLogs v-else-if="page === 'logs'" />
-        <StatisticsView
-          v-else-if="page === 'statistics'"
-          :statistics="statistics"
-          @refresh="refresh"
-          /></div></Transition></main>
+            <ModelLogs v-else-if="page === 'logs'" />
+            <StatisticsView
+              v-else-if="page === 'statistics'"
+              :statistics="statistics"
+              @refresh="refresh"
+            /></div
+        ></Transition>
+      </main>
     </div>
     <dialog
       ref="editorDialog"
@@ -2397,43 +2498,66 @@ function nextPage(delta) {
         <div class="dialog-body annotation-dialog-body">
           <div class="annotation-dialog-summary">
             <AppIcon name="layers" />
-            <div><strong>{{ modelTargets.length }} 份文本</strong><p>
-            {{
-              retryTarget
-                ? retryTarget.response
-                  ? "保留成功层，只重试失败层。"
-                  : "没有完整回执，将重新调用全部所选层，可能重复计费。"
-                : `已选 ${selectedTasks.length} 个标注图层`
-            }}
-            </p></div>
+            <div>
+              <strong>{{ modelTargets.length }} 份文本</strong>
+              <p>
+                {{
+                  retryTarget
+                    ? retryTarget.response
+                      ? "保留成功层，只重试失败层。"
+                      : "没有完整回执，将重新调用全部所选层，可能重复计费。"
+                    : `已选 ${selectedTasks.length} 个标注图层`
+                }}
+              </p>
+            </div>
           </div>
           <fieldset v-if="!retryTarget" class="annotation-dialog-field">
             <legend>标注图层</legend>
             <div class="task-options">
-            <label
-              v-for="(name, task) in taskNames"
-              :key="task"
-              class="checkbox-label"
-              ><input
-                v-model="selectedTasks"
-                type="checkbox"
-                class="form-check-input"
-                :value="task"
-              /><AppIcon :name="task" />{{ name }}</label
-            >
+              <label
+                v-for="(name, task) in taskNames"
+                :key="task"
+                class="checkbox-label"
+                ><input
+                  v-model="selectedTasks"
+                  type="checkbox"
+                  class="form-check-input"
+                  :value="task"
+                /><AppIcon :name="task" />{{ name }}</label
+              >
             </div>
           </fieldset>
           <fieldset v-if="!retryTarget" class="annotation-dialog-field">
             <legend>模型供应商</legend>
-            <p v-if="!modelPreferences.providers.length" class="muted">请先在设置中配置模型供应商。</p>
+            <p v-if="!modelPreferences.providers.length" class="muted">
+              请先在设置中配置模型供应商。
+            </p>
             <div class="annotation-provider-options">
-              <label v-for="item in modelPreferences.providers" :key="item.id" class="annotation-provider-option">
-                <input v-model="provider" type="radio" name="annotation-provider" :value="item.id" required class="form-check-input">
+              <label
+                v-for="item in modelPreferences.providers"
+                :key="item.id"
+                class="annotation-provider-option"
+              >
+                <input
+                  v-model="provider"
+                  type="radio"
+                  name="annotation-provider"
+                  :value="item.id"
+                  required
+                  class="form-check-input"
+                />
                 <span class="provider-icon">
-                  <img v-if="item.id === 'deepseek'" :src="deepseekLogo" alt="">
+                  <img
+                    v-if="item.id === 'deepseek'"
+                    :src="deepseekLogo"
+                    alt=""
+                  />
                   <template v-else>{{ item.name.slice(0, 1) }}</template>
                 </span>
-                <span><strong>{{ item.name }}</strong><small>{{ item.model }}</small></span>
+                <span
+                  ><strong>{{ item.name }}</strong
+                  ><small>{{ item.model }}</small></span
+                >
               </label>
             </div>
           </fieldset>
@@ -2459,7 +2583,12 @@ function nextPage(delta) {
             @click="modelDialog.close()"
           >
             取消</button
-          ><button class="btn btn-primary" :disabled="modelBusy || (!retryTarget && !modelPreferences.providers.length)">
+          ><button
+            class="btn btn-primary"
+            :disabled="
+              modelBusy || (!retryTarget && !modelPreferences.providers.length)
+            "
+          >
             {{
               modelBusy ? "提交中…" : retryTarget ? "重试失败层" : "开始标注"
             }}
@@ -2472,7 +2601,7 @@ function nextPage(delta) {
       class="workspace-dialog settings-dialog"
       @cancel="settingsBusy && $event.preventDefault()"
     >
-      <form @submit.prevent="saveSettings">
+      <div class="settings-form">
         <header>
           <div>
             <h2>设置</h2>
@@ -2489,22 +2618,113 @@ function nextPage(delta) {
         </header>
         <div class="dialog-body settings-body">
           <nav class="settings-tabs" aria-label="设置导航">
+            <label class="settings-search"
+              ><span class="visually-hidden">搜索设置</span
+              ><input
+                v-model="settingsSearch"
+                type="search"
+                placeholder="搜索设置"
+            /></label>
             <button
+              v-for="[id, label] in settingEntries.filter(([, label]) =>
+                label.includes(settingsSearch),
+              )"
+              :key="id"
               type="button"
-              :class="{ selected: settingsTab === 'appearance' }"
-              @click="settingsTab = 'appearance'"
+              :class="{ selected: settingsTab === id }"
+              :aria-current="settingsTab === id ? 'page' : undefined"
+              @click="settingsTab = id"
             >
-              界面与阅读</button
-            ><button
-              type="button"
-              :class="{ selected: settingsTab === 'model' }"
-              @click="settingsTab = 'model'"
-            >
-              模型供应商
+              {{ label }}
             </button>
           </nav>
           <div class="settings-content">
-            <div v-if="settingsTab === 'appearance'" class="settings-fields">
+            <h3 class="settings-content-header">
+              {{ settingEntries.find(([id]) => id === settingsTab)?.[1] }}
+            </h3>
+            <div v-if="settingsTab === 'general'" class="settings-fields">
+              <div class="settings-row">
+                <div>
+                  <strong>当前账户</strong>
+                  <p>
+                    {{
+                      sessionUser?.displayName ||
+                      sessionUser?.username ||
+                      "本机用户"
+                    }}
+                  </p>
+                </div>
+                <button
+                  v-if="sessionUser?.authEnabled"
+                  type="button"
+                  class="button secondary"
+                  :disabled="accountBusy"
+                  @click="switchAccount"
+                >
+                  {{ accountBusy ? "正在退出…" : "切换账户" }}</button
+                ><span v-else class="muted">本机单人模式</span>
+              </div>
+              <div v-if="isAdmin" class="settings-row">
+                <div>
+                  <strong>开发者中心</strong>
+                  <p>设计规范、系统架构与真实 Git 时间轴</p>
+                </div>
+                <a class="button secondary" href="/developer">打开开发者中心</a>
+              </div>
+              <div v-if="!sessionUser?.authEnabled" class="settings-row">
+                <div>
+                  <strong>本机服务</strong>
+                  <p>退出时停止本项目本地服务</p>
+                </div>
+                <button
+                  type="button"
+                  class="button secondary"
+                  @click="
+                    settingsDialog.close();
+                    openExit();
+                  "
+                >
+                  退出工作区
+                </button>
+              </div>
+            </div>
+            <div
+              v-else-if="settingsTab === 'shortcuts'"
+              class="settings-fields"
+            >
+              <div
+                v-for="[keys, action] in [
+                  ['Alt + 1', '总览'],
+                  ['Alt + 2', '文本库'],
+                  ['Alt + 3', '统计概览'],
+                  ['Alt + ,', '打开设置'],
+                  ['Esc', '关闭弹窗'],
+                ]"
+                :key="keys"
+                class="settings-row"
+              >
+                <span>{{ action }}</span
+                ><kbd>{{ keys }}</kbd>
+              </div>
+            </div>
+            <div
+              v-else-if="settingsTab === 'notifications'"
+              class="settings-fields"
+            >
+              <label class="switch-row"
+                >任务完成时显示页面通知<input
+                  v-model="preferences.taskNotifications"
+                  type="checkbox"
+                  role="switch"
+              /></label>
+              <p class="muted">仅在当前工作区显示，不请求系统通知权限</p>
+            </div>
+            <ModelLogs v-else-if="settingsTab === 'usage'" />
+            <div
+              v-else-if="settingsTab === 'appearance'"
+              class="settings-fields"
+            >
+              <div class="settings-row"><span>外观</span><ThemeToggle /></div>
               <label
                 >文字大小
                 <select
@@ -2543,7 +2763,7 @@ function nextPage(delta) {
               </p>
             </div>
             <fieldset
-              v-else
+              v-else-if="settingsTab === 'model' && isAdmin"
               class="settings-fields model-preferences-fields"
               :disabled="settingsLoading || settingsBusy"
             >
@@ -2564,48 +2784,95 @@ function nextPage(delta) {
             关闭</button
           ><button
             class="btn btn-primary"
+            type="button"
+            v-if="settingsTab === 'model'"
+            @click="saveSettings"
             :disabled="settingsBusy || settingsLoading"
           >
-            {{ settingsBusy ? "保存中…" : "保存设置" }}
+            {{ settingsBusy ? "保存中…" : "保存模型设置" }}
           </button>
         </footer>
-      </form>
+      </div>
     </dialog>
   </div>
   <main v-else class="surface empty-state workspace-stopped" role="status">
     <h1>工作区已退出</h1>
     <p>本地服务和数据库已关闭。可关闭此页面，或双击 start.bat 重新启动。</p>
   </main>
-  <dialog ref="importDialog" class="workspace-dialog action-dialog" aria-labelledby="import-dialog-title" aria-describedby="import-dialog-description">
+  <dialog
+    ref="importDialog"
+    class="workspace-dialog action-dialog"
+    aria-labelledby="import-dialog-title"
+    aria-describedby="import-dialog-description"
+  >
     <form v-if="importChoice" method="dialog">
       <header><h2 id="import-dialog-title">选择 CSV 导入数量</h2></header>
       <div class="dialog-body action-dialog-body">
         <div class="import-file-summary">
           <strong>{{ importChoice.name }}</strong>
-          <span class="muted">共 {{ importChoice.count.toLocaleString() }} 份非空文本</span>
+          <span class="muted"
+            >共 {{ importChoice.count.toLocaleString() }} 份非空文本</span
+          >
         </div>
         <label class="import-count-field">
           <span>导入数量</span>
-          <input v-model.number="importChoice.limit" class="form-control" type="number" min="1" :max="importChoice.count" required autofocus aria-describedby="import-dialog-description">
+          <input
+            v-model.number="importChoice.limit"
+            class="form-control"
+            type="number"
+            min="1"
+            :max="importChoice.count"
+            required
+            autofocus
+            aria-describedby="import-dialog-description"
+          />
         </label>
-        <p id="import-dialog-description" class="muted">从文件开头按行列顺序导入。</p>
+        <p id="import-dialog-description" class="muted">
+          从文件开头按行列顺序导入。
+        </p>
       </div>
       <footer>
-        <button type="button" class="btn btn-outline-secondary" @click="importDialog.close()">取消</button>
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          @click="importDialog.close()"
+        >
+          取消
+        </button>
         <button class="btn btn-primary" value="import">开始导入</button>
       </footer>
     </form>
   </dialog>
-  <dialog ref="exitDialog" class="workspace-dialog action-dialog" aria-labelledby="exit-dialog-title" aria-describedby="exit-dialog-description" @cancel="exitBusy && $event.preventDefault()">
+  <dialog
+    ref="exitDialog"
+    class="workspace-dialog action-dialog"
+    aria-labelledby="exit-dialog-title"
+    aria-describedby="exit-dialog-description"
+    @cancel="exitBusy && $event.preventDefault()"
+  >
     <form @submit.prevent="stopWorkspace">
       <header><h2 id="exit-dialog-title">退出工作区？</h2></header>
       <div class="dialog-body action-dialog-body">
-        <p id="exit-dialog-description">退出会关闭本机后端和 MySQL 数据库。其他已打开的工作区页面也会断开。</p>
-        <p v-if="exitError" class="feedback error-feedback" role="alert">{{ exitError }}</p>
+        <p id="exit-dialog-description">
+          退出会关闭本机后端和 MySQL 数据库。其他已打开的工作区页面也会断开。
+        </p>
+        <p v-if="exitError" class="feedback error-feedback" role="alert">
+          {{ exitError }}
+        </p>
       </div>
       <footer>
-        <button type="button" class="btn btn-outline-secondary" :disabled="exitBusy" autofocus @click="exitDialog.close()">取消</button>
-        <button class="btn btn-danger" :disabled="exitBusy">{{ exitBusy ? "正在关闭…" : "退出并关闭服务" }}</button>
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          :disabled="exitBusy"
+          autofocus
+          @click="exitDialog.close()"
+        >
+          取消
+        </button>
+        <button class="btn btn-danger" :disabled="exitBusy">
+          {{ exitBusy ? "正在关闭…" : "退出并关闭服务" }}
+        </button>
       </footer>
     </form>
   </dialog>

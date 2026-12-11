@@ -1,0 +1,654 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T04:27:08.451Z",
+  "title": "Design System: Semanote",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "primary",
+        "canonical": "#0875ca",
+        "tonalRamp": [
+          "oklch(15% 0.0711 250.6)",
+          "oklch(26% 0.1142 250.6)",
+          "oklch(38% 0.1456 250.6)",
+          "oklch(50% 0.1566 250.6)",
+          "oklch(62% 0.1456 250.6)",
+          "oklch(74% 0.1142 250.6)",
+          "oklch(86% 0.0667 250.6)",
+          "oklch(95% 0.0245 250.6)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "primary-hover",
+        "canonical": "#0664ad",
+        "tonalRamp": [
+          "oklch(15% 0.0630 250.3)",
+          "oklch(26% 0.1012 250.3)",
+          "oklch(38% 0.1291 250.3)",
+          "oklch(50% 0.1389 250.3)",
+          "oklch(62% 0.1291 250.3)",
+          "oklch(74% 0.1012 250.3)",
+          "oklch(86% 0.0591 250.3)",
+          "oklch(95% 0.0217 250.3)"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "accent-soft",
+        "canonical": "#e5f3ff",
+        "tonalRamp": [
+          "oklch(15% 0.0100 243.8)",
+          "oklch(26% 0.0160 243.8)",
+          "oklch(38% 0.0204 243.8)",
+          "oklch(50% 0.0220 243.8)",
+          "oklch(62% 0.0204 243.8)",
+          "oklch(74% 0.0160 243.8)",
+          "oklch(86% 0.0094 243.8)",
+          "oklch(95% 0.0034 243.8)"
+        ]
+      },
+      "accent-line": {
+        "role": "primary",
+        "displayName": "accent-line",
+        "canonical": "#b3dbff",
+        "tonalRamp": [
+          "oklch(15% 0.0297 245.8)",
+          "oklch(26% 0.0477 245.8)",
+          "oklch(38% 0.0608 245.8)",
+          "oklch(50% 0.0654 245.8)",
+          "oklch(62% 0.0608 245.8)",
+          "oklch(74% 0.0477 245.8)",
+          "oklch(86% 0.0279 245.8)",
+          "oklch(95% 0.0102 245.8)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "panel",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "canvas",
+        "canonical": "#f5f5f5",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "subtle": {
+        "role": "neutral",
+        "displayName": "subtle",
+        "canonical": "#fafafa",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "hover",
+        "canonical": "#f0f0f0",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "line",
+        "canonical": "#e6e6e6",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "line-strong",
+        "canonical": "#d9d9d9",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "ink",
+        "canonical": "#1e1e1e",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "ink-secondary",
+        "canonical": "#5e5e5e",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "ink-tertiary": {
+        "role": "neutral",
+        "displayName": "ink-tertiary",
+        "canonical": "#8f8f8f",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "green": {
+        "role": "secondary",
+        "displayName": "green",
+        "canonical": "#14a35a",
+        "tonalRamp": [
+          "oklch(15% 0.0707 153.5)",
+          "oklch(26% 0.1135 153.5)",
+          "oklch(38% 0.1448 153.5)",
+          "oklch(50% 0.1557 153.5)",
+          "oklch(62% 0.1448 153.5)",
+          "oklch(74% 0.1135 153.5)",
+          "oklch(86% 0.0663 153.5)",
+          "oklch(95% 0.0244 153.5)"
+        ]
+      },
+      "purple": {
+        "role": "secondary",
+        "displayName": "purple",
+        "canonical": "#8a46f0",
+        "tonalRamp": [
+          "oklch(15% 0.1082 296.3)",
+          "oklch(26% 0.1737 296.3)",
+          "oklch(38% 0.2216 296.3)",
+          "oklch(50% 0.2383 296.3)",
+          "oklch(62% 0.2216 296.3)",
+          "oklch(74% 0.1737 296.3)",
+          "oklch(86% 0.1015 296.3)",
+          "oklch(95% 0.0373 296.3)"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "red",
+        "canonical": "#e5482d",
+        "tonalRamp": [
+          "oklch(15% 0.0899 32.2)",
+          "oklch(26% 0.1444 32.2)",
+          "oklch(38% 0.1841 32.2)",
+          "oklch(50% 0.1980 32.2)",
+          "oklch(62% 0.1841 32.2)",
+          "oklch(74% 0.1444 32.2)",
+          "oklch(86% 0.0843 32.2)",
+          "oklch(95% 0.0310 32.2)"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "amber",
+        "canonical": "#f5a524",
+        "tonalRamp": [
+          "oklch(15% 0.0719 72.3)",
+          "oklch(26% 0.1155 72.3)",
+          "oklch(38% 0.1473 72.3)",
+          "oklch(50% 0.1585 72.3)",
+          "oklch(62% 0.1473 72.3)",
+          "oklch(74% 0.1155 72.3)",
+          "oklch(86% 0.0675 72.3)",
+          "oklch(95% 0.0248 72.3)"
+        ]
+      },
+      "amber-text": {
+        "role": "secondary",
+        "displayName": "amber-text",
+        "canonical": "#a15c00",
+        "tonalRamp": [
+          "oklch(15% 0.0564 62.5)",
+          "oklch(26% 0.0906 62.5)",
+          "oklch(38% 0.1155 62.5)",
+          "oklch(50% 0.1242 62.5)",
+          "oklch(62% 0.1155 62.5)",
+          "oklch(74% 0.0906 62.5)",
+          "oklch(86% 0.0529 62.5)",
+          "oklch(95% 0.0194 62.5)"
+        ]
+      },
+      "dark-panel": {
+        "role": "neutral",
+        "displayName": "dark-panel",
+        "canonical": "#2c2c2c",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "dark-canvas",
+        "canonical": "#1e1e1e",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-raised": {
+        "role": "neutral",
+        "displayName": "dark-raised",
+        "canonical": "#333333",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-line": {
+        "role": "neutral",
+        "displayName": "dark-line",
+        "canonical": "#444444",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "dark-ink",
+        "canonical": "#f0f0f0",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-secondary": {
+        "role": "neutral",
+        "displayName": "dark-secondary",
+        "canonical": "#b3b3b3",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(26% 0.0000 89.9)",
+          "oklch(38% 0.0000 89.9)",
+          "oklch(50% 0.0000 89.9)",
+          "oklch(62% 0.0000 89.9)",
+          "oklch(74% 0.0000 89.9)",
+          "oklch(86% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "dark-accent",
+        "canonical": "#3aa6ff",
+        "tonalRamp": [
+          "oklch(15% 0.0736 247.8)",
+          "oklch(26% 0.1181 247.8)",
+          "oklch(38% 0.1507 247.8)",
+          "oklch(50% 0.1621 247.8)",
+          "oklch(62% 0.1507 247.8)",
+          "oklch(74% 0.1181 247.8)",
+          "oklch(86% 0.0690 247.8)",
+          "oklch(95% 0.0254 247.8)"
+        ]
+      },
+      "dark-accent-soft": {
+        "role": "primary",
+        "displayName": "dark-accent-soft",
+        "canonical": "#1c3a57",
+        "tonalRamp": [
+          "oklch(15% 0.0285 249.4)",
+          "oklch(26% 0.0457 249.4)",
+          "oklch(38% 0.0583 249.4)",
+          "oklch(50% 0.0627 249.4)",
+          "oklch(62% 0.0583 249.4)",
+          "oklch(74% 0.0457 249.4)",
+          "oklch(86% 0.0267 249.4)",
+          "oklch(95% 0.0098 249.4)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "accent",
+        "canonical": "#0b8af0",
+        "tonalRamp": [
+          "oklch(15% 0.0820 251.3)",
+          "oklch(26% 0.1316 251.3)",
+          "oklch(38% 0.1678 251.3)",
+          "oklch(50% 0.1805 251.3)",
+          "oklch(62% 0.1678 251.3)",
+          "oklch(74% 0.1316 251.3)",
+          "oklch(86% 0.0769 251.3)",
+          "oklch(95% 0.0282 251.3)"
+        ]
+      },
+      "diff-added-ink": {
+        "role": "secondary",
+        "displayName": "diff-added-ink",
+        "canonical": "#216e4e",
+        "tonalRamp": [
+          "oklch(15% 0.0414 161.8)",
+          "oklch(26% 0.0664 161.8)",
+          "oklch(38% 0.0847 161.8)",
+          "oklch(50% 0.0911 161.8)",
+          "oklch(62% 0.0847 161.8)",
+          "oklch(74% 0.0664 161.8)",
+          "oklch(86% 0.0388 161.8)",
+          "oklch(95% 0.0143 161.8)"
+        ]
+      },
+      "diff-removed-ink": {
+        "role": "secondary",
+        "displayName": "diff-removed-ink",
+        "canonical": "#b32e1c",
+        "tonalRamp": [
+          "oklch(15% 0.0783 31.1)",
+          "oklch(26% 0.1257 31.1)",
+          "oklch(38% 0.1604 31.1)",
+          "oklch(50% 0.1725 31.1)",
+          "oklch(62% 0.1604 31.1)",
+          "oklch(74% 0.1257 31.1)",
+          "oklch(86% 0.0734 31.1)",
+          "oklch(95% 0.0270 31.1)"
+        ]
+      },
+      "dark-diff-added-ink": {
+        "role": "secondary",
+        "displayName": "dark-diff-added-ink",
+        "canonical": "#75d59a",
+        "tonalRamp": [
+          "oklch(15% 0.0567 155.3)",
+          "oklch(26% 0.0911 155.3)",
+          "oklch(38% 0.1162 155.3)",
+          "oklch(50% 0.1250 155.3)",
+          "oklch(62% 0.1162 155.3)",
+          "oklch(74% 0.0911 155.3)",
+          "oklch(86% 0.0532 155.3)",
+          "oklch(95% 0.0196 155.3)"
+        ]
+      },
+      "dark-diff-removed-ink": {
+        "role": "secondary",
+        "displayName": "dark-diff-removed-ink",
+        "canonical": "#ffad9b",
+        "tonalRamp": [
+          "oklch(15% 0.0456 32.9)",
+          "oklch(26% 0.0732 32.9)",
+          "oklch(38% 0.0934 32.9)",
+          "oklch(50% 0.1005 32.9)",
+          "oklch(62% 0.0934 32.9)",
+          "oklch(74% 0.0732 32.9)",
+          "oklch(86% 0.0428 32.9)",
+          "oklch(95% 0.0157 32.9)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "页面标题",
+        "purpose": "主页面标题。"
+      },
+      "body": {
+        "displayName": "界面正文",
+        "purpose": "界面信息，原文阅读偏好单独控制。"
+      },
+      "label": {
+        "displayName": "动作标签",
+        "purpose": "紧凑按钮与控制。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-xs",
+        "value": "0 0 0 .5px rgb(0 0 0/.15),0 1px 3px rgb(0 0 0/.1)",
+        "purpose": "控件和文本库面板。"
+      },
+      {
+        "name": "shadow-sm",
+        "value": "0 0 .5px rgb(0 0 0/.18),0 3px 8px rgb(0 0 0/.1),0 1px 3px rgb(0 0 0/.1)",
+        "purpose": "上游较高的小型对象。"
+      },
+      {
+        "name": "float",
+        "value": "0 0 .5px rgb(0 0 0/.12),0 10px 16px rgb(0 0 0/.12),0 2px 5px rgb(0 0 0/.15)",
+        "purpose": "提示、抽屉与对话框。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "button-transition",
+        "value": "150ms",
+        "purpose": "上游按钮背景、边框与阴影。"
+      },
+      {
+        "name": "sidebar-transition",
+        "value": "180ms cubic-bezier(.2,.8,.2,1)",
+        "purpose": "窄屏侧栏进入。"
+      },
+      {
+        "name": "donut-transition",
+        "value": "140ms cubic-bezier(.2,.8,.2,1)",
+        "purpose": "环图片段交互。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "max-1200",
+        "value": "1200px"
+      },
+      {
+        "name": "max-900",
+        "value": "900px"
+      },
+      {
+        "name": "max-833",
+        "value": "833px"
+      },
+      {
+        "name": "max-760",
+        "value": "760px"
+      },
+      {
+        "name": "max-560",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Papilot Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "文本库明确的主动作；保留紧凑的上游按钮几何。",
+      "html": "<button class=\"ds-button ds-primary\">打开标注</button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border:1px solid transparent;border-radius:var(--r,5px);font:500 13px system-ui,\"Microsoft YaHei\",sans-serif;white-space:nowrap;transition:background-color .15s,border-color .15s,box-shadow .15s}.ds-button:focus-visible{outline:2px solid var(--color-focus,#0b8af0);outline-offset:3px}.ds-button:disabled{opacity:.5}.ds-primary{background:var(--primary,#0875ca);color:#fff}.ds-primary:hover:not(:disabled){background:var(--primary-hover,#0664ad)}"
+    },
+    {
+      "name": "Papilot Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "导入、返回和普通辅助动作。",
+      "html": "<button class=\"ds-button ds-secondary\">返回列表</button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border:1px solid transparent;border-radius:var(--r,5px);font:500 13px system-ui,\"Microsoft YaHei\",sans-serif;white-space:nowrap;transition:background-color .15s,border-color .15s,box-shadow .15s}.ds-button:focus-visible{outline:2px solid var(--color-focus,#0b8af0);outline-offset:3px}.ds-button:disabled{opacity:.5}.ds-secondary{background:var(--raised,#fff);color:var(--text,#1e1e1e);border-color:var(--line,#e6e6e6)}.ds-secondary:hover:not(:disabled){background:var(--bg-muted,#f5f5f5);border-color:var(--line-hover,#c4c4c4)}"
+    },
+    {
+      "name": "Library Search",
+      "kind": "input",
+      "refersTo": "library-search",
+      "description": "带内置 SVG 搜索图标的文本库输入；宿主覆盖为有效的强调蓝焦点轮廓。",
+      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"6\"/><path d=\"m15 15 5 5\"/></svg><input aria-label=\"搜索文本及标题\" placeholder=\"搜索文本及标题\"></label>",
+      "css": ".ds-search{display:block;position:relative;color:var(--text-3,#8f8f8f)}.ds-search svg{position:absolute;left:9px;top:50%;translate:0 -50%}.ds-search input{width:100%;height:36px;padding:0 10px 0 30px;border:0;border-radius:8px;background:var(--bg-muted,#f5f5f5);font:14px system-ui,\"Microsoft YaHei\",sans-serif;color:var(--text,#1e1e1e)}.ds-search input:focus-visible{outline:2px solid var(--accent,#0b8af0);outline-offset:1px}"
+    },
+    {
+      "name": "Workspace Navigation",
+      "kind": "nav",
+      "description": "侧栏的普通与当前页面状态。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"工作区导航\"><button aria-current=\"page\">文本库</button><button>统计概览</button></nav>",
+      "css": ".ds-nav{display:grid;padding:8px;background:var(--sidebar,#fff)}.ds-nav button{min-height:36px;padding:8px;border:0;border-radius:var(--r,5px);background:transparent;color:var(--text,#1e1e1e);font:14px system-ui,\"Microsoft YaHei\",sans-serif;text-align:left}.ds-nav button:hover{background:var(--bg-hover,#f0f0f0)}.ds-nav button[aria-current]{background:var(--accent-soft,#e5f3ff)}.ds-nav button:focus-visible{outline:2px solid var(--color-focus,#0b8af0);outline-offset:3px}"
+    },
+    {
+      "name": "Library State",
+      "kind": "chip",
+      "refersTo": "library-chip",
+      "description": "状态文字与中性底色共同表达身份。",
+      "html": "<span class=\"ds-state\">已保存</span>",
+      "css": ".ds-state{display:inline-block;height:18px;padding:0 6px;border-radius:5px;background:var(--bg-muted,#f5f5f5);color:var(--text-2,#5e5e5e);font:500 12px/18px system-ui,\"Microsoft YaHei\",sans-serif;white-space:nowrap}"
+    },
+    {
+      "name": "Dashboard Panel",
+      "kind": "card",
+      "refersTo": "dashboard-panel",
+      "description": "总览的平面信息容器，依靠边界而非投影。",
+      "html": "<section class=\"ds-panel\"><h2>最近文本</h2><p>选择文本，继续标注。</p></section>",
+      "css": ".ds-panel{padding:20px;border:1px solid var(--line,#e6e6e6);border-radius:var(--r-lg,12px);background:var(--raised,#fff);color:var(--text,#1e1e1e);box-shadow:none;font:14px/1.5 system-ui,\"Microsoft YaHei\",sans-serif}.ds-panel h2{margin:0;font-size:16px}.ds-panel p{color:var(--text-2,#5e5e5e);font-size:12px}"
+    },
+    {
+      "name": "Library Filter",
+      "kind": "custom",
+      "description": "灰槽与白色当前项；状态来自实际 Vue 选择。",
+      "html": "<div class=\"ds-filter\"><button aria-selected=\"true\">全部</button><button aria-selected=\"false\">待标注</button></div>",
+      "css": ".ds-filter{display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--bg-muted,#f5f5f5)}.ds-filter button{flex:1;height:30px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--text-2,#5e5e5e);font:500 13px system-ui,\"Microsoft YaHei\",sans-serif}.ds-filter button[aria-selected=true]{background:var(--thumb,#fff);color:var(--text,#1e1e1e);box-shadow:var(--shadow-xs,0 1px 3px #0000001a)}.ds-filter button:hover{color:var(--text,#1e1e1e)}.ds-filter button:focus-visible{outline:2px solid var(--color-focus,#0b8af0);outline-offset:3px}"
+    },
+    {
+      "name": "Settings Search",
+      "kind": "input",
+      "refersTo": "settings-search",
+      "description": "设置分类搜索的灰槽、细边界及有效焦点。",
+      "html": "<input class=\"ds-settings-search\" type=\"search\" aria-label=\"搜索设置分类\" placeholder=\"搜索设置\">",
+      "css": ".ds-settings-search{width:100%;min-width:0;height:32px;padding:6px 8px;border:1px solid transparent;border-radius:var(--r,5px);background:var(--bg-muted,#f5f5f5);color:var(--text,#1e1e1e);font:13px system-ui,\"Microsoft YaHei\",sans-serif}.ds-settings-search:hover{border-color:var(--line,#e6e6e6)}.ds-settings-search:focus-visible{outline:2px solid var(--accent,#0b8af0);outline-offset:1px}"
+    },
+    {
+      "name": "Theme Switch",
+      "kind": "custom",
+      "refersTo": "theme-switch",
+      "description": "浅深主题图标分段槽；当前项以 thumb 表面和近距阴影表示。",
+      "html": "<div class=\"ds-theme-switch\"><button class=\"ds-theme-option selected\" aria-label=\"浅色主题\" aria-pressed=\"true\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><path d=\"M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6L7 7 M17 17l1.4 1.4 M18.4 5.6L17 7 M7 17l-1.4 1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0\"/></svg></button><button class=\"ds-theme-option\" aria-label=\"深色主题\" aria-pressed=\"false\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><path d=\"M20 15A8 8 0 0 1 9 4a8 8 0 1 0 11 11z\"/></svg></button></div>",
+      "css": ".ds-theme-switch{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line,#e6e6e6);border-radius:var(--r-md,8px);background:var(--bg-muted,#f5f5f5)}.ds-theme-option{display:grid;place-items:center;width:32px;height:30px;border:0;border-radius:var(--r,5px);padding:6px;color:var(--text-2,#5e5e5e);background:transparent}.ds-theme-option:hover{color:var(--text,#1e1e1e)}.ds-theme-option.selected{background:var(--thumb,#fff);color:var(--text,#1e1e1e);box-shadow:var(--shadow-xs,0 1px 3px #0000001a)}.ds-theme-option:focus-visible{outline:2px solid var(--color-focus,#0b8af0);outline-offset:3px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Papilot 文本工作面",
+    "overview": "本规范记录 2026-12-11 用户指定的 Papilot 源码移植结果：白色面板置于浅灰画布，细线划分操作区，蓝色识别动作、选择与焦点。界面以紧凑工作控件承载文本、修订和十一层标注，保留 Semanote 名称与 Logo。\n\n这是对实际样式与 Vue 组件的提取，覆盖之前 Apple、紫色仪表盘及零散增补的视觉规则。页面构想以 [工作面契约](workspace-surface.md) 为据；实际值以 [共享变量](tokens.css) 和最后加载的 [Vue 适配样式](../../frontend/src/styles/papilot-workspace.css) 为据。本次文档提取不等于浏览器视觉验收。",
+    "keyCharacteristics": [
+      "白面板、灰画布、细边界，紧凑且可滚动。",
+      "蓝色承担交互，类别色承担真实数据。",
+      "Papilot 外壳与文本库，中央正文及两侧标注证据，Lingxi 交互图表。"
+    ],
+    "rules": [
+      {
+        "name": "The Semantic Alias Rule",
+        "body": "旧组件的 `--color-*` 与 Bootstrap 变量映射至当前 Papilot 变量；扩展界面沿用这些角色，不复制历史主题值。",
+        "section": "colors"
+      },
+      {
+        "name": "The Content Type Rule",
+        "body": "原文、控件、元数据分别使用各自层级，图表轴标签沿用元数据级别，数字大小不表达模型质量。",
+        "section": "typography"
+      },
+      {
+        "name": "The Surface First Rule",
+        "body": "普通页面先靠表面与分隔表达分组，只有实现中的控件、文本库和浮层使用对应高度。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** 复用 Papilot 语义变量及现有兼容别名，浅色与深色分别核对。",
+      "**Do** 保留中央原文和两侧标注证据，窄屏按内容优先顺序呈现。",
+      "**Do** 让图表保留真实数据身份、未知值与文字说明。",
+      "**Do** 沿用预览章节布局，同时同步当前主题和实际组件。"
+    ],
+    "donts": [
+      "**Don't** 从旧 Apple、紫色仪表盘或过期注释恢复另一套主题值。",
+      "**Don't** 把图表类别色、Git 分支色或标注色当作新的品牌动作色。",
+      "**Don't** 编造精度、进度、用量、截图或已完成视觉验收。",
+      "**Don't** 把上游局部过小字号推广为可复用规则。"
+    ]
+  }
+}

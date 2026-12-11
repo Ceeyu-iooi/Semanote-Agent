@@ -1,4 +1,62 @@
-/* Semanote dashboard-inspired shared semantic tokens. */
+/* Papilot semantic bridge; upstream theme.css is the palette authority. */
+/* Shared by the workspace and its embedded review viewer. In the dark theme
+   PDF pages turn dark too: --pdf-filter inverts their lightness and turns the
+   hue back, so red, green and blue stay recognisable, and --pdf-page is the
+   colour white paper becomes, for the space around a page's image.
+
+   The interface follows a canvas-tool design: the PDF lies on a light grey
+   canvas between white panels joined by 1px rules. Neutral greys carry the
+   interface; blue marks selection, focus and primary actions; green, red,
+   amber and purple only carry meaning (changes, warnings, stamps).
+   --bg is a panel, --canvas the surface the pages lie on, --raised anything
+   floating above both (toolbars, menus, popovers, dialogs). Appearance
+   presets (appearance.ts) rewrite the panel colours. */
+:root{
+  --bg:#ffffff;--sidebar:#ffffff;--bg-subtle:#fafafa;--bg-muted:#f5f5f5;--bg-hover:#f0f0f0;--bg-active:#e6e6e6;--canvas:#f5f5f5;--raised:#ffffff;
+  /* The selected segment of a segmented control, above its groove. */
+  --thumb:#ffffff;
+  --line:#e6e6e6;--line-strong:#d9d9d9;--line-hover:#c4c4c4;
+  --text:#1e1e1e;--text-2:#5e5e5e;--text-3:#8f8f8f;
+  --accent:#0b8af0;--accent-hover:#0a76d1;--accent-soft:#e5f3ff;--accent-line:#b3dbff;
+  --primary:#0b8af0;--primary-hover:#0a76d1;
+  --green:#14a35a;--green-soft:#e6f6ec;--purple:#8a46f0;--purple-soft:#f2ebfe;--red:#e5482d;--red-soft:#fdede9;--red-line:#f8c4b8;
+  --amber:#f5a524;--amber-soft:#fff5e0;--amber-line:#fcd99a;--amber-text:#a15c00;
+  --danger:#e5482d;--danger-hover:#cc3b22;
+  /* Elevation: controls, floating toolbars, then popovers and dialogs. */
+  --shadow-xs:0 0 0 .5px rgb(0 0 0/.15),0 1px 3px rgb(0 0 0/.1);
+  --shadow-sm:0 0 .5px rgb(0 0 0/.18),0 3px 8px rgb(0 0 0/.1),0 1px 3px rgb(0 0 0/.1);
+  --float:0 0 .5px rgb(0 0 0/.12),0 10px 16px rgb(0 0 0/.12),0 2px 5px rgb(0 0 0/.15);
+  --ring:0 0 0 1px var(--accent);
+  /* Menus, tooltips and toasts float above the panels. */
+  --menu-bg:var(--raised);--menu-text:var(--text);--menu-text-2:var(--text-2);--menu-text-3:var(--text-3);--menu-line:var(--line);--menu-hover:var(--bg-hover);
+  --menu-shadow:var(--float);
+  /* White menu labels and details need more contrast than the primary fill. */
+  --menu-selection:#0974ca;
+  --scrim:rgb(0 0 0/.32);
+  --scroll-thumb:rgb(0 0 0/.12);--scroll-hover:rgb(0 0 0/.2);--scroll-active:rgb(0 0 0/.34);
+  --pdf-filter:none;--pdf-page:#ffffff;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --bg:#2c2c2c;--sidebar:#2c2c2c;--bg-subtle:#303030;--bg-muted:#383838;--bg-hover:#383838;--bg-active:#444444;--canvas:#1e1e1e;--raised:#333333;
+  --thumb:#4d4d4d;
+  --line:#444444;--line-strong:#4d4d4d;--line-hover:#5e5e5e;
+  --text:#f0f0f0;--text-2:#b3b3b3;--text-3:#8c8c8c;
+  --accent:#3aa6ff;--accent-hover:#6bbcff;--accent-soft:#1c3a57;--accent-line:#2e5f8c;
+  --primary:#0b8af0;--primary-hover:#2496f2;
+  --green:#3fc47c;--green-soft:#1e3a2a;--purple:#a97bff;--purple-soft:#33284d;--red:#ff7759;--red-soft:#47271f;--red-line:#6e3a2d;
+  --amber:#ffc04d;--amber-soft:#3d3220;--amber-line:#66532c;--amber-text:#ffcb6b;
+  --danger:#e5482d;--danger-hover:#cc3b22;
+  --shadow-xs:0 0 0 .5px rgb(0 0 0/.5),0 1px 3px rgb(0 0 0/.35);
+  --shadow-sm:0 0 .5px rgb(0 0 0/.6),0 3px 8px rgb(0 0 0/.35);
+  --float:0 0 0 .5px rgb(255 255 255/.08),0 10px 16px rgb(0 0 0/.35),0 2px 5px rgb(0 0 0/.35);
+  --scrim:rgb(0 0 0/.5);
+  --scroll-thumb:rgb(255 255 255/.16);--scroll-hover:rgb(255 255 255/.25);--scroll-active:rgb(255 255 255/.38);
+  /* White becomes #292929 and black #d6d6d6. */
+  --pdf-filter:invert(.84) hue-rotate(180deg);--pdf-page:#292929;
+  color-scheme:dark;
+}
+
 :root {
   --git-main: #1d1d1f;
   --git-develop: #0071e3;
@@ -7,27 +65,27 @@
   --git-hotfix: #a84b62;
   --motion-extract: 480ms;
   --motion-extract-ease: cubic-bezier(0.16, 1, 0.3, 1.08);
-  --color-primary: #25203f;
-  --color-accent: #50bdb5;
-  --color-primary-soft: #e8f5f2;
-  --color-focus: #117e79;
-  --color-link-dark: #91ded4;
-  --color-ink: #211d38;
-  --color-secondary: #474658;
-  --color-muted: #696a7a;
+  --color-primary: var(--accent);
+  --color-accent: var(--accent);
+  --color-primary-soft: var(--accent-soft);
+  --color-focus: var(--accent);
+  --color-link-dark: var(--accent);
+  --color-ink: var(--text);
+  --color-secondary: var(--text-2);
+  --color-muted: var(--text-2);
   --color-on-dark: #ffffff;
   --color-muted-dark: #cccccc;
-  --color-canvas: #ffffff;
-  --color-page: #e8eaf2;
-  --color-pearl: #f3f2f7;
-  --color-dark: #25203f;
+  --color-canvas: var(--bg);
+  --color-page: var(--canvas);
+  --color-pearl: var(--bg-muted);
+  --color-dark: var(--text);
   --color-dark-two: #2a2a2c;
   --color-dark-three: #252527;
   --color-black: #000000;
-  --color-border: #e5e5ed;
-  --color-divider: #efeff4;
-  --color-chip: #d2d2d7;
-  --color-selection: #4cb8b224;
+  --color-border: var(--line);
+  --color-divider: var(--line);
+  --color-chip: var(--line-strong);
+  --color-selection: var(--accent-soft);
   --color-selection-strong: #4cb8b23d;
   --color-backdrop: rgba(0, 0, 0, 0.35);
   --font-display: system-ui, "Microsoft YaHei", sans-serif;
@@ -36,7 +94,7 @@
   --text-display: 40px;
   --text-title: 28px;
   --text-section: 21px;
-  --text-body: 17px;
+  --text-body: 14px;
   --text-caption: 14px;
   --text-small: 12px;
   /* Radius scale: restrained, reference-driven. Panels 16, nested cards 14,
@@ -45,14 +103,14 @@
   --radius-xs: 4px;
   --radius-small: 6px;
   --radius-input: 8px;
-  --radius-medium: 10px;
-  --radius-large: 14px;
-  --radius-card: 16px;
+  --radius-medium: 8px;
+  --radius-large: 12px;
+  --radius-card: 12px;
   --radius-pill: 9999px;
   --space-xxs: 4px;
   --space-xs: 8px;
   --space-sm: 12px;
-  --space-md: 17px;
+  --space-md: 16px;
   --space-lg: 24px;
   --space-xl: 32px;
   --space-xxl: 48px;
@@ -113,7 +171,7 @@
   --bs-body-bg: var(--color-page);
   --bs-border-color: var(--color-border);
   --bs-primary: var(--color-primary);
-  --bs-primary-rgb: 37, 32, 63;
+  --bs-primary-rgb: 11, 138, 240;
   --bs-border-radius: var(--radius-input);
   --bs-border-radius-sm: var(--radius-small);
   --bs-border-radius-lg: var(--radius-medium);
@@ -121,46 +179,10 @@
   --bs-border-radius-xxl: var(--radius-card);
   --bs-border-radius-pill: var(--radius-pill);
 }
-[data-theme="dark"] {
-  color-scheme: dark;
-  --color-ink: #f2f1f8; --color-secondary: #d0cddb; --color-muted: #b9b6c7;
-  --color-canvas: #211f2b; --color-page: #171620; --color-pearl: #2b2937;
-  --color-border: #514e5e; --color-divider: #3a3845; --color-primary-soft: #3a4450;
-  --bs-body-bg: #171620; --bs-body-color: #f2f1f8; --bs-border-color: #514e5e;
-  /* Black shadows disappear on a #171620 page, so elevation is re-read as a
-     lighter inner hairline plus a deeper outer shadow: the border carries the
-     "this is a separate layer" signal, the shadow only adds weight. */
-  --shadow-control:
-    inset 0 0 0 1px rgba(242, 241, 248, 0.14),
-    0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow-control-hover:
-    inset 0 0 0 1px rgba(242, 241, 248, 0.22),
-    0 2px 8px rgba(0, 0, 0, 0.6);
-  --shadow-control-active:
-    inset 0 1px 2px rgba(0, 0, 0, 0.55),
-    0 1px 1px rgba(0, 0, 0, 0.35);
-  --shadow-inset-control: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-  --shadow-card:
-    0 0 0 1px rgba(242, 241, 248, 0.06),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-elevated:
-    0 0 0 1px rgba(242, 241, 248, 0.1),
-    0 16px 40px rgba(0, 0, 0, 0.62);
-}
-@media (max-width: 1068px) {
-  :root {
-    --text-hero: 40px;
-  }
-}
-@media (max-width: 640px) {
-  :root {
-    --text-hero: 34px;
-    --text-display: 28px;
-    --space-section: 48px;
-  }
-}
-@media (max-width: 419px) {
-  :root {
-    --text-hero: 28px;
-  }
-}
+
+:root { --sans: var(--font-body); --mono: ui-monospace, Consolas, monospace; --r: 5px; --r-sm: 4px; --r-md: 8px; --r-lg: 12px; --toolbar-height: 44px; --ease: cubic-bezier(.2,.8,.2,1); --shadow-control: var(--shadow-xs); --shadow-card: var(--shadow-xs); --shadow-elevated: var(--float); }
+/* Accessible action ink/fill: Papilot accent remains the selection/focus hue. */
+:root { --primary: #0875ca; --primary-hover: #0664ad; --color-primary: #0875ca; }
+[data-theme="dark"] { --primary: #0875ca; --primary-hover: #0664ad; --color-primary: var(--accent); }
+:root { --diff-added-ink: #216e4e; --diff-removed-ink: #b32e1c; }
+[data-theme="dark"] { --diff-added-ink: #75d59a; --diff-removed-ink: #ffad9b; }

@@ -194,3 +194,10 @@ D01/D02/D03/D05/D06/D08/D11/D12 保留各自截止点。P03 的空输入拒绝�
 ## 2026-12-10 · 文本库导入与列表性能（用户需求 8）
 
 用户反馈 admin 导入大量文本库后页面响应极慢。勘察发现列表与统计接口对每条文档回表读取全文、SQL 无覆盖索引，导入后一次列表请求放大成数千次全表扫描。决策：新增 `data/DocumentQueries.java`、`data/SchemaIndexes.java`、`data/SnapshotMetricsStore.java` 与 `service/DocumentQuery.java`、`service/ShortTtlCache.java`；`schema.sql` 增加派生计数表与任务/文档组合索引；列表查询改为覆盖索引直接取 `textLength`/`preview` 而不取全文（90 码点预览由 SQL 侧截断），统计指标走短 TTL 缓存并在导入/保存后失效；`application.properties` 调整连接池与批处理参数。影响：接口返回字段与前端契约不变，只是数据来源从全量回表改为索引与缓存；缓存 TTL 很短，接受"刚导入后统计最多滞后一个 TTL"的取舍。验证：`javac` 全量编译通过，JUnit 16 项全部通过（含新增查询与缓存用例）；真实千级文本库的响应时间需要在部署后用实际数据测量，本轮没有伪造性能数字。
+
+
+## 2026-12-11 · Papilot 工作台与 Lingxi 源码移植
+
+用户明确要求基于最新 develop 创建功能分支，全面移植 Papilot 界面到 Vue，并引入本人 Lingxi 图表，覆盖此前设计规范，至少十轮实际迭代，最后创建 PR 并合入 develop。保留 Vue＋JavaScript＋Bootstrap 与后端/智能体/数据库契约；本轮不将论文、PDF、Electron 或上游模型代理业务迁入。业务导航改为侧栏，开发者入口置于设置，最近文本直接进入标注工作台。
+
+删除以可恢复的回收站操作实现，复用 archived 字段，不物理清除原文与历史。Lingxi 的直接移植部分保留 CC BY-NC 4.0，Papilot 保留 MIT，三维控制器保留其上游 MIT。实际映射、许可和验证见 design/papilot-port.md 与 papilot-workspace-report.md。本轮合并授权不等于发布新版本或课程验收；D09/D10 继续有效。

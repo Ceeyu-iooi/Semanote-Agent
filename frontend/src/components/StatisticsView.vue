@@ -3,8 +3,8 @@ import { computed, ref, watch } from "vue";
 import { entityNames, taskNames } from "../api.js";
 import PointerTip from "./PointerTip.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
-import DonutChart from "./charts/DonutChart.vue";
-import TrendChart from "./charts/TrendChart.vue";
+import LingxiChart from "./charts/LingxiChart.vue";
+
 const tip = ref(null);
 function showTip(event, label, count) {
   const rectangle = event.currentTarget.getBoundingClientRect();
@@ -17,17 +17,11 @@ function showTip(event, label, count) {
 }
 const props = defineProps({ statistics: Object });
 const emit = defineEmits(["refresh"]);
-const activeEntity = ref(null),
-  activeKeyword = ref(null),
+const activeKeyword = ref(null),
   activeCoverage = ref(null);
 watch(
   () => props.statistics,
   (current) => {
-    if (
-      activeEntity.value &&
-      current?.entityLabels?.[activeEntity.value] === undefined
-    )
-      activeEntity.value = null;
     if (activeKeyword.value)
       activeKeyword.value =
         current?.keywords?.find(
@@ -49,34 +43,6 @@ const totalEntities = computed(() =>
   entityRows.value.reduce((sum, [, count]) => sum + count, 0),
 );
 
-const entityColors = {
-  PERSON: "var(--annotation-person)",
-  LOCATION: "var(--annotation-location)",
-  ORGANIZATION: "var(--annotation-organization)",
-  TIME: "var(--annotation-time)",
-  MONEY: "var(--annotation-money)",
-};
-
-/** 环形图数据：类别色沿用标注语义色，环内文字用中文类别名，不只用颜色区分。 */
-const entityChartRows = computed(() =>
-  entityRows.value.map(([label, count]) => ({
-    label: `${entityNames[label] || label}`,
-    value: count,
-    color: entityColors[label],
-  })),
-);
-/** 词性柱状图：与环形图共用同一份保存快照统计，只换呈现方式。 */
-const posChartSeries = computed(() => [
-  {
-    key: "pos",
-    label: "词性条目",
-    type: "bar",
-    points: posRows.value.map(([label, count]) => ({ x: label, y: count })),
-  },
-]);
-const selectedEntity = computed(() =>
-  entityRows.value.find(([label]) => label === activeEntity.value),
-);
 const percentage = (count, total) =>
   total ? `${((count / total) * 100).toFixed(1)}%` : "0%";
 </script>
@@ -137,42 +103,22 @@ const percentage = (count, total) =>
     <div v-else class="statistics-grid" @pointerleave="tip = null">
       <article class="surface chart-panel" v-reveal>
         <h2>实体构成</h2>
-        <p class="caption muted chart-selection">
-          {{
-            selectedEntity
-              ? `${entityNames[selectedEntity[0]]} · ${selectedEntity[1]} 次 · ${percentage(selectedEntity[1], totalEntities)}`
-              : "悬停图环或选择类别，查看构成"
-          }}
-        </p>
+        <p class="caption muted">悬停或键盘聚焦图环，查看实体构成</p>
         <div v-if="!entityRows.length" class="empty-state caption">
           当前保存结果中没有实体。
         </div>
-        <div v-else class="donut-layout">
-          <DonutChart
-            :rows="entityChartRows"
-            :selected="activeEntity"
-            title="实体类别环形图"
-            :center-label="selectedEntity ? entityNames[selectedEntity[0]] : '实体出现总数'"
-            @select="activeEntity = $event"
+        <div v-else class="entity-chart">
+          <LingxiChart
+            type="donut"
+            :groups="
+              entityRows.map(([key, total]) => ({
+                model: entityNames[key] || key,
+                total,
+              }))
+            "
+            unit="处"
+            title="实体构成"
           />
-          <div class="donut-legend">
-            <button
-              v-for="[label, count] in entityRows"
-              :key="label"
-              class="legend-row"
-              :class="{ active: activeEntity === label }"
-              @pointermove="
-                activeEntity = label;
-                showTip($event, entityNames[label], count);
-              "
-              @focus="activeEntity = label"
-              @click="activeEntity = activeEntity === label ? null : label"
-            >
-              <i :style="{ background: entityColors[label] }"></i
-              ><span>{{ entityNames[label] }}</span
-              ><strong>{{ count }}</strong>
-            </button>
-          </div>
         </div>
         <p class="caption muted mt-3 mb-0">按出现位置计数，允许嵌套实体。</p>
       </article>
@@ -181,18 +127,29 @@ const percentage = (count, total) =>
         <p class="caption muted chart-selection">
           以 {{ statistics.savedCount }} 份已保存文本为范围
         </p>
-        <div class="coverage-tiles"><button
-          v-for="(name, task) in taskNames"
-          :key="task"
-          class="coverage-tile"
-          :class="{ active: activeCoverage === task }"
-          :style="{ '--coverage': `${(statistics.coverage[task] || 0) / statistics.savedCount * 100}%` }"
-          :aria-pressed="activeCoverage === task"
-          @click="activeCoverage = task"
-          :title="`${name}已覆盖 ${statistics.coverage[task]} / ${statistics.savedCount} 份已保存文本`"
-        >
-          <span>{{ name }}</span><strong>{{ percentage(statistics.coverage[task], statistics.savedCount) }}</strong><small>{{ statistics.coverage[task] }} / {{ statistics.savedCount }} 份</small>
-        </button></div>
+        <div class="coverage-tiles">
+          <button
+            v-for="(name, task) in taskNames"
+            :key="task"
+            class="coverage-tile"
+            :class="{ active: activeCoverage === task }"
+            :style="{
+              '--coverage': `${((statistics.coverage[task] || 0) / statistics.savedCount) * 100}%`,
+            }"
+            :aria-pressed="activeCoverage === task"
+            @click="activeCoverage = task"
+            :title="`${name}已覆盖 ${statistics.coverage[task]} / ${statistics.savedCount} 份已保存文本`"
+          >
+            <span>{{ name }}</span
+            ><strong>{{
+              percentage(statistics.coverage[task], statistics.savedCount)
+            }}</strong
+            ><small
+              >{{ statistics.coverage[task] }} /
+              {{ statistics.savedCount }} 份</small
+            >
+          </button>
+        </div>
         <p class="caption muted mt-3 mb-0">
           {{
             activeCoverage
@@ -204,20 +161,16 @@ const percentage = (count, total) =>
       </article>
       <article class="surface chart-panel" v-reveal="2">
         <h2>词性分布</h2>
-        <p class="caption muted chart-selection">
-          悬停柱条查看词性数量
-        </p>
+        <p class="caption muted chart-selection">悬停柱条查看词性数量</p>
         <p v-if="!posRows.length" class="muted caption">暂无保存的词性结果。</p>
         <div v-if="posRows.length" class="pos-columns">
-          <TrendChart
-            :series="posChartSeries"
+          <LingxiChart
             type="bar"
-            :height="220"
-            :show-points="false"
-            :smooth="false"
-            :show-legend="false"
+            :rows="
+              posRows.map(([key, total]) => ({ date: key, label: key, total }))
+            "
+            unit="条"
             title="词性分布"
-            empty-text="暂无保存的词性结果。"
           />
         </div>
       </article>
@@ -233,7 +186,10 @@ const percentage = (count, total) =>
           >
             <button
               class="keyword-chart-button"
-              :style="{ '--keyword-scale': 0.85 + 0.45 * keyword.count / statistics.keywords[0].count }"
+              :style="{
+                '--keyword-scale':
+                  0.85 + (0.45 * keyword.count) / statistics.keywords[0].count,
+              }"
               :class="{ active: activeKeyword?.itemText === keyword.itemText }"
               @pointermove="
                 activeKeyword = keyword;

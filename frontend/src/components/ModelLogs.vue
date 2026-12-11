@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { request, taskNames } from "../api.js";
-import TaskUsageChart from "./TaskUsageChart.vue";
+import UsageCharts from "./UsageCharts.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
 const data = ref(null),
   busy = ref(false),
@@ -96,7 +96,7 @@ const displayTime = (value) =>
       </article>
     </div>
     <p v-if="data" class="caption muted">本地结果复用 {{ summary.localHits }} 次 · 远程请求 {{ summary.calls }} 次</p>
-    <TaskUsageChart v-if="data" :series="data.dailySeries || []" />
+    <UsageCharts v-if="data" :series="data.dailySeries || []" />
     <section class="surface">
       <div class="log-filters">
         <label
