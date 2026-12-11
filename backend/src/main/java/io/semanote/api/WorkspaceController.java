@@ -64,16 +64,16 @@ public class WorkspaceController {
         if (!io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
         return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields));
     }
-    @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.requireAdmin(); return ResponseEntity.status(201).body(workspace.create(body)); }
+    @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.current(); return ResponseEntity.status(201).body(workspace.create(body)); }
     @GetMapping("/documents/{id}") public Object document(@PathVariable String id) { return workspace.document(id); }
-    @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireAdmin(); return workspace.update(id, body); }
-    @PostMapping("/documents/{id}/archive") public Object archive(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireAdmin(); return workspace.archive(id, body); }
+    @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.current(); return workspace.update(id, body); }
+    @PostMapping("/documents/{id}/archive") public Object archive(@PathVariable String id, @RequestBody JsonNode body) { collaboration.current(); return workspace.archive(id, body); }
     @GetMapping("/documents/{id}/revisions") public Object history(@PathVariable String id) { collaboration.requireRead(id); return workspace.history(id); }
     @PostMapping("/imports")
     public Object importFile(@RequestParam("file") MultipartFile file, @RequestParam(required = false) Integer limit,
                              @RequestParam(defaultValue = "") String requestId,
                              @RequestParam(defaultValue = "true") boolean includeIds) throws IOException {
-        collaboration.requireAdmin();
+        collaboration.current();
         if (!requestId.isEmpty() && !requestId.matches("[A-Za-z0-9_-]{1,36}"))
             throw new ApiFailure(400, "invalidRequestId", "导入请求身份不正确。");
         if (!importing.compareAndSet(false, true))
@@ -91,7 +91,7 @@ public class WorkspaceController {
 
     @GetMapping("/imports/{requestId}")
     public Object importProgress(@PathVariable String requestId) {
-        collaboration.requireAdmin();
+        collaboration.current();
         var checkpoint = imports.get(requestId);
         return checkpoint == null ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : checkpoint;
     }
@@ -110,16 +110,16 @@ public class WorkspaceController {
     private String safeIdentity(String value) { return value.replaceAll("[^A-Za-z0-9_-]", ""); }
     @GetMapping("/statistics") public Object statistics() { return workspace.statistics(); }
     /** Reference implementation of statistics for verification; not part of the public contract. */
-    @GetMapping("/statistics/reference") public Object statisticsReference() { collaboration.requireAdmin(); return workspace.statisticsFromJson(); }
-    @GetMapping("/development/git") public Object gitHistory() { collaboration.requireAdmin(); return git.history(); }
-    @GetMapping("/development/git/{revision}") public Object gitChanges(@PathVariable String revision) { collaboration.requireAdmin(); return git.changes(revision); }
-    @GetMapping("/settings/model") public Object modelSettings() { collaboration.requireAdmin(); return modelSettings.read(); }
+    @GetMapping("/statistics/reference") public Object statisticsReference() { collaboration.current(); return workspace.statisticsFromJson(); }
+    @GetMapping("/development/git") public Object gitHistory() { collaboration.current(); return git.history(); }
+    @GetMapping("/development/git/{revision}") public Object gitChanges(@PathVariable String revision) { collaboration.current(); return git.changes(revision); }
+    @GetMapping("/settings/model") public Object modelSettings() { collaboration.current(); return modelSettings.read(); }
     @GetMapping("/models") public Object availableModels() {
         JsonNode stored = modelSettings.read();
         var providers = new java.util.ArrayList<Map<String,Object>>();
         for (JsonNode entry : stored.path("providers")) providers.add(Map.of("id",entry.path("id").asText(),"name",entry.path("name").asText(),"model",entry.path("model").asText(),"hasApiKey",entry.path("hasApiKey").asBoolean()));
         return Map.of("provider",stored.path("provider").asText(),"providers",providers);
     }
-    @PutMapping("/settings/model") public Object updateModelSettings(@RequestBody JsonNode body) { collaboration.requireAdmin(); return modelSettings.save(body); }
-    @GetMapping("/model-logs") public Object modelLogs(@RequestParam(defaultValue="") String provider,@RequestParam(defaultValue="") String model,@RequestParam(defaultValue="") String state,@RequestParam(defaultValue="") String cache,@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="30") int size,@RequestParam(defaultValue="time") String sort) { collaboration.requireAdmin(); return modelLogs.list(provider,model,state,cache,query,page,size,sort); }
+    @PutMapping("/settings/model") public Object updateModelSettings(@RequestBody JsonNode body) { collaboration.current(); return modelSettings.save(body); }
+    @GetMapping("/model-logs") public Object modelLogs(@RequestParam(defaultValue="") String provider,@RequestParam(defaultValue="") String model,@RequestParam(defaultValue="") String state,@RequestParam(defaultValue="") String cache,@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="30") int size,@RequestParam(defaultValue="time") String sort) { collaboration.current(); return modelLogs.list(provider,model,state,cache,query,page,size,sort); }
 }

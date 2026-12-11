@@ -24,9 +24,9 @@ onMounted(check);
 <template>
   <component :is="developerPage ? DeveloperCenter : App" v-if="sessionUser" />
   <main v-else class="session-page">
-    <form v-if="ready" class="session-form" @submit.prevent="login">
+    <section v-if="ready" class="session-card"><form class="session-form" @submit.prevent="login">
       <img :src="logo" width="48" height="48" alt="Semanote" />
-      <h1>登录 Semanote</h1>
+      <h1>登录</h1>
       <p>继续处理你的标注任务</p>
       <label for="login-username">账号</label>
       <input id="login-username" v-model="username" class="form-control" autocomplete="username" required maxlength="64" />
@@ -34,7 +34,7 @@ onMounted(check);
       <input id="login-password" v-model="password" type="password" class="form-control" autocomplete="current-password" required maxlength="256" />
       <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
       <button class="btn btn-primary" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-    </form>
+    </form><aside class="session-welcome"><img :src="logo" width="64" height="64" alt="" /><h2>你好，欢迎回来</h2><p>Semanote-智能标注系统</p><span>让每一处标注都有据可循</span></aside></section>
     <p v-else role="status">正在连接工作区…</p>
   </main>
 </template>

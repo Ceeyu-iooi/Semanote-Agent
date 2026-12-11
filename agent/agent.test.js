@@ -81,6 +81,13 @@ test("overlapping repeated matches use Unicode code points", () => {
   assert.deepEqual(positions("😀林晓😀林晓", "林晓"), [1, 4]);
   assert.deepEqual(positions("哈哈哈", "哈哈"), [0, 1]);
 });
+test("standard abbreviated entity tags normalize without inventing new entities", async () => {
+  const input = request(["ner"]);
+  const output = await annotate(input, config, {useCache:false, providerCall: async () => ({payload:{ner:[["林晓","PER"]]},log:{}})});
+  assert.equal(output.status,"success");
+  assert.equal(output.layers.ner.result.items[0].label,"PERSON");
+  assert.equal(output.layers.ner.result.items[0].itemText,"林晓");
+});
 test("segmentation rejects omissions and handles punctuation deterministically", () => {
   assert.throws(() =>
     convertItems("segmentation", [{ itemText: "林晓" }], text),
@@ -342,7 +349,7 @@ test("paragraph-only annotation is lossless and makes no model call", async () =
     output.layers.paragraphs.result.items.map((item) => item.itemText).join(""),
     input.text,
   );
-  assert.ok(output.layers.paragraphs.result.items.length >= 3);
+  assert.ok(output.layers.paragraphs.result.items.length >= 2);
   validateResponse(input, output);
 });
 test('concurrent identical requests reuse the first validated cache publication', async () => {

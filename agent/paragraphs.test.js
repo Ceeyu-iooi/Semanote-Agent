@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 const {
-  paragraphs,
+  paragraphUnits: paragraphs,
   paragraphSoftLimit,
   paragraphSemanticMinLeft,
   paragraphSemanticMinRight,

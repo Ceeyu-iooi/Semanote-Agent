@@ -86,32 +86,15 @@ public class CollaborationService {
         catch(org.springframework.dao.DuplicateKeyException exception) { throw new ApiFailure(409,"duplicateUser","该账号已存在。"); }
         return Map.of("id",id,"username",username,"role",role);
     }
-    public String scope(String alias) {
-        var user=current(); if(user==null || "admin".equals(user.get("role"))) return "1=1";
-        // The only interpolated value is an internally generated UUID, never a request parameter.
-        String id=user.get("id").toString(); if(!id.matches("[a-f0-9-]{36}")) denied();
-        return "EXISTS (SELECT 1 FROM annotationAssignment a WHERE a.documentId="+alias+".id AND (a.assigneeId='"+id+"' OR a.reviewerId='"+id+"'))";
-    }
-    public void requireRead(String documentId) {
-        if(administrator()) return;
-        if(repository.jdbc().queryForObject("SELECT COUNT(*) FROM textDocument d WHERE d.id=? AND "+scope("d"),Long.class,documentId)==0) denied();
-    }
-    public void requireWrite(String documentId) {
-        if(administrator()) return;
-        var user=current();
-        if(repository.jdbc().queryForObject("SELECT COUNT(*) FROM annotationAssignment WHERE documentId=? AND assigneeId=? AND state IN ('assigned','returned')",Long.class,documentId,user.get("id"))==0) denied();
-    }
-    public Map<String,Boolean> permissions(String documentId) {
-        boolean admin=administrator();
-        boolean annotate=admin || repository.jdbc().queryForObject("SELECT COUNT(*) FROM annotationAssignment WHERE documentId=? AND assigneeId=? AND state IN ('assigned','returned')",Long.class,documentId,current().get("id"))>0;
-        return Map.of("annotate",annotate,"editSource",admin);
-    }
-    /** Called inside snapshot transaction; serializes save with submit/accept transitions. */
+    /** Every authenticated member can use the shared workspace. Dispatch stays admin-only. */
+    public String scope(String alias) { current(); return "1=1"; }
+    public void requireRead(String documentId) { current(); }
+    public void requireWrite(String documentId) { current(); }
+    public Map<String,Boolean> permissions(String documentId) { current(); return Map.of("annotate",true,"editSource",true); }
+    /** Preserve serialization with submission without limiting shared editing to assignees. */
     public void lockWrite(String documentId) {
-        if(administrator()) return;
-        var user=current();
-        var rows=repository.jdbc().queryForList("SELECT assigneeId,state FROM annotationAssignment WHERE documentId=? FOR UPDATE",documentId);
-        if(rows.isEmpty() || !user.get("id").equals(rows.getFirst().get("assigneeId")) || !Set.of("assigned","returned").contains(rows.getFirst().get("state"))) denied();
+        current();
+        repository.jdbc().queryForList("SELECT assigneeId,state FROM annotationAssignment WHERE documentId=? FOR UPDATE",documentId);
     }
     public Object assignments() {
         return repository.jdbc().queryForList("SELECT a.*,d.title,u.username AS assigneeName,r.username AS reviewerName FROM annotationAssignment a JOIN textDocument d ON d.id=a.documentId JOIN workspaceUser u ON u.id=a.assigneeId JOIN workspaceUser r ON r.id=a.reviewerId WHERE "+scope("d")+" ORDER BY a.updatedAt DESC");

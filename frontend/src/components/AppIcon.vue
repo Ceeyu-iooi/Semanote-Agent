@@ -1,6 +1,12 @@
 <script setup>
-defineProps({ name: String });
+defineProps({ name: String, size: { type: Number, default: 20 } });
 const paths = {
+  more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  pin: 'M9 3h6 M10 3v6l-4 4v2h12v-2l-4-4V3 M12 15v7',
+  trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  panel: 'M3 4h18v16H3z M9 4v16',
+  keyboard: 'M2 5h20v14H2z M6 9h.01 M10 9h.01 M14 9h.01 M18 9h.01 M6 13h.01 M10 13h8',
+  bell: 'M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z M10 21h4',
   segmentation: 'M4 5h6v14H4z M14 5h6v14h-6z',
   keywords: 'M14 4a6 6 0 1 1-4 10l-6 6H2v-3l6-6a6 6 0 0 1 6-7 M16 7h.01',
   pos: 'M3 5h18 M7 5v14 M3 19h8 M15 10h6 M18 10v9',
@@ -36,8 +42,8 @@ const paths = {
 <template>
   <svg
     class="app-icon"
-    width="20"
-    height="20"
+    :width="size"
+    :height="size"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

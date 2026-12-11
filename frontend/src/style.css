@@ -1241,7 +1241,7 @@ b {
   max-height: calc(100dvh - 48px);
   min-height: 0;
 }
-.workspace-dialog header {
+.workspace-dialog > form > header {
   padding: 24px;
   display: flex;
   justify-content: space-between;
@@ -1270,7 +1270,7 @@ b {
   overflow-y: auto;
   min-height: 0;
 }
-.workspace-dialog footer {
+.workspace-dialog > form > footer {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
@@ -2211,14 +2211,14 @@ b {
   .workspace-dialog form {
     max-height: calc(100dvh - 24px);
   }
-  .workspace-dialog header,
+  .workspace-dialog > form > header,
   .dialog-body {
     padding: 20px;
   }
   .workspace-dialog h2 {
     font-size: 24px;
   }
-  .workspace-dialog footer {
+  .workspace-dialog > form > footer {
     padding: 12px 17px;
   }
   .settings-tabs {

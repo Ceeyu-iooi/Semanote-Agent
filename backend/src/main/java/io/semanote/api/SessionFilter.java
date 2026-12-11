@@ -33,10 +33,8 @@ public class SessionFilter extends OncePerRequestFilter {
         }
         var user=collaboration.authenticate(request);
         if(user==null){reject(response,401,"请登录后继续。");return;}
-        boolean admin="admin".equals(user.get("role"));
-        if(!admin && (path.startsWith("/api/v1/settings") || path.startsWith("/api/v1/development") || path.startsWith("/api/v1/model-logs") || path.startsWith("/api/v1/imports") || path.contains("shutdown") || (path.equals("/api/v1/documents") && !"GET".equals(request.getMethod())))) {
-            reject(response,403,"当前账号无权执行此操作。");return;
-        }
+        // Shared workspace functions are available to every authenticated member.
+        // Assignment dispatch and account administration enforce roles in the service.
         chain.doFilter(request,response);
     }
     private void reject(HttpServletResponse response,int status,String message) throws IOException {

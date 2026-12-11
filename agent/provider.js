@@ -296,7 +296,7 @@ export function cacheIdentity(config, text) {
       config.model,
       config.jsonMode,
       config.maxOutputTokens || 8192,
-      "2.8.0", // Same validated candidate shape and grounding policy as the previous cache.
+      "grounding-2.4.0", // Isolate revised grounding without changing the stable system prompt.
       hash(systemPrompt),
       hash(text),
     ]),

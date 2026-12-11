@@ -295,16 +295,18 @@
   font: inherit;
 }
 .diff-add {
-  background: #eaf6ee;
+  background: var(--green-soft);
+  color: var(--diff-added-ink);
 }
 .diff-delete {
-  background: #ffeded;
+  background: var(--red-soft);
+  color: var(--diff-removed-ink);
 }
 .diff-add .diff-marker {
-  color: #206e4c;
+  color: var(--diff-added-ink);
 }
 .diff-delete .diff-marker {
-  color: #ab3f48;
+  color: var(--diff-removed-ink);
 }
 .diff-hunk {
   background: var(--color-primary-soft);
