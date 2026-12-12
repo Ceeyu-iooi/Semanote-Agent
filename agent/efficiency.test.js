@@ -1,0 +1,204 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { mapBounded } from "./chunkPlan.js";
+import { validateResponse } from "./contract.js";
+
+const parent = resolve("profile/verification/immersive");
+await mkdir(parent, { recursive: true });
+const root = await mkdtemp(resolve(parent, "efficiency-"));
+process.env.SEMANOTE_RUNTIME_ROOT = root;
+const { annotate } = await import("./agent.js");
+const { cacheIdentity } = await import("./provider.js");
+after(async () => {
+  assert.ok(root.startsWith(parent + sep));
+  await rm(root, { recursive: true });
+});
+const config = () => ({
+  id: "fixture", model: randomUUID(), baseUrl: "https://example.org/v1",
+  apiKey: randomUUID(), timeoutSeconds: 20, maxOutputTokens: 512,
+});
+const request = (text, tasks) => ({ text, tasks, requestId: randomUUID(), revisionId: randomUUID() });
+const log = { promptTokens: 111, cachedTokens: 64, completionTokens: 21 };
+const block = char => char.repeat(31) + "。";
+
+test("bounded inference handles reverse completion, repeated blocks and exact offsets", async () => {
+  const cfg = config(), progress = [];
+  const input = request(["甲","乙","甲","丙"].map(block).join(""), ["ner","semantic","paragraphs"]);
+  let active = 0, peak = 0, calls = 0;
+  const result = await annotate(input, cfg, {
+    concurrency: 2,
+    onProgress: event => { if ("completedChunks" in event) progress.push(event.completedChunks); },
+    providerCall: async (_, text) => {
+      peak = Math.max(peak, ++active);
+      calls++;
+      await delay(text.startsWith("甲") ? 40 : 1);
+      active--;
+      return { payload: { ner: [[text[0],"PERSON",0]], semantic: { 0: "TOPIC" } }, log };
+    },
+  });
+  assert.equal(result.status, "success");
+  validateResponse(input, result);
+  assert.equal(peak, 2);
+  assert.equal(calls, 3);
+  assert.equal(result.execution.promptTokens, 333);
+  assert.equal(result.execution.uniqueChunks, 3);
+  assert.equal(result.execution.reusedLayers, 2);
+  assert.equal(result.execution.requestedLayers, 8);
+  assert.deepEqual(progress, [...progress].sort((a,b) => a-b));
+  assert.equal(progress.at(-1), 4);
+  assert.deepEqual(result.layers.ner.result.items.map(i => i.spans[0].start), [0,32,64,96]);
+  const warm = await annotate(input, cfg, { providerCall: assert.fail });
+  assert.equal(warm.execution.networkCalls, 0);
+  assert.equal(warm.execution.reusedLayers, 8);
+  validateResponse(input, warm);
+});
+
+test("repeated failures are not billed again within a job and only failed layers need a retry", async () => {
+  const cfg = config(), input = request(block("玉").repeat(3), ["ner","intent"]);
+  const result = await annotate(input, cfg, {
+    providerCall: async () => ({ payload: { ner: [], intentLabels: [] }, log }),
+  });
+  assert.equal(result.status, "partialFailure");
+  assert.equal(result.execution.networkCalls, 1);
+  assert.equal(result.layers.intent.error.code, "incompleteSentenceLabels");
+  const retry = await annotate(input, cfg, { previousResponse: result,
+    providerCall: async (_, text, tasks) => {
+      assert.deepEqual(tasks, ["intent"]);
+      return { payload: { intentLabels: ["INFORM"] }, log };
+    },
+  });
+  assert.equal(retry.execution.networkCalls, 1);
+  assert.equal(retry.status, "success");
+  validateResponse(input, retry);
+});
+
+test("layout reuse preserves CRLF, emoji, POS dependencies and full source paragraphs", async () => {
+  const cfg = config(), tasks = ["pos","ner","paragraphs","events","keywords"];
+  const text = "🍃苏禾画花。";
+  const first = await annotate(request(text, tasks), cfg, { providerCall: async () => ({ log, payload: {
+    tokens: [["🍃","SYM"],["苏禾","PROPN"],["画","VERB"],["花","NOUN"],["。","PUNCT"]],
+    ner: [["苏禾","PERSON",0]], keywords: ["花"],
+    events: [{sentenceIndex:0,label:"绘画",roles:{subject:["苏禾"],object:["花"]}}],
+  } }) });
+  assert.equal(first.status, "success");
+  const input = request("\r\n  "+text+"\n", tasks);
+  const result = await annotate(input, cfg, { providerCall: assert.fail });
+  assert.equal(result.execution.networkCalls, 0);
+  assert.equal(result.layers.events.result.items[0].roles.subject[0].spans[0].start, 5);
+  assert.equal(result.layers.paragraphs.result.items.map(i => i.itemText).join(""), input.text);
+  validateResponse(input, result);
+  const changed = await annotate(request("🍃苏禾 画花。", ["ner"]), cfg, {
+    providerCall: async () => ({ payload: { ner: [] }, log }),
+  });
+  assert.equal(changed.execution.networkCalls, 1);
+});
+
+test("old exact padded cache is revalidated against the core, not discarded", async () => {
+  const cfg = config(), input = request("  杨柳。\n", ["ner"]);
+  const dir = resolve(root, "annotation-cache");
+  await mkdir(dir, {recursive:true});
+  await writeFile(resolve(dir, cacheIdentity(cfg, input.text)+".json"),
+    JSON.stringify({ner:[{itemText:"杨柳",label:"PERSON",occurrence:0}]}));
+  const result = await annotate(input, cfg, {providerCall: assert.fail});
+  assert.equal(result.execution.networkCalls, 0);
+  assert.equal(result.layers.ner.result.items[0].spans[0].start, 2);
+  validateResponse(input, result);
+  const clean = await annotate(request("杨柳。", ["ner"]), cfg, {providerCall: assert.fail});
+  assert.equal(clean.execution.networkCalls, 0);
+  assert.equal(clean.layers.ner.result.items[0].spans[0].start, 0);
+});
+
+test("classification maps and equivalent labels still require all source units", async () => {
+  const input = request("向左，向右。", ["semantic"]);
+  for (const [payload, expected] of [
+    [{semantic:{0:"TOPIC",1:"OTHER"}}, true],
+    [{semantic_labels:["TOPIC","OTHER"]}, true],
+    [{semanticLabels:[{index:"1",label:"OTHER"},{index:"0",label:"TOPIC"}]}, true],
+    [{semantic:["TOPIC","OTHER"]}, true],
+    [{semantic:{1:"OTHER"}}, false],
+    [{semanticLabels:[["0","TOPIC"],[0,"OTHER"]]}, false],
+    [{semanticLabels:["TOPIC","INVALID"]}, false],
+    [{semanticLabels:["TOPIC"],semantic:["TOPIC","OTHER"]}, false],
+    [{}, false],
+  ]) {
+    const result = await annotate(input, config(), { useCache:false, providerCall:async()=>({payload,log}) });
+    assert.equal(result.status, expected ? "success" : "failed");
+    if (expected) assert.deepEqual(result.layers.semantic.result.items.map(i=>i.label), ["TOPIC","OTHER"]);
+    validateResponse(input, result);
+  }
+});
+
+test("same surface can be a person or a solar term and ambiguous roles stay unresolved", async () => {
+  const input = request("小满到了西湖。小满说：“小满是节气。”", ["ner","events","relations"]);
+  const payload = {
+    ner: [["小满","PERSON","1"],["西湖","LOCATION",0],["小满","PERSON","2"],["小满","TIME","3"]],
+    events: [{sentenceIndex:"1",label:"陈述",roles:{subject:[{itemText:"小满",occurrence:"1"}]}}],
+    relations: [{sentenceIndex:0,label:"示例",subject:{itemText:"小满",sentenceIndex:1},object:"西湖"}],
+  };
+  const result = await annotate(input, config(), { useCache:false, providerCall:async()=>({payload, log}) });
+  const entities = result.layers.ner.result.items;
+  assert.deepEqual(entities.map(x => [x.spans[0].start,x.label]),
+    [[0,"PERSON"],[4,"LOCATION"],[7,"PERSON"],[12,"TIME"]]);
+  assert.equal(result.layers.events.result.items[0].roles.subject[0].spans[0].start,7);
+  assert.equal(result.layers.relations.error.code, "ambiguousRole");
+  validateResponse(input,result);
+});
+
+test("synthetic mixed-meaning fixture keeps the four explicit mentions and all three clauses", async () => {
+  const input = request("小满到了西湖。小满说：“小满是节气。”", ["ner","semantic"]);
+  const payload = {
+    ner: [["小满","PERSON",0],["西湖","LOCATION",0],["小满","PERSON",1],["小满","TIME",2]],
+    semanticLabels: {0:"TOPIC",1:"OTHER",2:"EXPLANATION"},
+  };
+  const result = await annotate(input, config(), { useCache:false, providerCall:async()=>({payload, log}) });
+  validateResponse(input, result);
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.layers.ner.result.items.map(item => [item.spans[0].start, item.label]),
+    [[0,"PERSON"],[4,"LOCATION"],[7,"PERSON"],[12,"TIME"]]);
+  assert.equal(result.layers.semantic.result.items.map(i => i.itemText).join(""), input.text);
+});
+
+test("mixed POS repair never requests or discards the cached segmentation", async () => {
+  const cfg = config(), text = "读书。";
+  await annotate(request(text, ["segmentation"]), cfg, {
+    providerCall:async()=>({payload:{segmentation:["读","书","。"]},log}),
+  });
+  const input = request(text, ["pos","ner"]);
+  const result = await annotate(input,cfg,{
+    providerCall:async(_, source, tasks, context) => {
+      assert.deepEqual(tasks,["pos","ner"]);
+      assert.deepEqual(context.segmentation, ["读","书","。"]);
+      return { payload:{tokens:[["读书","VERB"],["。","PUNCT"]],ner:[]},log };
+    },
+  });
+  assert.equal(result.layers.segmentation.status,"success");
+  assert.equal(result.layers.ner.status,"success");
+  assert.equal(result.layers.pos.status,"failed");
+  validateResponse(input,result);
+  const next = await annotate(request(text,["segmentation","ner"]),cfg,{providerCall:assert.fail});
+  assert.equal(next.execution.networkCalls,0);
+  assert.equal(next.status,"success");
+});
+
+test("stop dispatch after rate limit and drain outstanding work on fatal errors", async () => {
+  const input = request(["甲","乙","丙","丁"].map(block).join(""), ["ner"]);
+  const result = await annotate(input, config(), { concurrency:1, useCache:false,
+    providerCall:async()=>{throw Object.assign(Error("fixture"),{code:"providerRateLimited"});},
+  });
+  assert.equal(result.execution.networkCalls, 1);
+  assert.equal(result.layers.ner.error.code, "providerRateLimited");
+  const started = [], finished = [];
+  await assert.rejects(mapBounded([0,1,2], 2, async i => {
+    started.push(i);
+    if (!i) { await delay(2); throw Error("fixture"); }
+    await delay(10);
+    finished.push(i);
+  }), /fixture/);
+  assert.deepEqual(started,[0,1]);
+  assert.deepEqual(finished,[1]);
+  await assert.rejects(mapBounded([],5,()=>{}), {code:"invalidConcurrency"});
+});

@@ -23,6 +23,8 @@ import {
 } from "./provider.js";
 import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
+import { mapBounded, planChunks } from "./chunkPlan.js";
+import { indexValue, normalizeMentions, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
 import { lockCache } from './cacheLock.js';
@@ -35,7 +37,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.5.0";
+export const adapterVersion = "2.5.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -86,36 +88,17 @@ function candidate(task, payload, sentences, semanticSegments) {
       return { tokenIndex, label: /^\p{P}$/u.test(itemText) ? "PUNCT" :
         normalized === "TIME" && /^(?:凌晨|早晨|早上|上午|中午|下午|晚上|夜间|午夜|今天|昨日|昨天|明天|近日)$/u.test(itemText) ? "NOUN" : normalized };
     });
-  let sentenceLabels = payload[task + "Labels"];
-  // Some providers mirror the numbered source map, others return [index, label].
-  // Require a bijection. Never fill missing classifications with default labels.
-  if (["intent", "sentiment", "semantic"].includes(task) && sentenceLabels &&
-      typeof sentenceLabels === "object" && !Array.isArray(sentenceLabels)) {
-    sentenceLabels = Object.entries(sentenceLabels).map(([key, label]) =>
-      [/^(0|[1-9]\d*)$/.test(key) ? Number(key) : -1, label]);
-  }
-  if (["intent", "sentiment", "semantic"].includes(task) && Array.isArray(sentenceLabels)) {
+  if (["intent", "sentiment", "semantic"].includes(task)) {
     const source = task === "semantic" ? semanticSegments : sentences;
-    requireValue(sentenceLabels.length === source.length, "incompleteSentenceLabels");
-    if (sentenceLabels.some(Array.isArray)) {
-      const indexed = new Map();
-      for (const pair of sentenceLabels) {
-        requireValue(Array.isArray(pair) && pair.length === 2 && Number.isInteger(pair[0]) &&
-          source[pair[0]] && !indexed.has(pair[0]), "invalidEvidenceReference");
-        indexed.set(pair[0], pair[1]);
-      }
-      sentenceLabels = source.map((_, index) => indexed.get(index));
-    }
-    return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(sentenceLabels[index]) }));
+    const labels = orderedLabels(task, payload, source);
+    if (labels) return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(labels[index]) }));
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
   if (task === "keywords") return value.map((itemText) => ({ itemText }));
   if (task === "ner")
-    return value.map((tuple) => ({
-      itemText: tuple[0],
-      label: entityLabel(tuple[1]),
-      ...(tuple.length > 2 ? { occurrence: tuple[2] } : {}),
-    }));
+    return value.map(tuple => Array.isArray(tuple)
+      ? { itemText: tuple[0], label: entityLabel(tuple[1]), occurrence: tuple[2] }
+      : { itemText: tuple.itemText, label: entityLabel(tuple.label), occurrence: tuple.occurrence });
   if (["sentiment", "intent", "semantic"].includes(task))
     return value.map((tuple) => ({
       itemText: evidence(tuple[0]),
@@ -125,7 +108,8 @@ function candidate(task, payload, sentences, semanticSegments) {
   if (["relations", "events"].includes(task))
     return value.map((item) => {
       if (!Object.hasOwn(item, "sentenceIndex")) return { ...item, itemText: evidence(item.itemText) };
-      const { sentenceIndex, ...entry } = item;
+      const { sentenceIndex: rawIndex, ...entry } = item;
+      const sentenceIndex = indexValue(rawIndex);
       requireValue(Number.isInteger(sentenceIndex) && sentences[sentenceIndex], "invalidSentenceIndex");
       return { ...entry, ...sentences[sentenceIndex], sentenceIndex };
     });
@@ -140,8 +124,7 @@ function normalizeSentenceLabel(value) {
 }
 function groundNer(raw, text) {
   const seen = new Set();
-  return raw
-    .map((item) => uniqueEvidence(item, text))
+  return normalizeMentions(raw, text)
     .filter((item) => {
       const key = JSON.stringify(item);
       if (seen.has(key)) return false;
@@ -155,12 +138,23 @@ function uniqueEvidence(item, text) {
   const starts = positions(text, item.itemText);
   requireValue(starts.length > 0, "sourceMismatch");
   if (starts.length === 1) return { ...item, occurrence: 0 };
-  requireValue(Number.isInteger(item.occurrence), "invalidOccurrence");
-  return item;
+  const occurrence = indexValue(item.occurrence);
+  requireValue(Number.isInteger(occurrence), "invalidOccurrence");
+  return { ...item, occurrence };
 }
 
 function groundRelation(item, text, sentences) {
   const { sentenceIndex, ...entry } = item;
+  if (entry.roles) {
+    requireValue(!Array.isArray(entry.roles) && typeof entry.roles === "object", "invalidRoles");
+    entry.roles = Object.fromEntries(Object.entries(entry.roles).map(([name, values]) => {
+      requireValue(Array.isArray(values), "invalidRole");
+      return [name, values.map(value => roleReference(value, sentences, text))];
+    }));
+  } else {
+    entry.subject = roleReference(entry.subject, sentences, text);
+    entry.object = roleReference(entry.object, sentences, text);
+  }
   if (sentenceIndex === undefined)
     return sentenceEvidence([uniqueEvidence(entry, text)], text)[0];
   const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
@@ -367,6 +361,7 @@ function mergeItems(task, parts, text) {
     part.items.map((item) => {
       const shift = (value) => ({
         ...value,
+        itemId: randomUUID(),
         spans: value.spans.map((span) => ({
           ...span,
           start: span.start + part.start,
@@ -395,6 +390,7 @@ export async function annotate(
     onProgress = () => {},
     providerCall = generate,
     useCache = true,
+    concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
 ) {
   const { requestedTasks, effectiveTasks } = validateRequest(request);
@@ -457,7 +453,12 @@ export async function annotate(
     // The same source/config must have the same boundaries across task selections.
     // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
     chunkLimit = chunkLimitFor(tokenBudget),
-    textChunks = chunks(request.text, chunkLimit, layers.segmentation.result?.items);
+    retained = layers.segmentation.result?.items,
+    groups = remoteTasks.length ? planChunks(chunks(request.text, chunkLimit, retained), retained, useCache) : [],
+    totalChunks = groups.reduce((sum, group) => sum + group.starts.length, 0);
+  counters.uniqueChunks = groups.length;
+  counters.reusedLayers = 0;
+  counters.requestedLayers = totalChunks * remoteTasks.length;
   onProgress({
     event: "progress",
     taskType: "joint",
@@ -465,20 +466,31 @@ export async function annotate(
     layer: null,
     phase: "cache",
     completedChunks: 0,
-    totalChunks: remoteTasks.length ? textChunks.length : 0,
+    totalChunks,
   });
-  for (const chunk of textChunks) {
-    if (!remoteTasks.length) break;
-    counters.chunks++;
-    // Acquire equivalent identities in a stable order even across concurrent jobs.
-    const cachePaths = useCache ? cacheVariants(config).map(variant =>
-      resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, chunk.text) + ".json")
+  let blockedProvider = null;
+  const completed = await mapBounded(groups, concurrency, async chunk => {
+    const failures = {};
+    // Only the canonical key is ever written. Legacy identities are read-only.
+    const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
+      cacheVariants(config).map(variant =>
+        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + ".json"))
     ) : [];
-    const cachePath = cachePaths[0], releases = [];
+    const cachePath = cachePaths[0];
+    const release = useCache ? await lockCache(cachePath, (config.timeoutSeconds + 30) * 1000) : null;
     try {
-    if (useCache) for (const path of [...cachePaths].sort()) releases.push(await lockCache(path, (config.timeoutSeconds + 30) * 1000));
-    const candidates = [];
-    if (useCache) for (const path of cachePaths) {
+      return await processGroup(chunk, cachePaths, failures);
+    } finally {
+      await release?.();
+    }
+  });
+
+  async function processGroup(chunk, cachePaths, failures) {
+    const cachePath = cachePaths[0];
+    let promote = false;
+    const candidates = new Map();
+    async function readEntry(path) {
+      if (candidates.has(path)) return candidates.get(path);
       let entry = {};
       try {
         entry = await readJson(path, {});
@@ -487,43 +499,50 @@ export async function annotate(
         counters.cacheRepairs++;
       }
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) { entry = {}; counters.cacheRepairs++; }
-      candidates.push(entry);
+      candidates.set(path, entry);
+      return entry;
     }
-    let stored = { ...(candidates[0] || {}) };
+    const stored = useCache ? { ...await readEntry(cachePath) } : {};
     const valid = {},
       missing = [];
-    const previousTokens = layers.segmentation.status === "success"
-      ? layers.segmentation.result.items.filter(item => item.spans[0].start >= chunk.start && item.spans[0].end <= chunk.start + Array.from(chunk.text).length).map(item => item.itemText)
-      : null;
+    const { previousTokens } = chunk;
     for (const task of remoteTasks) {
-      for (const entry of candidates) try {
-        requireValue(Array.isArray(entry[task]));
-        const tokens =
-          task === "pos"
-            ? convertItems(
-                "segmentation",
-                entry.segmentation || [],
-                chunk.text,
-              )
-            : [];
-        if (task === "pos" && valid.segmentation) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), valid.segmentation.map(item => item.itemText)));
-        if (task === "pos" && previousTokens) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), previousTokens));
-        const items = convertItems(task, entry[task], chunk.text, tokens);
-        validateCoverage(task, items, chunk.text);
-        valid[task] = items;
-        // POS indexes are meaningful only with the segmentation from the same entry.
-        if (task === "segmentation" && entry !== candidates[0]) {
-          delete stored.pos;
-          if (Array.isArray(entry.pos)) stored.pos = entry.pos;
-        }
-        stored[task] = entry[task];
-        if (task === "pos") stored.segmentation = entry.segmentation;
-        break;
-      } catch { /* Try the equivalent legacy identity before a remote call. */ }
+      for (const path of cachePaths) {
+        const entry = await readEntry(path);
+        if (!Array.isArray(entry[task])) continue;
+        try {
+          let tokens = [];
+          if (task === "pos") {
+            tokens = convertItems("segmentation", entry.segmentation || [], chunk.text);
+            const expected = previousTokens ?? valid.segmentation?.map(item => item.itemText);
+            if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
+          }
+          const items = convertItems(task, entry[task], chunk.text, tokens);
+          validateCoverage(task, items, chunk.text);
+          valid[task] = items;
+          // Promote only revalidated data. Never combine stale POS with other words.
+          if (path !== cachePath) {
+            promote = true;
+            if (task === "segmentation") {
+              delete stored.pos;
+              if (Array.isArray(entry.pos)) {
+                try {
+                  convertItems("pos", entry.pos, chunk.text, items);
+                  stored.pos = entry.pos;
+                } catch { /* A bad companion cannot invalidate good words. */ }
+              }
+            }
+          }
+          stored[task] = entry[task];
+          if (task === "pos") stored.segmentation = entry.segmentation;
+          break;
+        } catch { /* Revalidate the next exact source variant before a remote call. */ }
+      }
       if (!valid[task]) missing.push(task);
     }
     if (Object.keys(valid).length) {
       counters.localCacheHits++;
+      counters.reusedLayers += Object.keys(valid).length;
       if (useCache)
         await recordCacheHit(
           config,
@@ -536,11 +555,12 @@ export async function annotate(
       previousTokens ?? valid.segmentation?.map((item) => item.itemText);
     // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
     const modelTasks = [...missing];
-    if (missing.includes("pos") && !modelTasks.includes("segmentation") &&
-        (missing.length > 1 || !retainedTokens?.length))
+    if (missing.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
       modelTasks.unshift("segmentation");
     let reply = null;
-    if (modelTasks.length) {
+    if (modelTasks.length && blockedProvider) {
+      for (const task of missing) failures[task] = blockedProvider;
+    } else if (modelTasks.length) {
       counters.networkCalls++;
       onProgress({
         event: "progress",
@@ -548,8 +568,8 @@ export async function annotate(
         status: "running",
         phase: "inference",
         layer: null,
-        completedChunks: counters.chunks - 1,
-        totalChunks: textChunks.length,
+        completedChunks: counters.chunks,
+        totalChunks,
         networkCalls: counters.networkCalls,
         localCacheHits: counters.localCacheHits,
       });
@@ -649,18 +669,26 @@ export async function annotate(
             // Missing/invalid optional tags must not invalidate correct segmentation.
           }
         }
-        if (useCache) await atomicJson(cachePath, stored);
       } catch (error) {
+        if (["providerAuthentication", "providerRateLimited"].includes(error.code))
+          blockedProvider = error.code;
         for (const task of missing)
           failures[task] = error.code || "providerUnavailable";
         if (!reply) accountUsage(error.log);
       }
     }
-    for (const task of remoteTasks) {
-      if (valid[task])
-        parts[task].push({ start: chunk.start, items: valid[task] });
-      else failures[task] ||= "missingLayer";
+    if (useCache && (promote || reply)) {
+      try { await atomicJson(cachePath, stored); }
+      catch { counters.cacheWriteFailures = (counters.cacheWriteFailures || 0) + 1; }
     }
+    const reused = remoteTasks.filter(task => valid[task] && !failures[task]);
+    if (chunk.starts.length > 1 && reused.length) {
+      for (let i = 1; i < chunk.starts.length; i++)
+        await recordCacheHit(config, reused, request.requestId, chunk.text);
+      counters.localCacheHits += chunk.starts.length - 1;
+      counters.reusedLayers += (chunk.starts.length - 1) * reused.length;
+    }
+    counters.chunks += chunk.starts.length;
     onProgress({
       event: "progress",
       taskType: "joint",
@@ -670,10 +698,20 @@ export async function annotate(
       localCacheHits: counters.localCacheHits,
       layer: null,
       completedChunks: counters.chunks,
-      totalChunks: textChunks.length,
+      totalChunks,
     });
-    } finally { for (const release of releases.reverse()) await release(); }
+    return { valid, failures, starts: chunk.starts };
   }
+  for (const result of completed) {
+    for (const task of remoteTasks) {
+      if (result.failures[task] || !result.valid[task]) {
+        failures[task] ||= result.failures[task] || "missingLayer";
+      } else {
+        for (const start of result.starts) parts[task].push({ start, items: result.valid[task] });
+      }
+    }
+  }
+  for (const entries of Object.values(parts)) entries.sort((a, b) => a.start - b.start);
   onProgress({
     event: "progress",
     taskType: "joint",
@@ -681,7 +719,7 @@ export async function annotate(
     layer: null,
     phase: "validating",
     completedChunks: counters.chunks,
-    totalChunks: remoteTasks.length ? textChunks.length : 0,
+    totalChunks,
   });
   for (const task of pending) {
     let items;
