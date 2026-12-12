@@ -83,7 +83,7 @@ test("overlapping repeated matches use Unicode code points", () => {
 });
 test("standard abbreviated entity tags normalize without inventing new entities", async () => {
   const input = request(["ner"]);
-  const output = await annotate(input, config, {useCache:false, providerCall: async () => ({payload:{ner:[["林晓","PER"]]},log:{}})});
+  const output = await annotate(input, config, {useCache:false, providerCall: async () => ({payload:{ner:[["林晓"," per "]]},log:{}})});
   assert.equal(output.status,"success");
   assert.equal(output.layers.ner.result.items[0].label,"PERSON");
   assert.equal(output.layers.ner.result.items[0].itemText,"林晓");

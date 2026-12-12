@@ -42,7 +42,7 @@ textarea {
 .workspace-app {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
-  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-rows: 68px minmax(0, 1fr);
   width: 100%;
   max-width: none;
   height: 100dvh;
@@ -60,7 +60,7 @@ textarea {
   z-index: 20;
 }
 .sidebar .sidebar-header {
-  min-height: 44px;
+  min-height: 68px;
 }
 .sidebar .project-switcher {
   font-size: 14px;
@@ -163,13 +163,14 @@ textarea {
 }
 .workspace-navigation {
   grid-area: 1/2;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 20px;
   min-width: 0;
   background: var(--bg);
-  border-bottom: 1px solid var(--line);
+  border-bottom: none;
 }
 .workspace-navigation strong {
   font-weight: 500;
@@ -789,7 +790,7 @@ textarea {
 /* Papilot properties-panel structure, adapted to native dialog + Vue forms. */
 .settings-dialog {
   width: min(1000px, calc(100vw - 32px));
-  max-width: 1000px;
+  max-width: 1080px;
   border: 0;
   border-radius: var(--r-lg);
   background: var(--raised);
@@ -1295,7 +1296,8 @@ textarea {
 }
 .usage-legend > [data-pie-legend] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto 6ch;
   gap: 8px;
   padding: 6px;
   border-radius: var(--r);
@@ -1314,6 +1316,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 .usage-model-percent {
+  text-align: right;
   color: var(--text-2);
 }
 .usage-legend .is-active {

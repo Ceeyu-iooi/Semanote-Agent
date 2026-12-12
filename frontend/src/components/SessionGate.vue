@@ -34,7 +34,7 @@ onMounted(check);
       <input id="login-password" v-model="password" type="password" class="form-control" autocomplete="current-password" required maxlength="256" />
       <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
       <button class="btn btn-primary" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-    </form><aside class="session-welcome"><img :src="logo" width="64" height="64" alt="" /><h2>你好，欢迎回来</h2><p>Semanote-智能标注系统</p><span>让每一处标注都有据可循</span></aside></section>
+    </form><aside class="session-welcome"><img :src="logo" width="64" height="64" alt="" /><h2>你好，欢迎回来</h2><p>Semanote-智能标注系统</p></aside></section>
     <p v-else role="status">正在连接工作区…</p>
   </main>
 </template>

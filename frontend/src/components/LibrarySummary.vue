@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import LingxiChart from "./charts/LingxiChart.vue";
 import { request, taskNames } from "../api.js";
+const emit = defineEmits(["loaded"]);
 const props = defineProps({ documentId: String, snapshotId: String });
 const data = ref(null),
   busy = ref(false),
@@ -14,7 +15,11 @@ async function load() {
   error.value = "";
   try {
     const result = await request(`/documents/${props.documentId}`);
-    if (current === sequence) data.value = result;
+    if (current !== sequence) return;
+    if ((result.snapshot?.id ?? null) !== (props.snapshotId ?? null))
+      throw new Error("快照已变化，请刷新列表。");
+    data.value = result;
+    emit("loaded", result.snapshot);
   } catch (failure) {
     if (current === sequence) error.value = failure.message;
   } finally {

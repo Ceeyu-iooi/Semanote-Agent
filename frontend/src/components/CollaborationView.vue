@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
-const props = defineProps({ documents: { type: Array, default: () => [] } });
+const catalogue = ref([]), titleQuery = ref("");
 const emit = defineEmits(["open-document", "open-snapshot", "manage-documents"]);
 const assignments = ref([]), users = ref([]), error = ref(""), notice = ref(""), loading = ref(true), busy = ref(false), events = ref([]), selected = ref(null);
 const account = reactive({ username: "", password: "", role: "annotator" });
@@ -10,7 +10,20 @@ const allocation = reactive({ documentId: "", assigneeId: "", reviewerId: "" });
 const notes = reactive({});
 const management = ref('');
 const admin = computed(() => sessionUser.value?.role === "admin");
-const availableDocuments = computed(() => props.documents.filter(document => !document.archived && !assignments.value.some(task => task.documentId === document.id)));
+const availableDocuments = computed(() => {
+  const taken = new Set(assignments.value.map(task => task.documentId));
+  return catalogue.value.filter(row => !taken.has(row.id) &&
+    [row.title, row.id].join(" ").toLowerCase().includes(titleQuery.value.trim().toLowerCase())).slice(0, 100);
+});
+async function toggleAllocation() {
+  if (management.value === "assign") { management.value = ""; return; }
+  busy.value = true;
+  try {
+    catalogue.value = await request("/documents?selection=true");
+    management.value = "assign";
+  } catch (failure) { error.value = failure.message; }
+  finally { busy.value = false; }
+}
 const states = { assigned: "待标注", submitted: "待验收", returned: "已退回", accepted: "已通过" };
 const roles = { admin: "管理员", annotator: "标注员", reviewer: "验收员" };
 async function load() {
@@ -28,7 +41,7 @@ async function act(operation, success) {
   finally { busy.value = false; }
 }
 async function createAccount() { await act(async () => { await send("/users", account); account.username = ""; account.password = ""; }, "成员已创建"); }
-async function allocate() { await act(() => send("/assignments", allocation), "任务已分配"); }
+async function allocate() { await act(async () => { await send("/assignments", allocation); allocation.documentId = ""; }, "任务已分配"); }
 async function transition(task, action) {
   await act(() => send(`/assignments/${task.id}/transition`, { action, rowVersion: task.rowVersion, note: notes[task.id] || "" }), action === "submit" ? "已提交验收" : action === "accept" ? "验收已通过" : "已退回修改");
 }
@@ -43,13 +56,14 @@ onMounted(load);
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
     <p v-if="notice" role="status" class="feedback">{{ notice }}</p>
     <div v-if="admin" class="task-actions">
-      <button class="btn btn-primary" :aria-expanded="management === 'assign'" @click="management = management === 'assign' ? '' : 'assign'">分配文本</button>
+      <button class="btn btn-primary" :aria-expanded="management === 'assign'" @click="toggleAllocation">分配文本</button>
       <button class="btn btn-outline-secondary" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>
     </div>
     <div v-if="admin" class="collaboration-forms">
       <form v-if="management === 'assign'" @submit.prevent="allocate"><h2>分配文本</h2>
-        <p v-if="!availableDocuments.length">暂无可分配文本。<button type="button" class="text-action" @click="emit('manage-documents')">前往文本库新建或导入</button></p>
-        <label>文本<select v-model="allocation.documentId" required class="form-select" :disabled="!availableDocuments.length"><option value="" disabled>选择文本</option><option v-for="item in availableDocuments" :key="item.id" :value="item.id">{{ item.title }}</option></select></label>
+        <label>按标题或编号查找（显示前 100 份）<input v-model="titleQuery" class="form-control" type="search" @input="allocation.documentId = ''" /></label>
+        <p v-if="!availableDocuments.length">没有匹配的可分配文本。<button type="button" class="text-action" @click="emit('manage-documents')">前往文本库新建或导入</button></p>
+        <label>文本<select v-model="allocation.documentId" required class="form-select" :disabled="!availableDocuments.length"><option value="" disabled>选择文本</option><option v-for="item in availableDocuments" :key="item.id" :value="item.id">{{ item.title }} · {{ item.id }}</option></select></label>
         <label>标注员<select v-model="allocation.assigneeId" required class="form-select"><option value="" disabled>选择标注员</option><option v-for="user in users.filter(u => ['admin','annotator'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
         <label>验收员<select v-model="allocation.reviewerId" required class="form-select"><option value="" disabled>选择验收员</option><option v-for="user in users.filter(u => ['admin','reviewer'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
         <button class="btn btn-primary" :disabled="busy || !availableDocuments.length || !allocation.documentId || !allocation.assigneeId || !allocation.reviewerId">分配任务</button>

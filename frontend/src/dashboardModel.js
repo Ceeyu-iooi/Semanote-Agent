@@ -12,7 +12,7 @@ export function dashboardModel(documents = [], jobs = [], statistics = null) {
     .map(([key, value]) => ({ key, name: entityNames[key] || key, value }))
     .sort((a, b) => b.value - a.value);
   return {
-    activeCount: active.length,
+    activeCount: statistics?.documentCount ?? active.length,
     recent: active.slice(0, 4),
     savedCount: statistics?.savedCount ?? 0,
     running: jobs.filter((job) => ["queued", "running"].includes(job.state)).length,

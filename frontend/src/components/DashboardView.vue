@@ -35,8 +35,8 @@ function date(value) {
   <div class="dashboard">
     <section class="dashboard-heading">
       <div>
-        <h1>工作空间总览</h1>
-        <p>查看文本和标注进展，继续上次的工作。</p>
+        <small>工作空间概览</small>
+        <h1>开始今天的标注</h1>
       </div>
       <div class="dashboard-actions">
         <button
@@ -72,16 +72,15 @@ function date(value) {
         </div>
         <div class="balance-details">
           <div>
-            <span>已保存快照</span><strong>{{ model.savedCount }}</strong>
+            <span>已保存快照</span><strong>{{ model.savedCount.toLocaleString() }}</strong>
           </div>
           <div>
             <span>未保存快照</span
             ><strong>{{
-              Math.max(0, model.activeCount - model.savedCount)
+              Math.max(0, model.activeCount - model.savedCount).toLocaleString()
             }}</strong>
           </div>
         </div>
-        <p class="balance-foot">统计对应当前文本修订</p>
       </article>
       <article class="dashboard-summary">
         <div class="summary-block">

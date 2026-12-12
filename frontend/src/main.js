@@ -21,6 +21,7 @@ import "./styles/lingxi-charts.css";
 import "./styles/evidence-charts.css";
 import "./styles/papilot-workspace.css";
 import "./styles/papilot-refinement.css";
+import "./styles/paper.css";
 
 try {
   const followsSystem = localStorage.getItem('semanote.themeMode') === 'system';

@@ -26,7 +26,7 @@ import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "
 
 import { lockCache } from './cacheLock.js';
 
-export const adapterVersion = "2.4.0";
+export const adapterVersion = "2.4.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -87,7 +87,7 @@ function candidate(task, payload, sentences, semanticSegments) {
   if (task === "ner")
     return value.map((tuple) => ({
       itemText: tuple[0],
-      label: ({ PER: 'PERSON', LOC: 'LOCATION', ORG: 'ORGANIZATION' })[tuple[1]] || tuple[1],
+      label: entityLabel(tuple[1]),
       ...(tuple.length > 2 ? { occurrence: tuple[2] } : {}),
     }));
   if (["sentiment", "intent", "semantic"].includes(task))
@@ -104,6 +104,10 @@ function candidate(task, payload, sentences, semanticSegments) {
       return { ...entry, ...sentences[sentenceIndex], sentenceIndex };
     });
   return value;
+}
+function entityLabel(value) {
+  const label = normalizeSentenceLabel(value);
+  return ({ PER: "PERSON", LOC: "LOCATION", ORG: "ORGANIZATION" })[label] || label;
 }
 function normalizeSentenceLabel(value) {
   return typeof value === "string" ? value.trim().toUpperCase() : value;
@@ -259,13 +263,17 @@ export function paragraphUnits(text, semantic = []) {
  */
 export function paragraphs(text, semantic = []) {
   const units = paragraphUnits(text);
+  const source = Array.from(text);
   const topicStarts = new Set(semantic.map(item => item?.spans?.[0]?.start));
   const output = [];
   let start = 0, end = 0, size = 0, depth = 0, doubleQuote = false, singleQuote = false;
-  const flush = () => { if (end > start) output.push({ itemText: Array.from(text).slice(start,end).join(''), spans: [{start,end}] }); start=end; size=0; };
+  const flush = () => { if (end > start) output.push({ itemText: source.slice(start,end).join(''), spans: [{start,end}] }); start=end; size=0; };
   for (let index=0; index<units.length; index++) {
     const unit=units[index];
-    if (size >= 80 && depth === 0 && !doubleQuote && !singleQuote && topicStarts.has(unit.spans[0].start)) flush();
+    // An explicit section marker is stronger than a model topic hint.
+    const section = /^(?:第[一二三四五六七八九十百零〇0-9]+[章节篇]|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）)/u.test(unit.itemText);
+    if (!depth && !doubleQuote && !singleQuote &&
+        (section || (size >= 80 && topicStarts.has(unit.spans[0].start)))) flush();
     const chars = Array.from(unit.itemText);
     for (let i = 0; i < chars.length; i++) {
       const char = chars[i];
@@ -278,7 +286,13 @@ export function paragraphs(text, semantic = []) {
     const explicitLine=/[\r\n]\s*$/u.test(unit.itemText);
     const next=units[index+1];
     const nextLength=next ? next.spans[0].end-next.spans[0].start : 0;
-    if (explicitLine || (depth===0 && !doubleQuote && !singleQuote && (size>=320 || (size>=160 && size+nextLength>320)))) flush();
+    if (explicitLine) {
+      flush();
+      // A stray quote on a previous line must not suppress every future break.
+      depth = 0;
+      doubleQuote = singleQuote = false;
+    } else if (!depth && !doubleQuote && !singleQuote &&
+        (size >= 320 || (size >= 160 && size + nextLength > 320))) flush();
   }
   flush(); return output;
 }

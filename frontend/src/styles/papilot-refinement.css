@@ -153,28 +153,29 @@ button:disabled {
   }
 }
 .dashboard-balance {
-  background: #136fae;
+  background: linear-gradient(140deg, #36b6ac, var(--stamp));
   color: #fff;
   border: 0;
   padding: 6px;
   border-radius: 14px;
 }
 .dashboard-balance .balance-top {
-  background: #d8edfd;
-  color: #103e60;
+  background: linear-gradient(115deg, var(--stamp-tint), color-mix(in srgb, var(--stamp-tint) 76%, var(--stamp)));
+  color: var(--stamp-ink);
   padding: 20px;
   border-radius: 10px;
 }
 .dashboard-balance .balance-caption,
 .dashboard-balance .balance-label {
-  color: #244d69;
+  color: var(--stamp-ink);
 }
 .dashboard-balance .balance-details {
-  padding: 18px 16px 10px;
+  padding: 20px 16px;
+  margin: 0;
 }
 .dashboard-balance .balance-details span,
 .dashboard-balance .balance-foot {
-  color: #e4f3ff;
+  color: white;
 }
 .dashboard-balance .balance-foot {
   padding: 0 16px 8px;
@@ -185,7 +186,7 @@ button:disabled {
   color: #124d76;
 }
 .balance-actions button:first-child {
-  background: #103e60;
+  background: #191b29;
   color: #fff;
 }
 .balance-actions button:hover {
@@ -200,7 +201,7 @@ button:disabled {
   gap: 4px;
 }
 .dashboard-summary .summary-block {
-  background: color-mix(in srgb, var(--accent-soft) 38%, var(--bg-muted));
+  background: color-mix(in srgb, var(--bg-muted), #9895bc 12%);
   border: 0;
   border-radius: 10px;
   padding: 18px;
@@ -845,13 +846,7 @@ input[type="radio"] {
 .session-welcome span {
   font-size: 13px;
 }
-[data-theme="dark"] .dashboard-balance .balance-top {
-  background: #184963;
-  color: #e0f2ff;
-}
-[data-theme="dark"] .dashboard-balance :is(.balance-caption, .balance-label) {
-  color: #cfebff;
-}
+
 [data-theme="dark"] .session-welcome {
   background: #164464;
   color: #e0f2ff;

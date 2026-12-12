@@ -1,10 +1,12 @@
 <script setup>
 // Papilot LibraryPanel row, work header and two-pane composition ported to Vue.
 import { computed, ref, watch } from "vue";
+import { request } from "../api.js";
+import SnapshotCover from "./SnapshotCover.vue";
 import AppIcon from "./AppIcon.vue";
 import LibrarySummary from "./LibrarySummary.vue";
 import DocumentHistory from "./DocumentHistory.vue";
-const props = defineProps({ documents: Array, busy: Boolean });
+const props = defineProps({ documents: Array, pendingCount: Number, busy: Boolean, archivedBatch: Number, removedRow: Object });
 const emit = defineEmits([
   "open",
   "create",
@@ -16,38 +18,73 @@ const emit = defineEmits([
 const query = ref(""),
   filter = ref("all"),
   selectedId = ref(null),
-  selection = ref([]),
+  selection = ref(new Map()),
   page = ref(1),
-  tab = ref("summary");
-const rows = computed(() =>
-  (props.documents || []).filter(
-    (row) =>
-      (filter.value === "archived" ? row.archived : !row.archived) &&
-      (filter.value !== "todo" || !row.currentSnapshotId) &&
-      `${row.title}\n${row.searchText ?? row.preview ?? ""}`
-        .toLowerCase()
-        .includes(query.value.toLowerCase()),
-  ),
-);
-const pages = computed(() => Math.max(1, Math.ceil(rows.value.length / 24)));
-const shown = computed(() =>
-  rows.value.slice((page.value - 1) * 24, page.value * 24),
-);
-const selected = computed(() =>
-  rows.value.find((row) => row.id === selectedId.value),
-);
-watch([query, filter], () => {
+  tab = ref("summary"),
+  shown = ref([]),
+  total = ref(0),
+  fetching = ref(true),
+  selecting = ref(false),
+  failure = ref(""),
+  reload = ref(0),
+  snapshot = ref(null);
+const pages = computed(() => Math.max(1, Math.ceil(total.value / 24)));
+const selected = computed(() => shown.value.find(row => row.id === selectedId.value));
+const checked = computed(() => shown.value.filter(row => selection.value.has(row.id)).length);
+const scope = computed(() => new URLSearchParams({
+  query: query.value.trim(), archived: String(filter.value === "archived"),
+  pending: String(filter.value === "todo"),
+}).toString());
+watch(scope, () => {
   page.value = 1;
-  selection.value = [];
+  selection.value.clear();
+  selectedId.value = null;
 });
-watch(rows, () => {
-  page.value = Math.min(page.value, pages.value);
-  if (!rows.value.some((row) => row.id === selectedId.value))
-    selectedId.value = null;
-  selection.value = selection.value.filter((id) =>
-    rows.value.some((row) => row.id === id),
-  );
-});
+watch(() => props.archivedBatch, () => selection.value.clear());
+watch(() => props.removedRow, row => selection.value.delete(row.id));
+watch([selectedId, () => selected.value?.currentSnapshotId], () => snapshot.value = null);
+let generation = 0;
+watch([scope, page, () => props.documents, reload], ([criteria, number], old, cleanup) => {
+  const controller = new AbortController();
+  const key = ++generation;
+  fetching.value = true;
+  selecting.value = false;
+  failure.value = "";
+  const timer = setTimeout(async () => {
+    try {
+      const data = await request("/documents?" + criteria + "&page=" + number + "&size=24", { signal: controller.signal });
+      if (controller.signal.aborted || key !== generation) return;
+      total.value = data.total;
+      if (number > pages.value) { page.value = pages.value; return; }
+      shown.value = data.rows;
+      if (!selected.value) selectedId.value = null;
+    } catch (error) {
+      if (!controller.signal.aborted) failure.value = error.message;
+    } finally {
+      if (!controller.signal.aborted) fetching.value = false;
+    }
+  }, old.length && criteria !== old[0] ? 240 : 0);
+  cleanup(() => { clearTimeout(timer); controller.abort(); });
+}, { immediate: true });
+function toggle(row, on) {
+  if (on) selection.value.set(row.id, row);
+  else selection.value.delete(row.id);
+}
+async function selectAll() {
+  const key = generation;
+  selecting.value = true;
+  try {
+    const data = await request("/documents?" + scope.value + "&selection=true");
+    if (generation !== key) return;
+    selection.value = new Map(data.map(row => [row.id, row]));
+    total.value = data.length;
+    if (!data.length) reload.value++;
+  } catch (error) {
+    if (generation === key) failure.value = error.message;
+  } finally {
+    if (generation === key) selecting.value = false;
+  }
+}
 function pick(row) {
   selectedId.value = row.id;
   tab.value = "summary";
@@ -69,12 +106,10 @@ const date = (value) =>
       <section class="library-list-pane" aria-label="文本列表">
         <header class="library-header">
           <div>
-            <h2>{{ rows.length.toLocaleString() }} 份文本</h2>
+            <h2>{{ fetching ? "…" : total.toLocaleString() }} 份文本</h2>
             <p class="library-note">
               {{
-                (documents || [])
-                  .filter((row) => !row.archived && !row.currentSnapshotId)
-                  .length.toLocaleString()
+                pendingCount.toLocaleString()
               }}
               份待标注
             </p>
@@ -117,55 +152,29 @@ const date = (value) =>
             {{ label }}
           </button>
         </div>
-        <div
-          v-if="filter !== 'archived' && shown.length"
-          class="library-select-page"
-        >
-          <label
-            ><input
-              type="checkbox"
-              :checked="shown.every((row) => selection.includes(row.id))"
-              :indeterminate="
-                shown.some((row) => selection.includes(row.id)) &&
-                !shown.every((row) => selection.includes(row.id))
-              "
-              @change="
-                selection = $event.target.checked
-                  ? [...new Set([...selection, ...shown.map((row) => row.id)])]
-                  : selection.filter(
-                      (id) => !shown.some((row) => row.id === id),
-                    )
-              "
-            />选择本页 {{ shown.length }} 份</label
-          ><small>已选 {{ selection.length }} 份</small>
+        <div v-if="failure" class="feedback error-feedback" role="alert">
+          {{ failure }} <button class="text-action" @click="reload++">重试</button>
         </div>
-        <div v-if="selection.length" class="library-selection">
-          <span>已选 {{ selection.length }} 份</span
-          ><button
-            class="text-action"
-            @click="
-              emit(
-                'batch',
-                documents.filter((row) => selection.includes(row.id)),
-              )
-            "
-          >
-            批量标注</button
-          ><button
-            class="text-action danger-text"
-            :disabled="busy"
-            @click="
-              emit(
-                'bulk-archive',
-                documents.filter((row) => selection.includes(row.id)),
-              )
-            "
-          >
-            批量删除</button
-          ><button class="text-action" @click="selection = []">取消</button>
+        <div v-else-if="fetching" class="library-loading" role="status">
+          正在读取第 {{ page }} 页…<i v-for="i in 4" :key="i"></i>
         </div>
-        <div class="library-list-scroll">
-          <ul class="library-list">
+        <fieldset v-else-if="filter !== 'archived' && shown.length" class="batch-tools"
+          :disabled="busy || selecting">
+          <label><input type="checkbox" :checked="checked === shown.length"
+            :indeterminate="checked > 0 && checked < shown.length"
+            @change="shown.forEach(row => toggle(row, $event.target.checked))" />本页 {{ shown.length }} 份</label>
+          <button v-if="total > shown.length && selection.size !== total" @click="selectAll">
+            {{ selecting ? '正在选择…' : '全选 ' + total.toLocaleString() + ' 份' }}
+          </button>
+          <template v-if="selection.size">
+            <strong>已选 {{ selection.size }}</strong>
+            <button @click="emit('batch', Array.from(selection.values()))">批量标注</button>
+            <button class="danger-text" @click="emit('bulk-archive', Array.from(selection.values()))">批量删除</button>
+            <button @click="selection.clear()">取消</button>
+          </template>
+        </fieldset>
+        <div class="library-list-scroll" :aria-busy="fetching">
+          <ul v-if="!fetching && !failure" class="library-list">
             <li
               v-for="item in shown"
               :key="item.id"
@@ -174,12 +183,12 @@ const date = (value) =>
             >
               <input
                 v-if="!item.archived"
-                v-model="selection"
+                :checked="selection.has(item.id)" :disabled="busy || selecting" @change="toggle(item, $event.target.checked)"
                 type="checkbox"
                 :value="item.id"
                 :aria-label="`选择 ${item.title}`"
               /><button
-                class="library-row"
+                class="library-row" :disabled="busy"
                 :aria-current="selectedId === item.id ? 'true' : undefined"
                 @click="pick(item)"
               >
@@ -200,21 +209,21 @@ const date = (value) =>
               </button>
             </li>
           </ul>
-          <p v-if="!rows.length" class="library-empty">
+          <p v-if="!fetching && !failure && !shown.length" class="library-empty">
             {{ query ? "没有匹配的文本，试试其他关键词" : "这里还没有文本" }}
           </p>
         </div>
         <footer class="list-footer">
           <button
             class="button secondary"
-            :disabled="page <= 1"
+            :disabled="fetching || selecting || busy || page <= 1"
             @click="page--"
           >
             上一页</button
           ><span>{{ page }} / {{ pages }}</span
           ><button
             class="button secondary"
-            :disabled="page >= pages"
+            :disabled="fetching || selecting || busy || page >= pages"
             @click="page++"
           >
             下一页
@@ -231,11 +240,7 @@ const date = (value) =>
           </button>
           <article class="library-work">
             <div class="library-work-head">
-              <div class="library-cover library-cover-none">
-                <AppIcon name="file" :size="28" /><span
-                  >{{ selected.textLength?.toLocaleString() ?? "—" }} 字符</span
-                >
-              </div>
+              <SnapshotCover :row="selected" :snapshot="snapshot" />
               <div class="library-work-meta">
                 <h2 class="library-work-title">{{ selected.title }}</h2>
                 <p class="library-work-venue">
@@ -251,7 +256,7 @@ const date = (value) =>
                 <div class="library-work-actions">
                   <button
                     class="button primary"
-                    @click="emit('open', selected.id)"
+                    :disabled="busy" @click="emit('open', selected.id)"
                   >
                     <AppIcon name="annotate" :size="16" />打开标注</button
                   ><button
@@ -284,10 +289,10 @@ const date = (value) =>
               v-if="tab === 'history'"
               :document-id="selected.id"
             />
-            <div v-else class="library-text-summary">
+            <div v-show="tab !== 'history'" class="library-text-summary">
               <LibrarySummary
                 :document-id="selected.id"
-                :snapshot-id="selected.currentSnapshotId"
+                :snapshot-id="selected.currentSnapshotId" @loaded="snapshot = $event"
               />
               <h3>文本预览</h3>
               <p>{{ selected.preview || "打开标注工作台阅读完整原文" }}</p>

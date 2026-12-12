@@ -12,7 +12,10 @@
    floating above both (toolbars, menus, popovers, dialogs). Appearance
    presets (appearance.ts) rewrite the panel colours. */
 :root{
-  --bg:#ffffff;--sidebar:#ffffff;--bg-subtle:#fafafa;--bg-muted:#f5f5f5;--bg-hover:#f0f0f0;--bg-active:#e6e6e6;--canvas:#f5f5f5;--raised:#ffffff;
+  --bg:#ffffff;--sidebar:#ffffff;--bg-subtle:#fafafa;--bg-muted:#f5f5f5;--bg-hover:#f0f0f0;--bg-active:#e6e6e6;--canvas:#ffffff;
+  --ink-action:#191b29;--on-ink:#fff;--paper-edge:#ccd1ff;
+  --paper-shadow:0 1px 3px #16223c08,0 8px 26px -10px #16223c20;
+  --stamp:#087975;--stamp-tint:#9ae3d9;--stamp-ink:#103736;--raised:#ffffff;
   /* The selected segment of a segmented control, above its groove. */
   --thumb:#ffffff;
   --line:#e6e6e6;--line-strong:#d9d9d9;--line-hover:#c4c4c4;
@@ -38,7 +41,9 @@
   color-scheme:light;
 }
 :root[data-theme="dark"]{
-  --bg:#2c2c2c;--sidebar:#2c2c2c;--bg-subtle:#303030;--bg-muted:#383838;--bg-hover:#383838;--bg-active:#444444;--canvas:#1e1e1e;--raised:#333333;
+  --bg:#2c2c2c;--sidebar:#2c2c2c;--bg-subtle:#303030;--bg-muted:#383838;--bg-hover:#383838;--bg-active:#444444;--canvas:#1e1e1e;
+  --ink-action:#f6f7fa;--on-ink:#121421;--paper-edge:#7178ba;
+  --paper-shadow:0 3px 16px #0003;--stamp:#105552;--stamp-tint:#203e40;--stamp-ink:#defcf6;--raised:#333333;
   --thumb:#4d4d4d;
   --line:#444444;--line-strong:#4d4d4d;--line-hover:#5e5e5e;
   --text:#f0f0f0;--text-2:#b3b3b3;--text-3:#8c8c8c;

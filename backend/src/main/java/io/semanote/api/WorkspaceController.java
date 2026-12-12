@@ -60,10 +60,24 @@ public class WorkspaceController {
                             @RequestParam(required = false) String query,
                             @RequestParam(required = false) String archived,
                             @RequestParam(required = false) String source,
-                            @RequestParam(required = false) String fields) {
-        if (!io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
-        return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields));
+                            @RequestParam(required = false) String fields,
+                            @RequestParam(defaultValue = "false") boolean pending,
+                            @RequestParam(defaultValue = "false") boolean selection) {
+        if (!pending && !selection && !io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
+        return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields), pending, selection);
     }
+    @GetMapping("/documents/pinned")
+    public Object pinned(@RequestParam List<String> ids) {
+        collaboration.current();
+        return workspace.pinned(ids);
+    }
+
+    @PostMapping("/documents/archive-selection")
+    public Object archiveSelection(@RequestBody JsonNode rows) {
+        collaboration.current();
+        return workspace.archiveSelection(rows);
+    }
+
     @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.current(); return ResponseEntity.status(201).body(workspace.create(body)); }
     @GetMapping("/documents/{id}") public Object document(@PathVariable String id) { return workspace.document(id); }
     @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.current(); return workspace.update(id, body); }

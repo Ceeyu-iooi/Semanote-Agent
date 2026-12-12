@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "sources": [
     {
       "repository": "PapilotAI/papilot",
@@ -15,7 +15,7 @@
   "files": [
     {
       "path": "docs/design/tokens.css",
-      "sha256": "da1a531ed3aa63b97983021168dd79fda9a01696ceada26bc9ddef6941747c67"
+      "sha256": "bab845f935e8e07f65d91276ce0afcd6cba04443eba7a013ccae58ecdcd8af47"
     },
     {
       "path": "frontend/src/styles/papilot/shell.css",
@@ -51,11 +51,27 @@
     },
     {
       "path": "frontend/src/styles/papilot-refinement.css",
-      "sha256": "b3aa0ba5369a71f90e6ed2aa329e38946e6514a7f065ebd4f8a626f9924a36b3"
+      "sha256": "22cf7ac23dff5866fbea6d192fde0d0859f4278088ba4262e12da72867c62862"
     },
     {
       "path": "frontend/src/styles/evidence-charts.css",
       "sha256": "0f58330bf3298efd1a3b974e1cd6c847e7180501629dd3e31ff5916311a40a16"
+    },
+    {
+      "path": "frontend/src/components/ModelPicker.vue",
+      "sha256": "9aeb1107e64d43c9741311aed75f7499c049cd60766d97429aa495d0425733b1"
+    },
+    {
+      "path": "frontend/src/components/ToastStack.vue",
+      "sha256": "214c19f686ea531084c563c2b80eb8db5367f4152eab745e927be235cd298680"
+    },
+    {
+      "path": "frontend/src/components/SnapshotCover.vue",
+      "sha256": "a71ad9969a3b9a2f845bad17d38405915c81736823338da47aa334875a112346"
+    },
+    {
+      "path": "frontend/src/styles/paper.css",
+      "sha256": "c7b73c06f59956bbf0128e3dfd6d53d3f2069ad195ae1a28d98d40423d6f4e00"
     }
   ]
 }
