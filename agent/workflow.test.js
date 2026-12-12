@@ -413,3 +413,77 @@ test("long source keeps identical cache boundaries across different task sets", 
   assert.equal(subset.execution.networkCalls, 0);
   assert.equal(subset.execution.localCacheHits, full.execution.networkCalls + full.execution.localCacheHits);
 });
+
+test("validated UD labels from segmentation avoid another call without exposing extra layers", async () => {
+  const unique = { ...config, model: randomUUID() };
+  const first = await annotate(input(["segmentation"]), unique, {
+    providerCall: async () => ({ payload: { tokens }, log: usage }),
+  });
+  assert.equal(first.layers.pos.status, "notRequested");
+  const request = input(["pos"]);
+  const result = await annotate(request, { ...unique, jsonMode: true, baseUrl: unique.baseUrl + "/" }, {
+    providerCall: assert.fail,
+  });
+  assert.equal(result.execution.networkCalls, 0);
+  assert.equal(result.execution.localCacheHits, 1);
+  assert.deepEqual(result.layers.pos.result.items.map(item => item.label), tokens.map(pair => pair[1]));
+  validateResponse(request, result);
+  const separate = await annotate(input(["pos"]), { ...unique, jsonMode: false }, {
+    providerCall: async () => ({ payload: { tokens }, log: usage }),
+  });
+  assert.equal(separate.execution.networkCalls, 1);
+});
+
+test("invalid companion tags cause only a compact POS request for retained words", async () => {
+  const unique = { ...config, model: randomUUID() };
+  const first = await annotate(input(["segmentation"]), unique, {
+    providerCall: async () => ({ payload: { tokens: tokens.map(([word]) => [word, "?"]) }, log: usage }),
+  });
+  assert.equal(first.status, "success");
+  const request = input(["pos"]);
+  const result = await annotate(request, unique, {
+    providerCall: async (_, text, tasks, context) => {
+      assert.deepEqual(tasks, ["pos"]);
+      assert.deepEqual(context.segmentation, tokens.map(pair => pair[0]));
+      return { payload: { posLabels: tokens.map(pair => pair[1]) }, log: usage };
+    },
+  });
+  assert.equal(result.status, "success");
+  assert.equal(result.execution.networkCalls, 1);
+  validateResponse(request, result);
+  const cached = await annotate(input(["pos"]), unique, { providerCall: assert.fail });
+  assert.equal(cached.execution.networkCalls, 0);
+});
+
+test("legacy default JSON cache can serve explicit JSON requests", async () => {
+  const legacy = { ...config, model: randomUUID() };
+  await mkdir(resolve(testRoot, "annotation-cache"), { recursive: true });
+  await writeFile(resolve(testRoot, "annotation-cache", cacheIdentity(legacy, source) + ".json"),
+    JSON.stringify({ ner: [] }));
+  const result = await annotate(input(["ner"]), { ...legacy, jsonMode: true }, { providerCall: assert.fail });
+  assert.equal(result.execution.networkCalls, 0);
+  assert.equal(result.status, "success");
+});
+
+test("repairing segmentation from a legacy key drops unrelated same-length POS tags", async () => {
+  const legacy = { ...config, model: randomUUID() };
+  const canonical = { ...legacy, jsonMode: true };
+  const path = cfg => resolve(testRoot, "annotation-cache", cacheIdentity(cfg, source) + ".json");
+  await mkdir(resolve(testRoot, "annotation-cache"), { recursive: true });
+  await writeFile(path(canonical), JSON.stringify({
+    segmentation: [{ itemText: "错误" }],
+    pos: tokens.map((_, tokenIndex) => ({ tokenIndex, label: "NOUN" })),
+  }));
+  await writeFile(path(legacy), JSON.stringify({
+    segmentation: tokens.map(([itemText]) => ({ itemText })),
+  }));
+  const repair = await annotate(input(["segmentation", "ner"]), canonical, {
+    providerCall: async () => ({ payload: { ner: [] }, log: usage }),
+  });
+  assert.equal(repair.status, "success");
+  const result = await annotate(input(["pos"]), canonical, {
+    providerCall: async () => ({ payload: { posLabels: tokens.map(pair => pair[1]) }, log: usage }),
+  });
+  assert.equal(result.execution.networkCalls, 1);
+  assert.deepEqual(result.layers.pos.result.items.map(item => item.label), tokens.map(pair => pair[1]));
+});
