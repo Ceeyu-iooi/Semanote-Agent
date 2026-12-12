@@ -27,6 +27,20 @@ const userA=await login(a.username,secret),userB=await login(b.username,secret),
 const text="2026年12月10日，林青在星桥图书馆组织读书会。\n成员一起阅读，并记录讨论要点。📚";
 const document=(await call(admin,"/documents",{title:"原创合成协作验证",text},"POST",201)).payload;
 const other=(await call(admin,"/documents",{title:"另一任务",text:"沈雨在新港公园整理观察笔记。"},"POST",201)).payload;
+// Verify that selection is independent of pagination and never silently widens on write.
+const firstPage = (await call(userA, "/documents?page=1&size=1&pending=true")).payload;
+const selectedRows = (await call(userA, "/documents?selection=true&pending=true")).payload;
+check("one preview page and full pending selection", firstPage.total === 2 && firstPage.rows.length === 1 &&
+  selectedRows.length === 2 && !("searchText" in firstPage.rows[0]) && selectedRows.every(row => !("preview" in row)));
+const selection = selectedRows.map(({id,rowVersion}) => ({id,rowVersion}));
+await call(userA, "/documents/archive-selection", [selection[0], selection[0]], "POST", 400);
+await call(userA, "/documents/archive-selection", [selection[0], {...selection[1],rowVersion:0}], "POST", 409);
+check("archive conflicts preserve the entire selection", (await call(userB, "/documents?archived=true")).payload.total === 0);
+await call(userA, "/documents/archive-selection", selection);
+const trash = (await call(userB, "/documents?archived=true")).payload;
+check("archive can be read back by a second member", trash.total === 2);
+for (const row of trash.rows) await call(userB, "/documents/" + row.id + "/archive", {rowVersion:row.rowVersion,archived:false});
+check("restored pinned item is readable", (await call(userA, "/documents/pinned?ids=" + document.id)).payload[0].id === document.id);
 await call(admin,"/assignments",{documentId:document.id,assigneeId:a.id,reviewerId:r.id});
 await call(admin,"/assignments",{documentId:other.id,assigneeId:b.id,reviewerId:r.id});
 check("members share workspace document list",(await call(userA,"/documents")).payload.length>=2);

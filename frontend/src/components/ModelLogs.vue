@@ -61,9 +61,8 @@ const displayTime = (value) =>
   <section class="model-logs">
     <div class="panel-toolbar">
       <div>
-        <p class="eyebrow">MODEL OBSERVABILITY</p>
         <h1>模型调用日志</h1>
-        <p class="caption muted">筛选范围内的真实调用与本地复用。</p>
+        <p class="caption muted">按供应商、模型或调用状态筛选记录</p>
       </div>
       <button class="btn btn-outline-primary" :disabled="busy" @click="load">
         {{ busy ? "刷新中…" : "刷新记录" }}

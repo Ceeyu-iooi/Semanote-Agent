@@ -172,19 +172,28 @@ function bindViewer() {
     if (event.key === "Escape") closeEvidence();
   });
 }
-onMounted(async () => {
+let pending;
+onMounted(() => {
   syncPreferences();
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-motion"] });
   motion.addEventListener("change", syncPreferences);
+  loadTemplate();
+});
+async function loadTemplate() {
+  loadError.value = false;
+  pending = new AbortController();
+  const timeout = setTimeout(() => pending.abort(), 12000);
   try {
-    const response = await fetch("/reference/diagrams/system-architecture.html");
+    const response = await fetch("/reference/diagrams/system-architecture.html", {signal: pending.signal});
     if (!response.ok) throw new Error("viewer unavailable");
     const documentText = await response.text();
     if (!documentText.includes('name="generator" content="archify')) throw new Error("viewer invalid");
     template.value = documentText;
   } catch { loadError.value = true; }
-});
+  finally { clearTimeout(timeout); }
+}
 onUnmounted(() => {
+  pending?.abort();
   observer.disconnect();
   motion.removeEventListener("change", syncPreferences);
 });
@@ -200,7 +209,7 @@ onUnmounted(() => {
       </div>
     </header>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
-    <p v-else-if="loadError || rendered.error" class="empty-state">无法加载 Archify 图谱，请刷新页面重试。</p>
+    <p v-else-if="loadError || rendered.error" class="empty-state">无法加载图谱。<button class="text-action" @click="loadTemplate">重新加载</button></p>
     <div v-else-if="source" class="workspace-graph-stage">
       <Transition name="workspace-graph-fade" mode="out-in">
         <iframe :key="tab" ref="frame" :srcdoc="source" :title="model.title" class="workspace-graph-frame" @load="bindViewer"></iframe>

@@ -1,11 +1,14 @@
 <script setup>
 // Vue port of Papilot src/web/main.tsx sidebar and task rows (MIT).
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
+import { request } from "../api.js";
+import ModelPicker from "./ModelPicker.vue";
 import ActionMenu from "./ActionMenu.vue";
 import AppIcon from "./AppIcon.vue";
 import { sessionUser } from "../session.js";
 import logo from "../assets/semanote-logo.png";
 const props = defineProps({
+  providers: Array,
   page: String,
   activeCount: Number,
   runningCount: Number,
@@ -13,7 +16,9 @@ const props = defineProps({
   documents: { type: Array, default: () => [] },
   currentId: String,
 });
+const provider = defineModel("provider");
 const emit = defineEmits([
+  "create", "configure",
   "navigate",
   "settings",
   "exit",
@@ -27,7 +32,24 @@ try {
   const stored = JSON.parse(localStorage.getItem("semanote.pinned") || "[]");
   if (Array.isArray(stored)) rememberedPins = stored;
 } catch {}
-const pinned = ref(rememberedPins);
+const pinned = ref(rememberedPins.filter(value => typeof value === "string").slice(0, 16));
+const extra = ref([]);
+watch([pinned, () => props.documents], async ([ids, rows], _, cleanup) => {
+  const missing = ids.filter(id => !rows.some(row => row.id === id));
+  extra.value = [];
+  if (!missing.length || !rows.length) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  try {
+    const result = await request("/documents/pinned?ids=" + encodeURIComponent(missing.join(",")), {signal: controller.signal});
+    if (!controller.signal.aborted) extra.value = result;
+  } catch { /* The recent page remains usable when pinned metadata is offline. */ }
+}, {immediate:true});
+const tabBar = ref(null);
+watch(() => props.page, async () => {
+  await nextTick();
+  tabBar.value?.querySelector("[aria-current]")?.scrollIntoView({inline:"nearest",block:"nearest"});
+});
 function toggleSidebar() {
   collapsed.value = !collapsed.value;
   localStorage.setItem(
@@ -69,7 +91,7 @@ function rowActions(item) {
 function pin(item) {
   pinned.value = pinned.value.includes(item.id)
     ? pinned.value.filter((id) => id !== item.id)
-    : [...pinned.value, item.id];
+    : [item.id, ...pinned.value].slice(0, 16);
   localStorage.setItem("semanote.pinned", JSON.stringify(pinned.value));
 }
 onMounted(() =>
@@ -80,19 +102,15 @@ onMounted(() =>
 const expanded = ref(false),
   query = ref("");
 const entries = [
-  ["dashboard", "总览", "chart"],
+  ["dashboard", "总览", "overview"],
   ["statistics", "统计概览", "chart"],
   ["collaboration", "标注任务", "jobs"],
   ["library", "文本库", "library"],
 ];
-const names = {
-  ...Object.fromEntries(entries.map(([id, label]) => [id, label])),
-  workspace: "文本标注",
-  jobs: "自动标注队列",
-  logs: "模型使用统计",
-};
+const tabs = [entries[0], entries[3], ["workspace", "标注工作台", "pen"],
+  entries[2], entries[1], ["logs", "调用日志", "jobs"]];
 const recent = computed(() =>
-  props.documents
+  [...props.documents, ...extra.value]
     .filter(
       (row) =>
         !row.archived &&
@@ -134,11 +152,10 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
   >
     <header class="sidebar-header">
       <button class="project-switcher" @click="navigate('dashboard')">
-        <span class="project-switcher-name">Semanote 工作空间</span
-        ><AppIcon name="layers" :size="16" /></button
+        <img :src="logo" alt="" width="22"/><span class="project-switcher-name">Semanote</span></button
       ><button
         class="icon-button collapse-control"
-        aria-label="收起侧栏"
+        aria-label="收起侧栏" aria-expanded="true"
         @click="toggleSidebar"
       >
         <AppIcon name="panel" />
@@ -161,6 +178,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
         }}</small>
       </button>
     </nav>
+    <button class="new-text" @click="expanded = false; emit('create')"><AppIcon name="plus" :size="16"/>新建文本</button>
     <div class="task-list-tools">
       <label class="sidebar-search"
         ><AppIcon name="search" :size="16" /><input
@@ -231,10 +249,15 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       :aria-expanded="expanded"
       @click="toggleNavigation"
     >
-      <AppIcon name="layers" /></button
-    ><strong>{{ names[page] || "工作空间" }}</strong
-    ><span>Semanote</span
-    ><button
+      <AppIcon name="panel" /></button>
+    <nav ref="tabBar" class="glass-tabs" aria-label="工作区页面">
+      <button v-for="[id,label,icon] in tabs" :key="id" :disabled="id === 'workspace' && !hasDocument"
+        :aria-current="page === id ? 'page' : undefined" @click="navigate(id)">
+        <AppIcon :name="icon" :size="16"/>{{ label }}
+      </button>
+    </nav>
+    <ModelPicker v-model="provider" :providers="providers" @configure="emit('configure')"/>
+    <button
       v-if="runningCount"
       class="queue-indicator"
       @click="navigate('jobs')"

@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { run, toolRoot, projectRoot } from "./lib/project.mjs";
 import { deploymentSource } from "./lib/deployment-source.mjs";
-import { syncReference } from "./sync-reference.mjs";
 import { releaseArtifact } from "./local-web.mjs";
 
 try {
@@ -18,7 +17,6 @@ try {
     ], { echo: true }),
   ]);
   await run(npm, ["--prefix", "frontend", "run", "build"], { echo: true });
-  await syncReference();
   console.log("Built frontend/dist and " + await releaseArtifact());
 } catch (error) {
   console.error(error.message);

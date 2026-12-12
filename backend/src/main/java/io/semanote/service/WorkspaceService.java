@@ -88,7 +88,14 @@ public class WorkspaceService {
      * included) for callers that still need it.
      */
     public Object documents(DocumentQuery query) {
-        DocumentQueries.Filters filters = filtersOf(query);
+        return documents(query, false, false);
+    }
+
+    public Object documents(DocumentQuery query, boolean pending, boolean selection) {
+        DocumentQueries.Filters filters = new DocumentQueries.Filters(query.archived(), query.source(),
+                query.query(), DocumentQuery.likePattern(query.query()), pending);
+        if (selection) return repository.jdbc().queryForList(DocumentQueries.selectionSql(filters, scope()),
+                DocumentQueries.countParameters(filters));
         if (query.wantsFull()) return listRows(filters, true);
         long total = countDocuments(filters);
         List<Map<String, Object>> rows = total == 0 ? List.of()
@@ -106,10 +113,6 @@ public class WorkspaceService {
         return result;
     }
 
-    private DocumentQueries.Filters filtersOf(DocumentQuery query) {
-        return new DocumentQueries.Filters(query.archived(), query.source(), query.query(),
-                DocumentQuery.likePattern(query.query()));
-    }
 
     private long countDocuments(DocumentQueries.Filters filters) {
         Long total = repository.jdbc().queryForObject(DocumentQueries.countSql(filters, scope()), Long.class,
@@ -191,6 +194,43 @@ public class WorkspaceService {
         if (Boolean.TRUE.equals(document.get("archived"))) throw new ApiFailure(409, "archived", "请先恢复已归档文本。");
     }
     private static void conflict() { throw new ApiFailure(409, "versionConflict", "内容已在其他页面改变；请重新载入并合并本地修改。"); }
+
+    /** Pinned metadata stays visible independently of recent-page membership. */
+    public List<Map<String, Object>> pinned(List<String> ids) {
+        if (ids.isEmpty() || ids.size() > 16) throw new ApiFailure(400, "invalidPins", "最多显示 16 份置顶文本。");
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        return repository.jdbc().queryForList("SELECT d.id,d.title,d.rowVersion,d.currentSnapshotId,d.updatedAt "
+                + "FROM textDocument d WHERE d.archived=0 AND " + scope()
+                + " AND d.id IN (" + placeholders + ")", ids.toArray());
+    }
+
+    /** Versioned, recoverable archive. Any stale or repeated ID rolls back all chunks. */
+    public Map<String, Integer> archiveSelection(JsonNode rows) {
+        if (!rows.isArray() || rows.isEmpty() || rows.size() > 50000)
+            throw new ApiFailure(400, "invalidSelection", "每次请选择 1 至 50000 份文本。");
+        var versions = new java.util.TreeMap<String, Long>();
+        for (JsonNode row : rows) {
+            String id = requiredText(row, "id");
+            if (id.length() > 64 || versions.put(id, expectedVersion(row)) != null)
+                throw new ApiFailure(400, "invalidSelection", "文本编号无效或重复。");
+        }
+        var entries = new ArrayList<>(versions.entrySet());
+        transaction.executeWithoutResult(status -> {
+            var timestamp = now();
+            for (int i = 0; i < entries.size(); i += 500) {
+                var chunk = entries.subList(i, Math.min(i + 500, entries.size()));
+                List<Object> params = new ArrayList<>();
+                params.add(timestamp);
+                chunk.forEach(entry -> { params.add(entry.getKey()); params.add(entry.getValue()); });
+                String pairs = String.join(",", java.util.Collections.nCopies(chunk.size(), "(?,?)"));
+                int changed = repository.jdbc().update("UPDATE textDocument SET archived=1,"
+                        + "rowVersion=rowVersion+1,updatedAt=? WHERE archived=0 AND (id,rowVersion) IN ("
+                        + pairs + ")", params.toArray());
+                if (changed != chunk.size()) conflict();
+            }
+        });
+        return Map.of("count", entries.size());
+    }
 
     public Map<String, Object> archive(String documentId, JsonNode body) {
         if (!body.path("archived").isBoolean()) throw new ApiFailure(400, "invalidArchive", "请明确归档或恢复。");

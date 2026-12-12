@@ -62,6 +62,8 @@ function remove(id) {
           :class="{ configured: item.hasApiKey }"
           :aria-label="item.hasApiKey ? '已配置密钥' : '未配置密钥'"
         ></i>
+        <small>{{ item.hasApiKey ? "已配置密钥" : "待配置密钥" }}</small>
+        <small class="provider-model">{{ item.model || "未填模型" }}</small>
       </button>
       <button type="button" class="provider-add" @click="add">
         ＋ 自定义供应商
@@ -82,7 +84,7 @@ function remove(id) {
         <header>
           <strong>API 配置</strong
           ><span class="quiet-badge">{{
-            current.hasApiKey ? "密钥已保存在本机" : "待配置密钥"
+            current.hasApiKey ? "密钥已保存在服务端" : "待配置密钥"
           }}</span>
         </header>
         <div class="provider-fields">

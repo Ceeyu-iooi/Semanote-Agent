@@ -36,14 +36,10 @@ const hasData = computed(() => rows.value.some((row) => row.total != null));
           <option value="rate">缓存命中率</option>
           <option value="calls">远程调用</option>
         </select></label
-      ><label
-        >范围<select v-model.number="range" class="form-select">
-          <option :value="7">近 7 天</option>
-          <option :value="30">近 30 天</option>
-          <option :value="90">近 90 天</option>
-          <option :value="0">全部（最多 366 天）</option>
-        </select></label
-      >
+      ><div class="library-filter range-filter" aria-label="时间范围">
+        <button v-for="days in [7,30,90,0]" :key="days" :aria-pressed="range === days"
+          @click="range = days">{{ days ? '近 ' + days + ' 天' : '全部（最多 366 天）' }}</button>
+      </div>
       <div class="library-filter" aria-label="图表视图">
         <button
           v-for="[id, label] in choices"

@@ -34,3 +34,15 @@ test("long ASCII quotations stay whole and apostrophes in words are not quote de
     1,
   );
 });
+
+test("numbered sections start paragraphs outside quotations", () => {
+  const parts = ["一、选择书目。小组讨论。", "二、整理记录。归档。"];
+  assert.deepEqual(paragraphs(parts.join("")).map(item => item.itemText), parts);
+  assert.equal(paragraphs("她说：“开始。一、选择书目。二、整理。”").length, 1);
+});
+test("unclosed quotes cannot swallow sections after a line break", () => {
+  const text = "“未完\n第一章 春。第二章 夏。";
+  const result = paragraphs(text);
+  assert.equal(result.length, 3);
+  assert.equal(result.map(item => item.itemText).join(""), text);
+});

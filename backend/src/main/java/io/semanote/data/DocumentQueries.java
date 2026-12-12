@@ -51,7 +51,10 @@ public final class DocumentQueries {
     private static final String FULL_COLUMNS = LIST_COLUMNS + ",r.textBody";
 
     /** Filter values of one list request; {@code pattern} is the escaped LIKE pattern. */
-    public record Filters(Boolean archived, String source, String query, String pattern) {
+    public record Filters(Boolean archived, String source, String query, String pattern, boolean pending) {
+        public Filters(Boolean archived, String source, String query, String pattern) {
+            this(archived, source, query, pattern, false);
+        }
         public static Filters all() { return new Filters(null, "all", "", "%"); }
         public boolean hasKeyword() { return query != null && !query.isEmpty(); }
     }
@@ -59,12 +62,13 @@ public final class DocumentQueries {
     /** WHERE clause shared by the count and page statements; parameters are appended in order. */
     private static String where(Filters filters, String scope) {
         StringBuilder sql = new StringBuilder(" WHERE ").append(scope);
+        if (filters.pending()) sql.append(" AND d.currentSnapshotId IS NULL");
         if (filters.archived() != null) sql.append(" AND d.archived=?");
         if (!"all".equals(filters.source())) {
             // sourceJson->>'$.kind' is 'corpus', 'import' or 'manual'.
             sql.append(" AND JSON_UNQUOTE(JSON_EXTRACT(d.sourceJson,'$.kind'))=?");
         }
-        if (filters.hasKeyword()) sql.append(" AND (d.title LIKE ? ESCAPE '!' OR r.textBody LIKE ? ESCAPE '!')");
+        if (filters.hasKeyword()) sql.append(" AND (LOWER(d.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(r.textBody) LIKE LOWER(?) ESCAPE '!')");
         return sql.toString();
     }
 
@@ -76,9 +80,16 @@ public final class DocumentQueries {
         return values;
     }
 
+    /** Freeze matching identities for selection without transmitting any source text. */
+    public static String selectionSql(Filters filters, String scope) {
+        return "SELECT d.id,d.rowVersion,d.currentRevisionId,d.title FROM textDocument d"
+                + (filters.hasKeyword() ? " JOIN textRevision r ON r.id=d.currentRevisionId" : "")
+                + where(filters, scope) + " ORDER BY d.updatedAt DESC,d.id";
+    }
+
     /** Total row count for the same filters; runs first so the page query knows the range. */
     public static String countSql(Filters filters, String scope) {
-        return "SELECT COUNT(*) FROM textDocument d JOIN textRevision r ON r.id=d.currentRevisionId" + where(filters, scope);
+        return "SELECT COUNT(*) FROM textDocument d" + (filters.hasKeyword() ? " JOIN textRevision r ON r.id=d.currentRevisionId" : "") + where(filters, scope);
     }
 
     public static Object[] countParameters(Filters filters) { return whereParameters(filters).toArray(); }
