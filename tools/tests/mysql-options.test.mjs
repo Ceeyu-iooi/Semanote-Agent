@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { projectRoot, rewriteMysqlOptions } from '../local-web.mjs';
+import { backendArgs, projectRoot, rewriteMysqlOptions } from '../local-web.mjs';
+
+test('Windows Java launch uses a relative JAR and a checkout-specific identity', () => {
+  const artifact = resolve(projectRoot, 'backend/target/semanote-web-1.0.0.jar');
+  const [id, flag, jar] = backendArgs(artifact);
+  assert.match(id, /^-Dsemanote\.launchId=[a-f0-9]{64}$/);
+  assert.equal(flag, '-jar');
+  assert.equal(resolve(projectRoot, jar), artifact);
+  assert.equal(jar.replaceAll('\\', '/'), 'backend/target/semanote-web-1.0.0.jar');
+  assert.notEqual(id, backendArgs(resolve(projectRoot, '../另一份项目', jar))[0]);
+});
 
 test('MySQL compatibility options preserve line endings and unrelated settings', () => {
   const path = (...parts) => resolve(projectRoot, ...parts).replaceAll('\\', '/');

@@ -23,6 +23,8 @@ node tools/local-web.mjs lan
 
 已完成首次构建时，双击根目录 `start.bat`。它在本机启动 MySQL 与 Spring Boot 后端，并打开浏览器。左下角的退出按钮会在确认后关闭本项目后端和 MySQL。进行中的导入、保存或标注会暂缓退出。
 
+如果当前终端的 `JAVA_HOME` 指向本项目的 `profile/tools/jdk`，Windows 启动器可使用这份便携 JDK。中文路径会复用项目已校验的临时盘符。新建的 MySQL 配置使用 UTF-8，已有配置不覆盖。若旧配置的目录已变成问号，需先备份并核对实际数据库位置，不能直接删除数据目录。
+
 工具只管理本项目进程，复用 profile/tools 便携 MySQL；初次创建 profile/runtime/mysql-data、随机密码和本地配置，不接管系统数据库。配置/数据被忽略，不公开。项目路径含非 ASCII 字符时，MySQL 启动器自动分配并校验一个项目专用临时盘符，以兼容 Windows 路径；数据库仍位于原目录，业务文本严格 UTF-8。盘符会在数据库运行期间保留，不覆盖已有盘符。
 
 `node tools/local-web.mjs stop` 停止后端并保留数据库；要同时关闭由本工具通过临时盘符启动的数据库并释放盘符，随后运行 `node tools/local-web.mjs stop-database`。该命令核验监听进程和盘符归属，后端仍运行或归属无法确认时拒绝操作。它不会关闭由其他程序管理的数据库。

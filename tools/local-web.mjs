@@ -8,9 +8,9 @@ import {
   unlink,
   stat,
 } from "node:fs/promises";
-import { resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   projectRoot,
   runtimeRoot,
@@ -42,17 +42,9 @@ export async function paths() {
     client = resolve(runtimeRoot, "mysql-client.cnf");
   if (!(await exists(defaults))) {
     const content = `[mysqld]\nbasedir=${resolve(toolRoot, "mysql").replaceAll("\\", "/")}\ndatadir=${resolve(runtimeRoot, "mysql-data").replaceAll("\\", "/")}\nbind-address=127.0.0.1\nport=3307\nmysqlx=OFF\ncharacter-set-server=utf8mb4\ncollation-server=utf8mb4_0900_bin\nlog-error=${resolve(runtimeRoot, "mysql-error.log").replaceAll("\\", "/")}\n`;
-    // MySQL on Windows reads option-file paths in the native ANSI code page.
-    await powershell(
-      "[IO.File]::WriteAllText($env:SEMANOTE_OPTION_PATH,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:SEMANOTE_OPTION_DATA)),[Text.Encoding]::Default)",
-      {
-        env: {
-          ...process.env,
-          SEMANOTE_OPTION_PATH: defaults,
-          SEMANOTE_OPTION_DATA: Buffer.from(content).toString("base64"),
-        },
-      },
-    );
+    // Non-ASCII paths are mapped before MySQL reads them. Keep the source
+    // lossless even when the Windows ANSI code page cannot encode the project.
+    await writeFile(defaults, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
   }
   await writeFile(
     client,
@@ -61,12 +53,22 @@ export async function paths() {
   );
   return { config, defaults, client };
 }
+// The native client expands relative --defaults-file paths using the ANSI
+// code page. Use only a mapping already verified for this checkout.
+async function verifiedProjectDirectory() {
+  const record = await readJson(mysqlDriveRecord, null);
+  if (!record) return projectRoot;
+  if (!/^[D-Z]$/.test(record.letter) || record.projectRoot !== projectRoot ||
+      await driveState(record.letter) !== "match")
+    throw new Error("Cannot verify the project MySQL client drive");
+  return `${record.letter}:\\`;
+}
 export async function mysql(args, input) {
   await paths();
   return run(
     resolve(toolRoot, "mysql/bin/mysql.exe"),
     ["--defaults-file=profile/runtime/mysql-client.cnf", ...args],
-    { input, check: false },
+    { input, check: false, cwd: await verifiedProjectDirectory() },
   );
 }
 
@@ -151,6 +153,7 @@ async function mappedMysqlConfig(drive) {
 }
 export async function startDatabase() {
   const { config } = await paths();
+  const drive = /[^\x00-\x7f]/.test(projectRoot) ? await mysqlDrive() : null;
   if ((await mysql(["--execute=SELECT 1"])).code === 0) {
     console.log("MySQL ready on 127.0.0.1:3307");
     return;
@@ -163,7 +166,6 @@ export async function startDatabase() {
     if (error.code !== "ENOENT") throw error;
     initialize = true;
   }
-  const drive = /[^\x00-\x7f]/.test(projectRoot) ? await mysqlDrive() : null;
   const executable = drive
     ? `${drive}\\profile\\tools\\mysql\\bin\\mysqld.exe`
     : resolve(toolRoot, "mysql/bin/mysqld.exe");
@@ -259,11 +261,17 @@ export async function releaseArtifact() {
   if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version)) throw new Error("Invalid release version");
   return resolve(projectRoot, "backend/target/semanote-web-" + version + ".jar");
 }
+// Windows' Java launcher can lose non-ANSI characters in command-line paths.
+// Keep the JAR relative to the project cwd and bind its identity to this checkout.
+export function backendArgs(artifact) {
+  const id = createHash("sha256").update(artifact).digest("hex");
+  return [`-Dsemanote.launchId=${id}`, "-jar", relative(projectRoot, artifact)];
+}
 function ownedBackend(record, command) {
   const artifact = record?.artifact;
   if (!artifact) return command.includes(previousNodeEntry);
   return typeof artifact === "string" && resolve(artifact).startsWith(resolve(projectRoot, "backend/target") + sep)
-    && command.includes(artifact);
+    && (command.includes(artifact) || command.includes(backendArgs(artifact).join(" ")));
 }
 const healthUrl = (port) => "http://127.0.0.1:" + port + "/api/v1/health";
 async function printWebAddresses(port) {
@@ -302,7 +310,12 @@ export async function startBackend(port = releasePort) {
   const env = await backendEnvironment();
   if (port === developmentPort) Object.assign(env, { SEMANOTE_BIND_ADDRESS: "127.0.0.1", SEMANOTE_LAN_HOSTS: "" });
   const token = randomBytes(32).toString("hex");
-  const pid = await launchManaged("java", ["-jar", artifact], "backend-spring.log", {
+  // Respect an explicitly selected portable JDK. Its own DLL lookup also
+  // needs the verified ASCII path on Windows with a non-Unicode code page.
+  const portable = process.env.JAVA_HOME && resolve(process.env.JAVA_HOME) === resolve(toolRoot, "jdk");
+  const java = portable && process.platform === "win32"
+    ? resolve(await verifiedProjectDirectory(), "profile/tools/jdk/bin/java.exe") : "java";
+  const pid = await launchManaged(java, backendArgs(artifact), "backend-spring.log", {
     ...env, SEMANOTE_PORT: String(port), SEMANOTE_MANAGED_TOKEN: token,
   });
   await writeJson(backendRecord, { pid, port, token, artifact });
@@ -362,6 +375,10 @@ export async function stopDatabase({ backendDrained = false } = {}) {
     [`--defaults-file=${mapping ? record.drive + "/" : ""}profile/runtime/mysql-client.cnf`, "shutdown"],
     { cwd: mapping ? `${record.drive}\\` : projectRoot });
   if (mapping) {
+    // mysqladmin may return before InnoDB finishes flushing via this drive.
+    await powershell(
+      `$p = Get-Process -Id ${record.pid} -ErrorAction SilentlyContinue; if ($p -and !$p.WaitForExit(30000)) { throw 'MySQL is still stopping; drive retained' }`,
+    );
     if (await driveState(mapping.letter) !== "match")
       throw new Error("MySQL stopped, but its drive mapping changed and was retained");
     await run("subst.exe", [`${mapping.letter}:`, "/D"]);
@@ -390,7 +407,7 @@ export async function backupDatabase() {
         "semanote",
       ],
       {
-        cwd: projectRoot,
+        cwd: await verifiedProjectDirectory(),
         windowsHide: true,
         stdio: ["ignore", file.fd, "ignore"],
       },
