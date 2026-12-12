@@ -26,6 +26,14 @@ import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "
 
 import { lockCache } from './cacheLock.js';
 
+/** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
+function cacheVariants(config) {
+  const base = config.baseUrl, path = base.replace(/\/$/, "");
+  const urls = base.endsWith("//") ? [base] : [path, path + "/"];
+  const modes = config.jsonMode === false ? [false] : [true, undefined];
+  return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
+}
+
 export const adapterVersion = "2.4.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
@@ -427,11 +435,10 @@ export async function annotate(
   for (const chunk of textChunks) {
     if (!remoteTasks.length) break;
     counters.chunks++;
-    // The transport removes one trailing slash. Lock both legacy identities in a
-    // stable order so equivalent spellings can safely reuse already saved layers.
-    const base = config.baseUrl;
-    const variants = base.endsWith('//') ? [base] : base.endsWith('/') ? [base.slice(0, -1), base] : [base, base + '/'];
-    const cachePaths = [...new Set(variants.map(url => resolve(runtimeRoot, "annotation-cache", cacheIdentity({ ...config, baseUrl: url }, chunk.text) + ".json")))];
+    // Acquire equivalent identities in a stable order even across concurrent jobs.
+    const cachePaths = useCache ? cacheVariants(config).map(variant =>
+      resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, chunk.text) + ".json")
+    ) : [];
     const cachePath = cachePaths[0], releases = [];
     try {
     if (useCache) for (const path of [...cachePaths].sort()) releases.push(await lockCache(path, (config.timeoutSeconds + 30) * 1000));
@@ -469,6 +476,11 @@ export async function annotate(
         const items = convertItems(task, entry[task], chunk.text, tokens);
         validateCoverage(task, items, chunk.text);
         valid[task] = items;
+        // POS indexes are meaningful only with the segmentation from the same entry.
+        if (task === "segmentation" && entry !== candidates[0]) {
+          delete stored.pos;
+          if (Array.isArray(entry.pos)) stored.pos = entry.pos;
+        }
         stored[task] = entry[task];
         if (task === "pos") stored.segmentation = entry.segmentation;
         break;
@@ -485,15 +497,13 @@ export async function annotate(
           chunk.text,
         );
     }
-    // A POS-only retry still needs the exact retained segmentation, supplied by the same joint output.
-    const modelTasks = [
-      ...new Set([
-        ...missing,
-        ...(missing.includes("pos") ? ["segmentation"] : []),
-      ]),
-    ];
     const retainedTokens =
       previousTokens ?? valid.segmentation?.map((item) => item.itemText);
+    // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
+    const modelTasks = [...missing];
+    if (missing.includes("pos") && !modelTasks.includes("segmentation") &&
+        (missing.length > 1 || !retainedTokens?.length))
+      modelTasks.unshift("segmentation");
     let reply = null;
     if (modelTasks.length) {
       counters.networkCalls++;
@@ -544,8 +554,12 @@ export async function annotate(
                 ),
                 "retainedSegmentationMismatch",
               );
+            if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
+              stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
+              chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
+            }
           } catch (error) {
-            failures.segmentation = error.code || "tokenMismatch";
+            if (missing.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
             failures.pos = error.code || "dependencyFailed";
             reply.payload.tokens = [];
           }
@@ -587,6 +601,18 @@ export async function annotate(
           } catch (error) {
             failures[task] = error.code || "invalidAnnotation";
             if (missing.includes(task)) delete stored[task];
+          }
+        }
+        if (useCache && valid.segmentation && missing.includes("segmentation") && !remoteTasks.includes("pos")) {
+          // tokens already carry UD tags. Cache only a validated companion layer;
+          // do not expose unrequested POS in this response or reuse stale tags.
+          delete stored.pos;
+          try {
+            const tags = candidate("pos", reply.payload);
+            convertItems("pos", tags, chunk.text, valid.segmentation);
+            stored.pos = tags;
+          } catch {
+            // Missing/invalid optional tags must not invalidate correct segmentation.
           }
         }
         if (useCache) await atomicJson(cachePath, stored);
