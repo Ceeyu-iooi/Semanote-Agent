@@ -123,9 +123,9 @@
   outline: 1px solid #a5c9ee;
 }
 .annotation-canvas .focused-text {
-  background-color: #d9eaff;
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  background-color: var(--color-selection-strong);
+  outline: none;
+  box-shadow: inset 0 -2px var(--color-primary);
 }
 .annotation-canvas.annotation-reveal > span {
   animation: character-reveal 180ms var(--motion-ease) both;
@@ -858,7 +858,7 @@
   background: var(--color-selection-strong);
 }
 .annotation-canvas .focused-text {
-  border-radius: var(--radius-xs);
+  border-radius: 0;
 }
 .annotation-canvas .focused-text:focus-visible {
   outline: 2px solid var(--color-primary);

@@ -60,3 +60,61 @@ export function selectedItem(text, range, task, label, items = []) {
     scope: keyword ? `全文 ${starts.length} 处` : `第 ${occurrence + 1} / ${starts.length} 处`,
   };
 }
+
+export function rawFromLayers(layers, text) {
+  const raw = {};
+  for (const [task, layer] of Object.entries(layers)) {
+    if (layer.status !== "success") continue;
+    raw[task] = layer.result.items.map((item, index) => {
+      if (task === "pos") return { tokenIndex: index, label: item.label };
+      if (task === "ner")
+        return {
+          itemText: item.itemText,
+          label: item.label,
+          occurrence: sourcePositions(text, item.itemText).indexOf(
+            item.spans[0].start,
+          ),
+        };
+      if (!["segmentation", "keywords"].includes(task)) {
+        const raw = {
+          itemText: item.itemText,
+          occurrence: sourcePositions(text, item.itemText).indexOf(
+            item.spans[0].start,
+          ),
+        };
+        if (item.label) raw.label = item.label;
+        if (task === "relations")
+          for (const role of ["subject", "object"])
+            raw[role] = {
+              itemText: item[role].itemText,
+              occurrences: item[role].spans.map((span) =>
+                sourcePositions(text, item[role].itemText).indexOf(
+                  span.start,
+                ),
+              ),
+            };
+        if (task === "events")
+          raw.roles = Object.fromEntries(
+            Object.entries(item.roles).map(([role, entries]) => [
+              role,
+              entries.map((entry) => ({
+                itemText: entry.itemText,
+                occurrences: entry.spans.map((span) =>
+                  sourcePositions(text, entry.itemText).indexOf(
+                    span.start,
+                  ),
+                ),
+              })),
+            ]),
+          );
+        if (task === "errors") {
+          raw.suggestion = item.suggestion;
+          raw.explanation = item.explanation;
+        }
+        return raw;
+      }
+      return { itemText: item.itemText };
+    });
+  }
+  return raw;
+}

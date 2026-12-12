@@ -1,3 +1,24 @@
+/** Jobs are newest first. Never reapply a candidate across revisions or over its saved result. */
+export function chooseCandidate(doc, jobs) {
+  const snapshot = doc.snapshot;
+  const savedAt = snapshot && Date.parse(snapshot.createdAt);
+  if (snapshot && !Number.isFinite(savedAt)) return null;
+  for (const job of jobs) {
+    if (job.documentId !== doc.id || job.revisionId !== doc.currentRevisionId) continue;
+    if (!["success", "partialFailure", "queued", "running"].includes(job.state)) continue;
+    if (snapshot && (job.id === snapshot.jobId || !(Date.parse(job.createdAt) > savedAt))) continue;
+    return job;
+  }
+  return null;
+}
+
+export function documentStatus(doc, jobs) {
+  if (doc.currentSnapshotId) return "已保存";
+  const job = chooseCandidate(doc, jobs);
+  if (!job) return "待标注";
+  return ["queued", "running"].includes(job.state) ? "标注中" : "候选待保存";
+}
+
 /** A pending candidate owns its view; saved layers cannot masquerade as new inference progress. */
 export function resolveDisplayLayers(
   historicalSnapshot,
