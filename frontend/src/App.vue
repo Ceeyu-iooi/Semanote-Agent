@@ -9,6 +9,7 @@ import {
   watch,
 } from "vue";
 import AnnotationCanvas from "./components/AnnotationCanvas.vue";
+import { captureEdit, restoreEdit, parseWords, selectedItem } from "./manualDraft.js";
 import AppIcon from "./components/AppIcon.vue";
 import Hint from "./components/Hint.vue";
 import StatisticsView from "./components/StatisticsView.vue";
@@ -93,6 +94,14 @@ async function switchAccount() {
   }
 }
 function shortcut(event) {
+  if (editing.value && !event.isComposing && !event.altKey &&
+      (event.ctrlKey || event.metaKey) && !document.querySelector("dialog[open]") &&
+      !event.target.closest('input,textarea,select,[contenteditable="true"]') &&
+      ["z", "y"].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    travelHistory(event.key.toLowerCase() === "y" || event.shiftKey);
+    return;
+  }
   if (
     document.querySelector("dialog[open]") ||
     !event.altKey ||
@@ -193,7 +202,10 @@ const detailRows = computed(() =>
   displayItems.value.map((item, index) => ({ item, index })),
 );
 watch(editing, (value) => {
-  if (!value) pendingExtraForms.clear();
+  if (!value) {
+    pendingExtraForms.clear();
+    resetHistory();
+  }
 });
 let pollTimer,
   refreshSequence = 0,
@@ -804,12 +816,14 @@ function beginEditing() {
   for (const task of Object.keys(extraEditIndices))
     delete extraEditIndices[task];
   pendingExtraForms.clear();
+  resetHistory();
+  activeLayer.value = "ner";
+  focusedIds.value = [];
   editSession++;
   conflictPending.value = false;
   conflictReviewed.value = true;
   draftBaseSnapshotId.value = current.value.currentSnapshotId;
   draftLayers.value = rawFromLayers(visibleLayers.value);
-  if (!Object.keys(draftLayers.value).length) draftLayers.value = { ner: [] };
   segmentationInput.value = (draftLayers.value.segmentation || [])
     .map((item) => item.itemText)
     .join("\n");
@@ -885,48 +899,93 @@ function draftItems(task) {
     return result;
   });
 }
-function enableLayer(task) {
-  draftLayers.value[task] = [];
+const past = ref([]), future = ref([]);
+const wordInput = computed(() =>
+  (draftLayers.value.segmentation || []).map(item => item.itemText).join("\n"));
+const unappliedWords = computed(() =>
+  segmentationInput.value.split("\n").filter(Boolean).join("\n") !== wordInput.value);
+const historyLocked = computed(() => saving.value || pendingExtraForms.size > 0 ||
+  unappliedWords.value || Object.values(extraEditIndices).some(index => index != null));
+const selectionInfo = computed(() => selection.value && ["ner", "keywords"].includes(activeLayer.value)
+  ? selectedItem(displayText.value, selection.value, activeLayer.value,
+      chosenLabel.value, draftLayers.value[activeLayer.value])
+  : null);
+
+function resetHistory() {
+  past.value = [];
+  future.value = [];
 }
-function useSelection() {
-  const selected = selection.value;
-  if (!selected) return;
-  if (!["ner", "keywords"].includes(activeLayer.value)) return;
-  if (!draftLayers.value[activeLayer.value]) enableLayer(activeLayer.value);
-  if (activeLayer.value === "ner") {
-    const occurrence = positions(displayText.value, selected.text).indexOf(
-      selected.start,
-    );
-    const item = {
-      itemText: selected.text,
-      label: chosenLabel.value,
-      occurrence,
-    };
-    if (
-      !draftLayers.value.ner.some(
-        (old) =>
-          old.itemText === item.itemText &&
-          old.label === item.label &&
-          old.occurrence === item.occurrence,
-      )
-    )
-      draftLayers.value.ner.push(item);
-  } else if (
-    !draftLayers.value.keywords.some((item) => item.itemText === selected.text)
-  )
-    draftLayers.value.keywords.push({ itemText: selected.text });
+function remember(task) {
+  past.value.push(captureEdit(draftLayers.value, task));
+  if (past.value.length > 30) past.value.shift();
+  future.value = [];
+  actionError.value = "";
+}
+function travelHistory(redo) {
+  if (!editing.value || historyLocked.value) return;
+  const edit = (redo ? future : past).value.pop();
+  if (!edit) return;
+  (redo ? past : future).value.push(restoreEdit(draftLayers.value, edit));
+  activeLayer.value = edit.task;
+  segmentationInput.value = wordInput.value;
+  focusedIds.value = [];
+  clearSelection();
+  actionError.value = "";
+  notice.value = (redo ? "已重做" : "已撤销") + taskNames[edit.task] + "修改";
+}
+function clearSelection() {
   selection.value = null;
   window.getSelection()?.removeAllRanges();
 }
+watch(activeLayer, (task, previous) => {
+  // The compact selector can change the meaning of the current range.
+  const quick = ["ner", "keywords"];
+  if (!quick.includes(previous) || !quick.includes(task)) selection.value = null;
+});
+function changeLabel(task, index, label) {
+  const item = draftLayers.value[task][index];
+  if (task === "ner" && draftLayers.value.ner.some((other, i) => i !== index &&
+      other.itemText === item.itemText && other.occurrence === item.occurrence && other.label === label)) {
+    actionError.value = "同一位置已有该实体标签。";
+    return;
+  }
+  remember(task);
+  item.label = label;
+}
+function cancelDraft() {
+  if (saving.value || !leaveDraft()) return;
+  editing.value = false;
+  clearSelection();
+  focusedIds.value = [];
+  actionError.value = "";
+}
+function useSelection() {
+  const item = selectionInfo.value?.item;
+  if (!item || saving.value) return;
+  const task = activeLayer.value;
+  remember(task);
+  (draftLayers.value[task] ??= []).push(item);
+  if (!enabledLayers.value.includes(task)) toggleLayer(task);
+  clearSelection();
+  notice.value = "已添加" + taskNames[task];
+}
 function applySegmentation() {
-  draftLayers.value.segmentation = segmentationInput.value
-    .split("\n")
-    .filter((word) => word !== "")
-    .map((itemText) => ({ itemText }));
+  const { words, error } = parseWords(displayText.value, segmentationInput.value);
+  if (error) {
+    actionError.value = error;
+    return;
+  }
+  const normalized = words.map(item => item.itemText).join("\n");
+  actionError.value = "";
+  segmentationInput.value = normalized;
+  if (normalized === wordInput.value) return;
+  remember("segmentation");
+  draftLayers.value.segmentation = words;
   delete draftLayers.value.pos;
   notice.value = "已更新分词草稿；词性依赖已清除，可按新分词重新填写。";
 }
 function createPos() {
+  remember("pos");
   draftLayers.value.pos = (draftLayers.value.segmentation || []).map(
     (item, tokenIndex) => ({ tokenIndex, label: "" }),
   );
@@ -937,14 +996,13 @@ async function saveAnnotation(automatic = false) {
     actionError.value = `请先应用或取消未完成的条目编辑：${[...pendingExtraForms].map((task) => taskNames[task]).join("、")}。`;
     return;
   }
-  if (
-    !automatic &&
-    segmentationInput.value.split("\n").filter(Boolean).join("\n") !==
-      (draftLayers.value.segmentation || [])
-        .map((item) => item.itemText)
-        .join("\n")
-  ) {
+  if (!automatic && unappliedWords.value) {
     actionError.value = "分词输入尚未应用，请先应用分词或还原输入。";
+    return;
+  }
+  if (!automatic && draftLayers.value.pos?.some(item => !item.label)) {
+    actionError.value = "请补全词性，或撤销建立词性的操作。";
+    activeLayer.value = "pos";
     return;
   }
   if (!conflictReviewed.value) {
@@ -1046,6 +1104,7 @@ async function reloadKeepingDraft() {
     current.value = fresh;
     conflictPending.value = false;
     if (changed) {
+      resetHistory();
       candidate.value = null;
       historicalSnapshot.value = null;
       selection.value = null;
@@ -1338,6 +1397,7 @@ function focusInspector(item) {
   revealAnnotation(detailLayer.value, item.itemId, item.focusStart ?? null);
 }
 function addExtra(item) {
+  remember(activeLayer.value);
   if (!draftLayers.value[activeLayer.value])
     draftLayers.value[activeLayer.value] = [];
   if (extraEditIndex.value === null)
@@ -1345,7 +1405,7 @@ function addExtra(item) {
   else
     draftLayers.value[activeLayer.value].splice(extraEditIndex.value, 1, item);
   extraEditIndex.value = null;
-  selection.value = null;
+  clearSelection();
 }
 function canReplaceExtraForm() {
   if (!pendingExtraForms.has(activeLayer.value)) return true;
@@ -1358,6 +1418,7 @@ function editExtra(index) {
 }
 function removeExtra(index) {
   if (!canReplaceExtraForm()) return;
+  remember(activeLayer.value);
   draftLayers.value[activeLayer.value].splice(index, 1);
   extraEditIndex.value = null;
   focusedIds.value = [];
@@ -1392,10 +1453,9 @@ function pendingExtra({ task, dirty }) {
   else pendingExtraForms.delete(task);
 }
 function selectAnnotationRange(range) {
-  selection.value = range;
   focusedIds.value = [];
-  if (["segmentation", "pos"].includes(activeLayer.value))
-    activeLayer.value = "ner";
+  if (!["segmentation", "pos"].includes(activeLayer.value))
+    selection.value = range;
 }
 function startSourceEditing() {
   if (editing.value || editorBusy.value || archiveBusy.value) return;
@@ -1747,7 +1807,7 @@ function canExport() {
               </section>
               <div
                 class="annotation-workspace immersive-workspace"
-                :class="{ 'source-editing': sourceEditing }"
+                :class="{ 'source-editing': sourceEditing, 'manual-mode': editing }"
               >
                 <ExtractionRail
                   v-if="!sourceEditing"
@@ -1768,7 +1828,19 @@ function canExport() {
                   }"
                 >
                   <div class="editor-toolbar">
-                    <div class="tool-group">
+                    <div v-if="editing" class="draft-tools">
+                      <label>标注层
+                        <select v-model="activeLayer" aria-label="当前标注层"
+                          :disabled="saving" @change="clearSelection(); focusedIds = []">
+                          <option v-for="(name, task) in taskNames" :key="task" :value="task">{{ name }}</option>
+                        </select>
+                      </label>
+                      <button class="tool-button" :disabled="historyLocked || !past.length"
+                        aria-keyshortcuts="Control+z Meta+z" @click="travelHistory(false)">撤销</button>
+                      <button class="tool-button" :disabled="historyLocked || !future.length"
+                        aria-keyshortcuts="Control+Shift+z Meta+Shift+z" @click="travelHistory(true)">重做</button>
+                    </div>
+                    <div v-else class="tool-group">
                       <label class="sr-only" for="readingFont">字体</label
                       ><select
                         id="readingFont"
@@ -1811,7 +1883,7 @@ function canExport() {
                     </div>
                     <div class="tool-group">
                       <button
-                        v-if="!sourceEditing"
+                        v-if="!sourceEditing && !editing"
                         class="tool-button"
                         :disabled="
                           editing ||
@@ -1835,11 +1907,7 @@ function canExport() {
                         v-if="editing"
                         class="tool-button"
                         :disabled="saving"
-                        @click="
-                          editing = false;
-                          selection = null;
-                          actionError = '';
-                        "
+                        @click="cancelDraft"
                       >
                         取消草稿</button
                       ><button
@@ -1850,7 +1918,7 @@ function canExport() {
                       >
                         取消修改
                       </button>
-                      <template v-if="!sourceEditing && canExport()">
+                      <template v-if="!sourceEditing && !editing && canExport()">
                         <select
                           v-model="exportFormat"
                           class="form-select form-select-sm"
@@ -1947,7 +2015,17 @@ function canExport() {
                       <span class="loading-indicator"></span>正在分析 ·
                       已返回图层实时呈现
                     </div>
-                    <p class="document-page-label">
+                    <div v-if="editing" class="draft-guide">
+                      <span>{{ ['ner','keywords'].includes(activeLayer)
+                        ? '划选正文添加标注，点击高亮查看已有条目。'
+                        : activeLayer === 'segmentation' ? '在下方按原文顺序分词，每行一个词。'
+                        : activeLayer === 'pos' ? '先应用分词，再为每个词选择词性。'
+                        : '划选正文作为证据，在下方补全条目。' }}</span>
+                      <button class="text-action" @click="$refs.inspector.scrollIntoView({block:'start'})">
+                        编辑条目 · {{ displayItems.length }} ↓
+                      </button>
+                    </div>
+                    <p v-else class="document-page-label">
                       {{
                         current.source.kind === "corpus"
                           ? "CORPUS / 原始语料"
@@ -1980,8 +2058,9 @@ function canExport() {
                     class="selection-actionbar"
                   >
                     <fieldset :disabled="saving" class="selection-fields">
-                      <span>已选「{{ selection.text }}」</span
-                      ><select v-model="activeLayer" aria-label="选区标注类型">
+                      <span class="draft-excerpt">「{{ selection.text }}」</span>
+                      <small role="status">{{ selectionInfo.error || selectionInfo.scope }}</small>
+                      <select v-model="activeLayer" aria-label="选区标注类型">
                         <option value="ner">命名实体</option>
                         <option value="keywords">关键词</option></select
                       ><select
@@ -1996,9 +2075,10 @@ function canExport() {
                         >
                           {{ name }}
                         </option></select
-                      ><button class="btn btn-primary" @click="useSelection">
+                      ><button class="btn btn-primary" :disabled="!selectionInfo.item" @click="useSelection">
                         添加标注
                       </button>
+                      <button class="text-action" @click="clearSelection">取消选区</button>
                     </fieldset>
                   </div>
                   <footer
@@ -2014,6 +2094,9 @@ function canExport() {
                     "
                     class="editor-statusbar"
                   >
+                    <span v-if="editing" class="draft-count" role="status">
+                      {{ historyLocked && !saving ? '有条目待处理' : '未保存' }} · {{ draftLayerCount }}/{{ Object.keys(taskNames).length }} 层
+                    </span>
                     <div class="button-row">
                       <template v-if="sourceEditing"
                         ><button
@@ -2030,7 +2113,7 @@ function canExport() {
                           ><input
                             v-model="allowPartial"
                             type="checkbox"
-                          />允许部分层</label
+                          />仅保存已有图层</label
                         ><label
                           v-if="!conflictReviewed"
                           class="caption checkbox-label"
@@ -2040,7 +2123,7 @@ function canExport() {
                           />已核对最新原文</label
                         ><button
                           class="btn btn-primary"
-                          :disabled="saving"
+                          :disabled="saving || !draftLayerCount || !conflictReviewed || (draftLayerCount < Object.keys(taskNames).length && !allowPartial)"
                           @click="saveAnnotation(false)"
                         >
                           {{ saving ? "保存中…" : "保存人工标注" }}
@@ -2093,7 +2176,7 @@ function canExport() {
                   :active-task="activeLayer"
                   @focus="focusInsight"
                 />
-                <aside v-if="!sourceEditing" class="annotation-inspector">
+                <aside v-if="!sourceEditing" ref="inspector" class="annotation-inspector">
                   <fieldset :disabled="saving" class="inspector-controls">
                     <header>
                       <h2>
@@ -2121,6 +2204,10 @@ function canExport() {
                         {{ name }}
                       </button>
                     </div>
+                    <button v-if="editing && activeLayer === 'ner' && !draftLayers.ner && !selection"
+                      type="button" class="text-action" @click="remember('ner'); draftLayers.ner = []">
+                      确认本文无实体
+                    </button>
                     <KeepAlive v-if="editing"
                       ><ExtraLayerEditor
                         :key="activeLayer"
@@ -2138,7 +2225,7 @@ function canExport() {
                             : draftLayers[activeLayer]?.[extraEditIndex]
                         "
                         @add="addExtra"
-                        @cancel="extraEditIndex = null"
+                        @cancel="extraEditIndex = null; clearSelection()"
                         @pending="pendingExtra"
                     /></KeepAlive>
                     <p
@@ -2155,9 +2242,12 @@ function canExport() {
                         v-model="segmentationInput"
                         class="form-control segmentation-editor"
                         rows="12"
-                      ></textarea
-                      ><button
+                      ></textarea>
+                      <button v-if="unappliedWords" class="text-action me-3"
+                        @click="segmentationInput = wordInput; actionError = ''">还原输入</button>
+                      <button
                         class="btn btn-outline-primary mt-3"
+                        :disabled="!unappliedWords"
                         @click="applySegmentation"
                       >
                         应用分词
@@ -2179,7 +2269,8 @@ function canExport() {
                           draftLayers.segmentation?.[index]?.itemText
                         }}</span
                         ><select
-                          v-model="item.label"
+                          :value="item.label"
+                          @change="changeLabel('pos', index, $event.target.value)"
                           class="form-select"
                           :aria-label="`词性 ${index + 1}`"
                         >
@@ -2197,7 +2288,7 @@ function canExport() {
                         }}</strong
                         ><span>{{
                           editing
-                            ? "划选正文，添加实体或关键词。"
+                            ? (['ner','keywords'].includes(activeLayer) ? "划选正文，添加实体或关键词。" : "选择原文证据，填写上方条目。")
                             : "开始自动标注，或进入人工标注。"
                         }}</span
                         ><button
@@ -2270,7 +2361,8 @@ function canExport() {
                               >{{ span.start }}–{{ span.end }}</span
                             ><select
                               v-if="editing && activeLayer === 'ner'"
-                              v-model="draftLayers.ner[index].label"
+                              :value="draftLayers.ner[index].label"
+                              @change="changeLabel('ner', index, $event.target.value); $event.target.value = draftLayers.ner[index].label"
                               class="form-select"
                               aria-label="修改实体标签"
                             >
@@ -2534,13 +2626,19 @@ function canExport() {
                     ? retryTarget.response
                       ? "保留成功层，只重试失败层。"
                       : "没有完整回执，将重新调用全部所选层，可能重复计费。"
-                    : `已选 ${selectedTasks.length} 个标注图层`
+                    : `已选 ${selectedTasks.length} 个标注图层` + (selectedTasks.includes("pos") && !selectedTasks.includes("segmentation") ? "，另需分词" : "")
                 }}
               </p>
             </div>
           </div>
           <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>标注图层</legend>
+            <div class="task-presets">
+              <button type="button" class="text-action" @click="selectedTasks = ['segmentation','keywords','pos','ner']">基础四层</button>
+              <button type="button" class="text-action" @click="selectedTasks = Object.keys(taskNames)">全选</button>
+              <button type="button" class="text-action" @click="selectedTasks = []">清空</button>
+              <span>按需选层，优先复用本地结果</span>
+            </div>
             <div class="task-options">
               <label
                 v-for="(name, task) in taskNames"

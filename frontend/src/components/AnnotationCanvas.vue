@@ -35,8 +35,9 @@ function selectText() {
   const prefix = range.cloneRange();
   prefix.selectNodeContents(canvas.value);
   prefix.setEnd(range.startContainer, range.startOffset);
+  // Reject selections splitting a surrogate pair before computing code point offsets.
   const text = range.toString();
-  if (!text.trim()) return;
+  if (!text.trim() || !text.isWellFormed()) return;
   const start = Array.from(prefix.toString()).length;
   emit("select", { start, end: start + Array.from(text).length, text });
 }

@@ -80,7 +80,7 @@ const displayTime = (value) =>
         <span>输出 Token（已知）</span><strong><AnimatedNumber :value="summary.completionTokens" /></strong>
       </article>
       <article>
-        <span>供应商缓存命中</span
+        <span>供应商输入缓存率</span
         ><strong>{{
           summary.promptTokens && !summary.unknownCacheUsage && !summary.unknownUsage
             ? ((summary.cachedTokens / summary.promptTokens) * 100).toFixed(1) +
@@ -94,7 +94,11 @@ const displayTime = (value) =>
         <small class="muted"><a :href="summary.pricingSource" target="_blank" rel="noreferrer">DeepSeek 峰谷估算</a><template v-if="summary.unpricedCalls"> · {{ summary.unpricedCalls }} 次未计价</template></small>
       </article>
     </div>
-    <p v-if="data" class="caption muted">本地结果复用 {{ summary.localHits }} 次 · 远程请求 {{ summary.calls }} 次</p>
+    <div v-if="data" class="reuse-summary">
+      <span>本地复用 <b>{{ summary.localHits }}</b> 次</span>
+      <span>远程请求 <b>{{ summary.calls }}</b> 次</span>
+      <span class="muted">本地按块复用，缺失图层另行请求。缓存率只计算远程输入。</span>
+    </div>
     <UsageCharts v-if="data" :series="data.dailySeries || []" />
     <section class="surface">
       <div class="log-filters">

@@ -276,3 +276,57 @@
   .settings-dialog .settings-form > header > div { border: 0; }
   .settings-dialog .settings-form > header h3 { font-size: 15px; padding-left: 16px; }
 }
+
+/* Keep manual actions beside the source. The evidence rails remain available. */
+.draft-tools, .draft-tools label, .draft-guide, .task-presets, .reuse-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.draft-tools { gap: 4px; }
+.draft-tools label { gap: 8px; margin-right: 8px; }
+.draft-tools select { color: var(--text); font-weight: 600; }
+.manual-mode .draft-tools .tool-button:disabled { opacity: .45; cursor: default; }
+.manual-mode .document-page {
+  min-height: clamp(220px, 34vh, 380px);
+  padding-block: 18px 28px;
+  max-height: 58vh;
+  overflow-y: auto;
+}
+.draft-guide { justify-content: space-between; margin-bottom: 20px; line-height: 1.6; }
+.manual-mode .selection-actionbar { background: var(--accent-soft); }
+.manual-mode .selection-fields { color: var(--text); }
+.manual-mode .draft-excerpt { flex: 1 1 110px; min-width: 0; font-weight: 600; }
+.manual-mode .selection-fields small { font-size: 12px; }
+.manual-mode .editor-statusbar { background: var(--bg-muted); }
+.draft-count, .manual-mode .editor-statusbar label { font-size: 12px; color: var(--text-2); }
+.manual-mode .editor-statusbar .button-row { flex-wrap: wrap; }
+.manual-mode .annotation-inspector { scroll-margin-top: 84px; }
+.manual-mode .inspector-tabs button { font-size: 13px; min-height: 36px; }
+.task-presets { margin: 4px 0 12px; }
+.task-presets span { margin-left: auto; font-size: 12px; }
+.reuse-summary { margin: 14px 0 18px; }
+.reuse-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+@media (min-width: 834px) {
+  .immersive-workspace.manual-mode > .annotation-inspector { grid-column: 2; grid-row: 2; }
+  .immersive-workspace.manual-mode > .document-insights { grid-column: 1 / -1; grid-row: 3; }
+  .manual-mode .annotation-items { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+}
+@media (min-width: 834px) and (max-width: 1068px) {
+  .immersive-workspace.manual-mode > .document-insights { grid-row: 4; }
+}
+@media (max-width: 833px) {
+  .immersive-workspace.manual-mode > .annotation-inspector { order: 1; }
+  .immersive-workspace.manual-mode > .document-insights { order: 5; }
+  .manual-mode .editor-toolbar, .manual-mode .editor-statusbar { padding: 12px; }
+  .manual-mode .draft-tools { flex: 1; gap: 2px; }
+  .manual-mode .editor-toolbar > .tool-group:last-child { width: auto; margin: 0; }
+  .manual-mode .editor-toolbar .tool-button { padding-inline: 6px; }
+  .manual-mode .draft-tools label { font-size: 0; gap: 0; }
+  .manual-mode .draft-tools label { margin-right: auto; }
+  .manual-mode .selection-fields .draft-excerpt { flex-basis: 100%; }
+  .manual-mode .selection-fields :is(button, select), .manual-mode .inspector-tabs button { min-height: 42px; }
+}

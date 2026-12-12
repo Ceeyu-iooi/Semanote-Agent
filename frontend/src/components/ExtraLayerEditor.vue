@@ -10,6 +10,7 @@ const props = defineProps({
 });
 const emit = defineEmits(["add", "cancel", "pending"]);
 const form = reactive({
+  occurrence: 0,
   itemText: "",
   label: "",
   subject: "",
@@ -51,6 +52,7 @@ function loadForm(value) {
           .map((entry) => (typeof entry === "string" ? entry : entry.itemText))
           .join("；");
   }
+  form.occurrence = value?.occurrence ?? 0;
   baseline.value = JSON.stringify(form);
   emit("pending", { task: props.task, dirty: false });
 }
@@ -62,7 +64,10 @@ watch(
 watch(
   () => props.selection,
   (value) => {
-    if (value) form.itemText = value.text;
+    if (value) {
+      form.itemText = value.text;
+      form.occurrence = matches.value.indexOf(value.start);
+    }
   },
 );
 watch(dirty, (value) => emit("pending", { task: props.task, dirty: value }));
@@ -71,19 +76,16 @@ function cancel() {
   loadForm(null);
   emit("cancel");
 }
-const valid = computed(
-  () => form.itemText.trim() && (props.task === "paragraphs" || form.label),
-);
+const matches = computed(() => sourcePositions(props.text, form.itemText));
+const valid = computed(() => form.itemText.trim() &&
+  matches.value[form.occurrence] !== undefined && (props.task === "paragraphs" || form.label));
 function add() {
+  if (!valid.value) return;
   const item = {
     itemText: form.itemText,
-    occurrence: props.existing?.occurrence || 0,
+    occurrence: form.occurrence,
   };
   if (props.task !== "paragraphs") item.label = form.label;
-  if (props.selection?.text === form.itemText)
-    item.occurrence = sourcePositions(props.text, form.itemText).indexOf(
-      props.selection.start,
-    );
   const sameEvidence =
     props.existing?.itemText === item.itemText &&
     (props.existing?.occurrence || 0) === item.occurrence;
@@ -126,11 +128,20 @@ function add() {
     <label
       >原文证据<textarea
         v-model="form.itemText"
+        @input="form.occurrence = 0"
         class="form-control"
         rows="2"
         required
-      ></textarea></label
-    ><label v-if="task !== 'paragraphs'"
+      ></textarea></label>
+    <small v-if="form.itemText && !matches.length" class="inline-error" role="status">证据须与原文完全一致。</small>
+    <label v-if="matches.length > 1 && task !== 'paragraphs'">证据位置
+      <select v-model.number="form.occurrence" class="form-select">
+        <option v-for="(start, index) in matches" :key="start" :value="index">
+          第 {{ index + 1 }} 处 · 第 {{ start + 1 }} 字起
+        </option>
+      </select>
+    </label>
+    <label v-if="task !== 'paragraphs'"
       >类别<select
         v-if="options[task]"
         v-model="form.label"
