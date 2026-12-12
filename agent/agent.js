@@ -22,6 +22,7 @@ import {
   validateProvider,
 } from "./provider.js";
 import { promptVersion } from "./prompts.js";
+import { chunkLimitFor } from "./cache-model.mjs";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
 import { lockCache } from './cacheLock.js';
@@ -34,7 +35,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.4.1";
+export const adapterVersion = "2.5.0";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -63,8 +64,9 @@ function candidate(task, payload, sentences, semanticSegments) {
   const value = payload[task];
   const evidence = (reference) => {
     if (typeof reference === "string") return reference;
-    if (Number.isSafeInteger(reference) && !Array.isArray(payload.evidence) && sentences[reference])
-      return sentences[reference].itemText;
+    const units = task === "semantic" ? semanticSegments : sentences;
+    if (Number.isSafeInteger(reference) && !Array.isArray(payload.evidence) && units[reference])
+      return units[reference].itemText;
     requireValue(
       Number.isSafeInteger(reference) &&
         reference >= 0 &&
@@ -84,10 +86,26 @@ function candidate(task, payload, sentences, semanticSegments) {
       return { tokenIndex, label: /^\p{P}$/u.test(itemText) ? "PUNCT" :
         normalized === "TIME" && /^(?:凌晨|早晨|早上|上午|中午|下午|晚上|夜间|午夜|今天|昨日|昨天|明天|近日)$/u.test(itemText) ? "NOUN" : normalized };
     });
-  const sentenceLabels = payload[task + "Labels"];
+  let sentenceLabels = payload[task + "Labels"];
+  // Some providers mirror the numbered source map, others return [index, label].
+  // Require a bijection. Never fill missing classifications with default labels.
+  if (["intent", "sentiment", "semantic"].includes(task) && sentenceLabels &&
+      typeof sentenceLabels === "object" && !Array.isArray(sentenceLabels)) {
+    sentenceLabels = Object.entries(sentenceLabels).map(([key, label]) =>
+      [/^(0|[1-9]\d*)$/.test(key) ? Number(key) : -1, label]);
+  }
   if (["intent", "sentiment", "semantic"].includes(task) && Array.isArray(sentenceLabels)) {
     const source = task === "semantic" ? semanticSegments : sentences;
     requireValue(sentenceLabels.length === source.length, "incompleteSentenceLabels");
+    if (sentenceLabels.some(Array.isArray)) {
+      const indexed = new Map();
+      for (const pair of sentenceLabels) {
+        requireValue(Array.isArray(pair) && pair.length === 2 && Number.isInteger(pair[0]) &&
+          source[pair[0]] && !indexed.has(pair[0]), "invalidEvidenceReference");
+        indexed.set(pair[0], pair[1]);
+      }
+      sentenceLabels = source.map((_, index) => indexed.get(index));
+    }
     return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(sentenceLabels[index]) }));
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
@@ -120,23 +138,41 @@ function entityLabel(value) {
 function normalizeSentenceLabel(value) {
   return typeof value === "string" ? value.trim().toUpperCase() : value;
 }
-function expandNer(raw, text) {
+function groundNer(raw, text) {
   const seen = new Set();
   return raw
-    .flatMap((item) =>
-      Object.hasOwn(item, "occurrence")
-        ? [item]
-        : positions(text, item.itemText).map((_, occurrence) => ({
-            ...item,
-            occurrence,
-          })),
-    )
+    .map((item) => uniqueEvidence(item, text))
     .filter((item) => {
       const key = JSON.stringify(item);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
+}
+// A unique exact quote cannot refer to another occurrence. When it repeats,
+// preserve the supplied index for strict validation instead of guessing.
+function uniqueEvidence(item, text) {
+  const starts = positions(text, item.itemText);
+  requireValue(starts.length > 0, "sourceMismatch");
+  if (starts.length === 1) return { ...item, occurrence: 0 };
+  requireValue(Number.isInteger(item.occurrence), "invalidOccurrence");
+  return item;
+}
+
+function groundRelation(item, text, sentences) {
+  const { sentenceIndex, ...entry } = item;
+  if (sentenceIndex === undefined)
+    return sentenceEvidence([uniqueEvidence(entry, text)], text)[0];
+  const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
+  const words = [...new Set(roles.filter(role => typeof role === "string" && role.trim()))];
+  // An explicit cross-sentence role carries its own occurrences. For plain
+  // strings allow correction only when two distinct anchors identify one sentence.
+  const covers = sentence => words.every(word => sentence.itemText.includes(word));
+  if (words.length >= 2 && !covers(entry) && roles.every(role => typeof role === "string")) {
+    const matches = sentences.filter(covers);
+    if (matches.length === 1) return { ...entry, ...matches[0] };
+  }
+  return entry;
 }
 /** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
 export const paragraphSoftLimit = 800;
@@ -420,8 +456,7 @@ export async function annotate(
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
     // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
-    tokensPerChar = 24,
-    chunkLimit = Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / tokensPerChar))),
+    chunkLimit = chunkLimitFor(tokenBudget),
     textChunks = chunks(request.text, chunkLimit, layers.segmentation.result?.items);
   onProgress({
     event: "progress",
@@ -569,12 +604,11 @@ export async function annotate(
         )) {
           try {
             let raw = candidate(task, reply.payload, sentences, semanticSegments);
-            if (task === "ner") raw = expandNer(raw, chunk.text);
+            if (task === "ner") raw = groundNer(raw, chunk.text);
             if (["sentiment", "intent", "semantic"].includes(task))
               raw = groundOrdered(raw, chunk.text);
             if (["relations", "events"].includes(task)) {
-              raw = raw.map(({ sentenceIndex, ...item }) => sentenceIndex === undefined
-                ? sentenceEvidence([item], chunk.text)[0] : item);
+              raw = raw.map(item => groundRelation(item, chunk.text, sentences));
               const seen = new Set();
               raw = raw.filter((item) => {
                 const key = JSON.stringify([

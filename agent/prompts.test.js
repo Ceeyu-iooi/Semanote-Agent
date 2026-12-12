@@ -23,7 +23,7 @@ const ALL_TASKS = [
 ];
 
 test("prompt version marks the stable-prefix contract", () => {
-  assert.equal(promptVersion, "2.8.0");
+  assert.equal(promptVersion, "2.9.0");
   assert.ok(systemPrompt.length > 1000, "system prompt keeps the full rule set");
 });
 
@@ -90,6 +90,14 @@ test("user message keeps tasks last and text first for every task set", () => {
   assert.deepEqual(minimal, ["text", "tasks"]);
 });
 
+test("sentence and clause indexes are independent even for repeated phrases", () => {
+  const payload = JSON.parse(buildUserMessage("走，走。", ["intent", "semantic"], {
+    sentences: ["走，走。"], semanticSegments: ["走，", "走。"],
+  }));
+  assert.deepEqual(payload.sentences, { 0: "走，走。" });
+  assert.deepEqual(payload.semanticSegments, { 0: "走，", 1: "走。" });
+});
+
 test("user message shares the text prefix across different task sets", () => {
   const text = "同一段原文。";
   const a = buildUserMessage(text, ["keywords"]);
@@ -142,11 +150,11 @@ test("chunk boundaries do not depend on the task selection", () => {
 });
 
 test("chunk limit is derived from the output budget only", async () => {
-  // 与 agent.js 中的公式保持一致：min(650, max(32, floor((budget-192)/10)))
-  const limitFor = (budget) => Math.min(650, Math.max(32, Math.floor((budget - 192) / 10)));
-  assert.equal(limitFor(8192), 650);
+  const { chunkLimitFor: limitFor } = await import("./cache-model.mjs");
+  assert.equal(limitFor(8192), 333);
   assert.equal(limitFor(512), 32);
-  assert.equal(limitFor(692), 50);
+  assert.equal(limitFor(1392), 50);
+  assert.equal(limitFor(16384), 650);
   const text = "原文。".repeat(500);
   const wide = chunks(text, limitFor(8192), []);
   const narrow = chunks(text, limitFor(512), []);
@@ -158,19 +166,21 @@ test("offline cache model explains the expected hit rate without network calls",
   const { estimateHitRate, estimateCachedTokens, estimatePromptTokens, chunkLimitFor } =
     await import("./cache-model.mjs");
   const stableTokens = Math.floor(Array.from(systemPrompt).length * 0.7);
-  // 文档假设：system 约 2070 token、单块原文约 150 token、每个 job 两次调用。
+  // 固定算术样例与当前提示词分开核验。
   const codePointsPerChunk = Math.round(150 / 0.7);
   const prompt = estimatePromptTokens(stableTokens, codePointsPerChunk);
   const cached = estimateCachedTokens(stableTokens);
-  assert.equal(prompt, 2255);
-  assert.equal(cached, 2048);
+  assert.equal(estimatePromptTokens(2070, codePointsPerChunk), 2255);
+  assert.equal(estimateCachedTokens(2070), 2048);
+  assert.equal(prompt, stableTokens + 185);
+  assert.equal(cached, stableTokens - stableTokens % 64);
   assert.ok(cached / prompt >= 0.9, "single chunk with stable system prefix clears 90%");
-  // 真实日志规模的整批估算也必须 ≥90%（chunkLimit 取 8192 预算下的 650）。
+  // 使用实际分块上限对同一组合成样本建模。
   const sample = Array.from({ length: 75 }, (_, index) => (index % 5 === 0 ? 650 : 75));
   const batch = estimateHitRate(sample, stableTokens, { chunkLimit: chunkLimitFor(8192) });
-  assert.equal(chunkLimitFor(8192), 650);
+  assert.equal(chunkLimitFor(8192), 333);
   assert.ok(batch.rate >= 0.9, "batch estimate should clear 90%, got " + batch.rate);
   // 旧结构（system 随任务变化、tasks 前置）无法共享稳定前缀，只能命中更短的前缀。
-  const legacy = estimateHitRate(sample, 700, { chunkLimit: 650 });
+  const legacy = estimateHitRate(sample, 700, { chunkLimit: chunkLimitFor(8192) });
   assert.ok(legacy.rate < batch.rate);
 });
