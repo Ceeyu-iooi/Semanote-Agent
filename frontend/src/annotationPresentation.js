@@ -1,3 +1,23 @@
+/** Local reuse counts chunk/layer pairs. Provider caching counts only input tokens. */
+export function executionSummary(run) {
+  if (!run) return "";
+  const parts = [];
+  if (Number.isFinite(run.durationMs)) {
+    parts.push(run.durationMs < 1000 ? `${run.durationMs} 毫秒` : `${(run.durationMs / 1000).toFixed(1)} 秒`);
+  }
+  if (Number.isInteger(run.networkCalls)) parts.push(`远程 ${run.networkCalls} 次`);
+  if (run.requestedLayers > 0 && Number.isInteger(run.reusedLayers)) {
+    parts.push(`分块图层复用 ${run.reusedLayers}/${run.requestedLayers}`);
+  } else if (run.localCacheHits) parts.push(`本地复用 ${run.localCacheHits} 块`);
+  if (run.networkCalls > 0) {
+    const known = run.promptTokens > 0 && Number.isInteger(run.cachedTokens) &&
+      run.cachedTokens >= 0 && run.cachedTokens <= run.promptTokens;
+    parts.push(known ? `输入缓存 ${(100 * run.cachedTokens / run.promptTokens).toFixed(1)}%` : "输入缓存未知");
+  }
+  if (run.cacheWriteFailures) parts.push(`缓存写入失败 ${run.cacheWriteFailures} 块`);
+  return parts.join(" · ");
+}
+
 /** Jobs are newest first. Never reapply a candidate across revisions or over its saved result. */
 export function chooseCandidate(doc, jobs) {
   const snapshot = doc.snapshot;

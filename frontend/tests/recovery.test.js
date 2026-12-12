@@ -1,9 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseCandidate, documentStatus } from "../src/annotationPresentation.js";
+import { chooseCandidate, documentStatus, executionSummary } from "../src/annotationPresentation.js";
 import { rawFromLayers } from "../src/manualDraft.js";
 
 const doc = { id: "a", currentRevisionId: "r" };
+
+test("usage separates local layer reuse, unknown provider usage and a measured zero", () => {
+  const run = { networkCalls: 1, durationMs: 1580, requestedLayers: 10, reusedLayers: 6,
+    cachedTokens: 75, promptTokens: 100 };
+  assert.equal(executionSummary(run), "1.6 秒 · 远程 1 次 · 分块图层复用 6/10 · 输入缓存 75.0%");
+  assert.match(executionSummary({ ...run, cachedTokens: null }), /输入缓存未知/);
+  assert.match(executionSummary({ ...run, cachedTokens: 0 }), /输入缓存 0.0%/);
+  assert.doesNotMatch(executionSummary({ ...run, networkCalls: 0 }), /输入缓存/);
+  assert.equal(executionSummary(null), "");
+});
 const job = { id: "j", documentId: "a", revisionId: "r", state: "partialFailure", createdAt: "2026-12-12T10:00:00Z" };
 
 test("reopen restores only the newest usable result on the same document revision", () => {

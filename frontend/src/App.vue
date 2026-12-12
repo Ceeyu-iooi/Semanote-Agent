@@ -41,6 +41,7 @@ import { createRequestId } from "./requestIdentity.js";
 import {
   resolveDisplayLayers,
   chooseCandidate,
+  executionSummary,
   sourcePositions as positions,
   visualBreaks as paragraphBreaks,
 } from "./annotationPresentation.js";
@@ -1296,6 +1297,9 @@ const failureHints = {
   incompleteSentenceLabels: "句子或分句未标全",
   invalidPos: "词性不在允许的标签中",
   invalidSentenceIndex: "句子编号与原文不符",
+  missingLayer: "模型未返回该图层，可单独补标",
+  providerRateLimited: "供应商限流，已暂停后续请求",
+  providerAuthentication: "供应商认证未通过，请先核对配置",
   tokenMismatch: "分词与原文不一致",
 };
 const failedLayers = computed(() => Object.entries(candidate.value?.response?.layers || {})
@@ -1316,12 +1320,11 @@ const settledLayers = computed(
       ["success", "failed"].includes(visibleLayers.value[task]?.status),
     ).length,
 );
-const chunkProgress = computed(() => {
-  const p = candidate.value?.progress,
-    execution = candidate.value?.response?.execution;
-  if (p?.totalChunks)
-    return Math.min(100, ((p.completedChunks || 0) / p.totalChunks) * 100);
-  return execution?.chunks ? 100 : 0;
+const executionNote = computed(() => {
+  const job = candidate.value;
+  if (!processing.value) return executionSummary(job?.response?.execution);
+  const p = job?.progress;
+  return p?.totalChunks ? `已处理 ${p.completedChunks || 0}/${p.totalChunks} 块 · 远程 ${p.networkCalls || 0} 次 · 本地复用 ${p.localCacheHits || 0} 块` : "";
 });
 const totalLayers = computed(
   () => effectiveTasks.value.length || Object.keys(taskNames).length,
@@ -1796,6 +1799,7 @@ function canExport() {
                     }"
                   ></div>
                 </div>
+                <p v-if="executionNote" class="caption muted mt-2 mb-0">{{ executionNote }}</p>
                 <button class="text-action caption" @click="returnCurrent">
                   {{ current.snapshot ? '返回当前保存版本' : '仅查看原文' }}
                 </button>
