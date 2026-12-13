@@ -200,11 +200,11 @@ public class WorkspaceService {
     }
     private static void conflict() { throw new ApiFailure(409, "versionConflict", "内容已在其他页面改变；请重新载入并合并本地修改。"); }
 
-    /** Pinned metadata stays visible independently of recent-page membership. */
+    /** Pins outside the recent page need the current revision to match jobs without loading the text. */
     public List<Map<String, Object>> pinned(List<String> ids) {
         if (ids.isEmpty() || ids.size() > 16) throw new ApiFailure(400, "invalidPins", "最多显示 16 份置顶文本。");
         String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
-        return repository.jdbc().queryForList("SELECT d.id,d.title,d.rowVersion,d.currentSnapshotId,d.updatedAt "
+        return repository.jdbc().queryForList("SELECT d.id,d.title,d.rowVersion,d.currentRevisionId,d.currentSnapshotId,d.updatedAt "
                 + "FROM textDocument d WHERE d.archived=0 AND " + scope()
                 + " AND d.id IN (" + placeholders + ")", ids.toArray());
     }

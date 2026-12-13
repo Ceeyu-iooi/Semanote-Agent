@@ -1,3 +1,5 @@
+import { stateNames, taskNames } from "./api.js";
+
 /** Local reuse counts chunk/layer pairs. Provider caching counts only input tokens. */
 export function executionSummary(run) {
   if (!run) return "";
@@ -23,6 +25,47 @@ export function executionSummary(run) {
   return parts.join(" · ");
 }
 
+/** POS depends on segmentation even when a job has no final response yet. */
+export function effectiveAnnotationTasks(job) {
+  const tasks = job?.response?.effectiveTasks?.length
+    ? job.response.effectiveTasks : job?.request?.tasks || [];
+  return [...new Set([...tasks, ...(tasks.includes("pos") ? ["segmentation"] : [])])];
+}
+
+/** A retry keeps completed layers and uses the original provider's current configuration. */
+export function annotationRetryPlan(job, providers = []) {
+  if (!job) return null;
+  const tasks = effectiveAnnotationTasks(job);
+  const status = task => job.response?.layers?.[task]?.status;
+  const complete = tasks.length && tasks.every(task => ["success", "failed"].includes(status(task)));
+  const retained = complete ? tasks.filter(task => status(task) === "success") : [];
+  const pending = tasks.filter(task => !retained.includes(task));
+  const localOnly = pending.length === 1 && pending[0] === "paragraphs";
+  const names = keys => keys.map(task => taskNames[task] || task).join("、");
+  const details = [];
+  if (!complete) {
+    details.push(`没有完整回执，重新处理：${names(pending) || "原任务所选图层"}。`);
+    if (!localOnly) details.push("可能重复计费。");
+  } else {
+    if (retained.length) details.push(`保留：${names(retained)}。`);
+    if (pending.length) details.push(`重试：${names(pending)}。`);
+  }
+  const provider = providers.find(item => item.id === job.provider)?.name || job.provider;
+  return {
+    summary: `上次${stateNames[job.state] || "未完成"}。${details.join("")}`,
+    destination: localOnly
+      ? "本次只在本地处理分段，不调用远程模型。"
+      : `如需远程调用，文本将发送至原任务供应商「${provider || "名称未知"}」，使用其当前配置。`,
+  };
+}
+
+/** Ignore both success and failure from a preview that no longer owns the workspace. */
+export function sameHistoryView(owner, current) {
+  return Boolean(owner && current && owner.documentId === current.documentId &&
+    owner.documentSequence === current.documentSequence && owner.historySequence === current.historySequence &&
+    owner.editSession === current.editSession && owner.editorSession === current.editorSession);
+}
+
 /** Jobs are newest first. Never reapply a candidate across revisions or over its saved result. */
 export function chooseCandidate(doc, jobs, preferredId = null) {
   const snapshot = doc.snapshot;
@@ -45,6 +88,19 @@ export function documentStatus(doc, jobs) {
   const job = chooseCandidate(doc, jobs);
   if (!job) return "待标注";
   return ["queued", "running"].includes(job.state) ? "标注中" : "候选待保存";
+}
+
+/** A missing layer can be pending only while its automatic job is still active. */
+export function extractionLayerState(layer, requested, jobState) {
+  if (layer?.status === "success")
+    return { status: "success", description: `${layer.result?.items?.length ?? 0} 项` };
+  if (layer?.status === "failed")
+    return { status: "failed", description: "该层未通过校验，可查看详情后重试。" };
+  if (!requested || !jobState)
+    return { status: "notRequested", description: "尚未选择此层" };
+  if (jobState === "queued" || jobState === "running")
+    return { status: "waiting", description: "等待真实结果" };
+  return { status: "unavailable", description: `任务${stateNames[jobState] || "已结束"}，未收到该层结果。` };
 }
 
 /** A pending candidate owns its view; saved layers cannot masquerade as new inference progress. */

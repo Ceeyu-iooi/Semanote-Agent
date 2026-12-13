@@ -129,3 +129,42 @@ test("事件中的完整时间和已知地名按实际位置回填，不改变�
   });
   assert.deepEqual(r.layers.ner.result.items.map(x => x.itemText), ["西安", "十点", "西安", "云海书店"]);
 });
+
+test("机构候选在复合后缀处保留全名，并使用 Unicode 码点区间", () => {
+  const text = "📚青岚理工大学出版社发售新书。青岚理工大学出版社举办展览。随后在秋河公司分公司会面。";
+  const chars = Array.from(text);
+  const names = organizationHints(text).map(({ start, end }) => [start, chars.slice(start, end).join("")]);
+  assert.deepEqual(names, [
+    [1, "青岚理工大学出版社"], [15, "青岚理工大学出版社"], [32, "秋河公司分公司"],
+  ]);
+});
+
+test("跨层补回复合全名，不把后续普通名词接到学校名上", async () => {
+  const text = "青岚理工大学出版社办展。青岚理工大学出版社签约。松沼大学参观图书馆。";
+  const result = await check(text, ["ner", "events"], {
+    ner: [["松沼大学", "ORG", 2, 0]],
+    events: [[1, "签约", { subject: ["青岚理工大学出版社"] }]],
+  });
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.layers.ner.result.items.map(item => item.itemText), [
+    "青岚理工大学出版社", "青岚理工大学出版社", "松沼大学",
+  ]);
+});
+
+test("句首介词、动作、引号和带修饰符的图标只作为边界，不吞进机构名", () => {
+  for (const prefix of ["在", "从", "由", "与", "访问", "她出席", "张三加入", "“", "🏷️", "👍🏿", "👩🏽‍🎓"]) {
+    const name = "𠮷星大学附属医院";
+    const start = Array.from(prefix).length;
+    assert.deepEqual(organizationHints(prefix + name + "签约。"), [
+      { start, end: start + Array.from(name).length, label: "ORGANIZATION" },
+    ], prefix);
+  }
+});
+
+test("同名机构已有冲突标签时不自动扩散到无证据位置", async () => {
+  const result = await check("青岚大学签约。青岚大学是地名。青岚大学再见。", ["ner"], {
+    ner: [["青岚大学", "ORG", 0, 0], ["青岚大学", "LOCATION", 1, 0]],
+  });
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.layers.ner.result.items.map(x => x.label), ["ORGANIZATION", "LOCATION"]);
+});

@@ -28,7 +28,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
-import { buildMentions, expandRole, usesMentions } from "./hybrid.js";
+import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
 /** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
@@ -147,6 +147,32 @@ function groundRelation(item, text, sentences, hints) {
     if (matches.length === 1) return { ...entry, ...matches[0] };
   }
   return entry;
+}
+// Apply the same checks to automatic candidates and cached rows. Literal
+// roles cannot select multiple occurrences; explicit spans remain authoritative.
+// Compare only grounded evidence, not the provider's choice of ID vs. quote.
+function convertAutomatic(task, raw, text, tokens) {
+  const items = convertItems(task, raw, text, tokens);
+  if (task !== "relations" && task !== "events") return { items, raw };
+  const seen = new Set(), kept = [];
+  const roleSpans = (role, source) => {
+    requireValue(typeof source !== "string" || role.spans.length === 1, "ambiguousRole");
+    return role.spans;
+  };
+  const unique = items.filter((item, index) => {
+    const row = raw[index];
+    const roles = task === "relations"
+      ? [roleSpans(item.subject, row.subject), roleSpans(item.object, row.object)]
+      : Object.keys(item.roles).sort().map(name => [
+          name, item.roles[name].map((role, i) => roleSpans(role, row.roles[name][i])),
+        ]);
+    const key = JSON.stringify([item.spans, item.label, roles]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    kept.push(row);
+    return true;
+  });
+  return { items: unique, raw: kept };
 }
 /** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
 export const paragraphSoftLimit = 800;
@@ -437,6 +463,15 @@ export async function annotate(
     retained = layers.segmentation.result?.items,
     groups = remoteTasks.length ? planChunks(chunks(request.text, chunkLimit, retained), retained, useCache) : [],
     totalChunks = groups.reduce((sum, group) => sum + group.starts.length, 0);
+  // planChunks already groups by text AND retained tokens. If the same
+  // text has another tokenization, do not let it replace the first POS cache.
+  if (useCache && retained && remoteTasks.includes("pos")) {
+    const seenText = new Set();
+    for (const group of groups) {
+      if (seenText.has(group.text)) group.alternatePos = true;
+      seenText.add(group.text);
+    }
+  }
   counters.uniqueChunks = groups.length;
   if (localNlp && remoteTasks.some(usesMentions)) {
     counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
@@ -453,24 +488,41 @@ export async function annotate(
     totalChunks,
   });
   let blockedProvider = null;
-  const completed = await mapBounded(groups, concurrency, async chunk => {
-    const failures = {};
+  const batches = await mapBounded(groups, concurrency, async chunk => {
     const sentences = remoteTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task))
       ? sourceSentences(chunk.text) : [];
-    const hints = remoteTasks.some(usesMentions) ? buildMentions(chunk, sentences, localNlp) : [];
-    // Only the canonical key is ever written. Legacy identities are read-only.
+    const contexts = remoteTasks.some(usesMentions)
+      ? mentionGroups(chunk, sentences, localNlp) : [{ ...chunk, hints: [] }];
+    counters.uniqueChunks += contexts.length - 1;
+    const variants = useCache ? cacheVariants(config) : [];
     const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
-      cacheVariants(config).map(variant =>
+      variants.map(variant =>
         resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + ".json"))
     ) : [];
-    const cachePath = cachePaths[0];
-    const release = useCache ? await lockCache(cachePath, (config.timeoutSeconds + 30) * 1000) : null;
-    try {
-      return await processGroup(chunk, cachePaths, failures, sentences, hints);
-    } finally {
-      await release?.();
+    const posKey = chunk.alternatePos
+      ? hash(JSON.stringify(["retained-pos-v1", cacheIdentity(variants[0], chunk.text), chunk.previousTokens]))
+      : null;
+    if (posKey) cachePaths.unshift(resolve(runtimeRoot, "annotation-cache", posKey + ".json"));
+    // Additional dictionaries use their own key under the same tokenization.
+    // Independent layers can still fall back to the ordinary and legacy keys.
+    const results = [];
+    for (const context of contexts) {
+      let paths = cachePaths;
+      if (useCache && results.length) {
+        const key = hash(JSON.stringify(["mention-context-v1", posKey ?? cacheIdentity(variants[0], chunk.text),
+          localNlp.engine, context.hints]));
+        paths = [resolve(runtimeRoot, "annotation-cache", key + ".json"), ...cachePaths];
+      }
+      const release = useCache ? await lockCache(paths[0], (config.timeoutSeconds + 30) * 1000) : null;
+      try {
+        results.push(await processGroup(context, paths, {}, sentences, context.hints));
+      } finally {
+        await release?.();
+      }
     }
+    return results;
   });
+  const completed = batches.flat();
 
   async function processGroup(chunk, cachePaths, failures, sentences, hints) {
     const cachePath = cachePaths[0];
@@ -497,6 +549,9 @@ export async function annotate(
       for (const task of taskTypes.filter(usesMentions)) delete stored[task];
       stored.mentionKey = mentionKey;
     }
+    // Old normalized rows lose the distinction between literal offsets and
+    // IDs. Only a non-first occurrence in the same sentence could have moved.
+    const pinnedWords = new Set(hints.filter(h => h.row[3] > 0).map(h => h.row[0]));
     const valid = {},
       missing = [];
     const { previousTokens } = chunk;
@@ -505,6 +560,8 @@ export async function annotate(
         const entry = await readEntry(path);
         if (!Array.isArray(entry[task])) continue;
         if (usesMentions(task) && entry.mentionKey !== mentionKey) continue;
+        if (task === "ner" && pinnedWords.size && entry.nerPinned !== 1 &&
+            entry.ner.some(row => pinnedWords.has(row?.itemText))) continue;
         try {
           let tokens = [];
           if (task === "pos") {
@@ -512,7 +569,7 @@ export async function annotate(
             const expected = previousTokens ?? valid.segmentation?.map(item => item.itemText);
             if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
           }
-          const items = convertItems(task, entry[task], chunk.text, tokens);
+          const { items, raw } = convertAutomatic(task, entry[task], chunk.text, tokens);
           validateCoverage(task, items, chunk.text);
           valid[task] = items;
           // Promote only revalidated data. Never combine stale POS with other words.
@@ -528,7 +585,7 @@ export async function annotate(
               }
             }
           }
-          stored[task] = entry[task];
+          stored[task] = raw;
           if (task === "pos") stored.segmentation = entry.segmentation;
           break;
         } catch { /* Revalidate the next exact source variant before a remote call. */ }
@@ -588,8 +645,20 @@ export async function annotate(
         if (modelTasks.includes("segmentation") || modelTasks.includes("pos")) {
           try {
             const labels = reply.payload.posLabels;
+            if (retainedTokens?.length && reply.payload.segmentation !== undefined)
+              requireValue(isDeepStrictEqual(reply.payload.segmentation, retainedTokens), "retainedSegmentationMismatch");
             if (retainedTokens?.length && Array.isArray(labels)) {
               requireValue(labels.length === retainedTokens.length, "posCountMismatch");
+              // A matching count alone does not prove the same word boundaries.
+              // Check any echoed words and tags before replacing them with the fixed words.
+              const echoed = reply.payload.tokens;
+              if (echoed !== undefined) {
+                requireValue(Array.isArray(echoed) && echoed.length === retainedTokens.length &&
+                  echoed.every((pair, i) => Array.isArray(pair) && pair[0] === retainedTokens[i]),
+                  "retainedSegmentationMismatch");
+                requireValue(echoed.every(([word, label], i) =>
+                  label === undefined || normalizePos(word, label) === normalizePos(word, labels[i])), "invalidPos");
+              }
               reply.payload.tokens = retainedTokens.map((word, index) => [word, labels[index]]);
             } else {
               const separateWords = reply.payload.segmentation;
@@ -619,6 +688,11 @@ export async function annotate(
         for (const task of modelTasks.sort(
           (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
         )) {
+          // A preprocessing failure must not turn into an empty POS cache hit.
+          if (failures[task]) {
+            if (missing.includes(task)) delete stored[task];
+            continue;
+          }
           try {
             let raw;
             if (task === "ner") {
@@ -657,14 +731,14 @@ export async function annotate(
                 return true;
               });
             }
-            const items = convertItems(task, raw, chunk.text, chunkTokens);
+            const { items, raw: validated } = convertAutomatic(task, raw, chunk.text, chunkTokens);
             if (task === "segmentation") {
               chunkTokens = items;
               stored.segmentation = raw;
             }
             validateCoverage(task, items, chunk.text);
             valid[task] = items;
-            stored[task] = raw;
+            stored[task] = validated;
           } catch (error) {
             failures[task] = error.code || "invalidAnnotation";
             if (missing.includes(task)) delete stored[task];
@@ -690,6 +764,7 @@ export async function annotate(
         if (!reply) accountUsage(error.log);
       }
     }
+    if (valid.ner && pinnedWords.size) stored.nerPinned = 1;
     if (useCache && (promote || reply)) {
       try { await atomicJson(cachePath, stored); }
       catch { counters.cacheWriteFailures = (counters.cacheWriteFailures || 0) + 1; }
