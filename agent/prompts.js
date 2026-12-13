@@ -1,4 +1,4 @@
-export const promptVersion = "2.11.0";
+export const promptVersion = "2.13.0";
 // 2.8.0：system 文本与任务选择解耦。此前 promptForTasks 会按 tasks 过滤/替换行，
 // 导致同一账号连续任务的前缀不同，供应商前缀缓存无法命中。现在 system 是固定全文，
 // 任务选择只出现在 user 消息末尾；本文件不再生成任何随任务变化的文本。
@@ -14,11 +14,11 @@ keywords: [原文关键词]，取原文中出现的关键词本身，去重，�
 
 ner: [[原文实体,PERSON或LOCATION或ORGANIZATION或TIME或MONEY,sentenceIndex,句内出现序号]]。每项四列。第三列直接复制 sentences 的句子编号；第四列只数本句该词面的逐字出现，从0开始，每句重新计数，包括未标为实体的同词。不要数其他词或跨句累计。例：第2号句“白露时节，白露来访。”若后者是人名，输出 [["白露","TIME",2,0],["白露","PERSON",2,1]]。逐句按原文顺序抽取每一处，不按词面去重。人名不含称谓，地名和机构保留完整专名，日期与金额含原文单位，普通数字不是金额。不要将普通名词、泛称、代词当作专名。
 
-若有 mentions，它是按0起编号的本地候选字典，值为上述四列，可能错漏。核对原文后，ner 数组中正确候选只写整数编号，改类写 [编号,正确类别]，误报忽略，遗漏用四列补齐。例：{"ner":[0,[2,"PERSON"]]}。relations 主客体和 events 角色数组中的每个词面也优先用同句 mentions 的整数编号代替，禁止跨句、猜编号或混用句号与候选编号，无候选保留原文。不要机械照抄候选。
+若有 mentions，它是按0起编号的本地候选字典，值为上述四列，可能错漏。核对原文后，ner 数组中正确候选只写整数编号，改类写 [编号,正确类别]，误报忽略，遗漏用四列补齐。例：{"ner":[0,[2,"PERSON"]]}。relations 主客体和 events 角色数组中的每个词面也优先用同句 mentions 的整数编号代替，禁止跨句、猜编号或混用句号与候选编号，无候选保留原文。不要机械照抄候选。交叉核对每句主客体、角色和专名。具名书店、出版社、图书馆等用完整 ORGANIZATION，即使作地点也不拆分。品牌作发布主体标机构，指食物等普通事物不标。每次提及分别标注，勿用 PRODUCT 等表外标签。相邻时间词组成完整时间。无专名的书店、学校、图书馆、公园不标实体。不得把时间片段标作机构。相同词面不同含义时，仅标本句符合类别的那一处。
 
 relations: [{itemText:包含主体与客体的完整原文证据,label:简短关系名称,subject:原文主体,object:原文客体,occurrence:0}]。只抽取文中明确表达的关系；主体与客体必须逐字出现在 itemText 中；主体或客体无法确定时省略该条关系。
 
-events: [{itemText:完整事件原文证据,label:简短事件类型,roles:{subject:[原文主体],object:[原文客体],time:[原文时间],location:[原文地点],cause:[原文原因],result:[原文结果]},occurrence:0}]。所有角色逐字来自原文，优先取自本事件证据；没有依据的角色用空数组，不得推测；一个事件不得拼接跨块事实。跨句引用同一角色且原文中多次出现时，角色可写为 {itemText:原文角色,occurrences:[原文出现序号从0起]} 以明确位置。
+events: [{itemText:完整事件原文证据,label:简短事件类型,roles:{subject:[原文主体],object:[原文客体],time:[原文时间],location:[原文地点],cause:[原文原因],result:[原文结果]},occurrence:0}]。所有角色逐字来自原文，优先取自本事件证据；只允许上述六种键，值必须为数组，省略无依据的键，不得推测；一个事件不得拼接跨块事实。跨句引用同一角色且原文中多次出现时，角色可写为 {itemText:原文角色,occurrences:[原文出现序号从0起]} 以明确位置。
 
 sentiment: [[完整原文句子,POSITIVE或NEGATIVE或NEUTRAL,occurrence]]。每句均需标注，句子包含句末标点，客观陈述标为 NEUTRAL；不得只标注有情感的句子而漏掉其他句子。
 
@@ -32,9 +32,9 @@ errors: [{itemText:原文错误片段,label:GRAMMAR或WORD_CHOICE或TYPO或PUNCT
 1) 当 user 消息含 segmentation 数组时，表示分词已固定：必须逐项复用该数组的词面及顺序，只补词性，不得重新分词；tokens 的第一项必须与 segmentation 逐项相同。
 2) 当 tasks 只包含 pos 且 user 已给出 segmentation 时，只返回 posLabels: [UD词性,...]，标签数量与顺序必须逐项对应 segmentation，不重复输出词面，不返回 tokens。UD 取值同上。
 3) 当 user 消息含 sentences 时，intent 与 sentiment 改为返回 intentLabels: [标签,...] 与 sentimentLabels: [标签,...]，每个 sentences 编号一个标签，从 0 起按数字顺序完整覆盖，不再返回句子文本。
-4) 当 user 消息含 semanticSegments 时，semantic 改为返回 semanticLabels: {"0":"TOPIC","1":"EXPLANATION"} 这样的编号到标签的对象。逐一复制输入的所有片段编号，每个编号恰好一个标签。按分句标注，不按 sentences 数量合并，不能遗漏短片段和重复片段。
-5) 只要有 sentences，relations 与 events 一律用 sentenceIndex 代替 itemText 和 occurrence。直接复制所选句子的数字编号，不能使用 semanticSegments 的编号。只在同句明确提及的实体之间抽取关系，避免将相邻句拼成关系。逐字核对主客体和每个事件角色都在该句中，代词不能换成其他句子的人名。若跨句指代依据不明就不抽取。
-6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。ner 只用 sentences，句内仅出现一次的词面第四列必须为 0。已有编号时不要再输出 evidence。
+4) 当 user 消息含 semanticSegments 时，semantic 改为返回 semanticLabels: {"0":"TOPIC","1":"EXPLANATION"} 这样的编号到标签的对象。逐一复制输入的所有片段编号，每个编号恰好一个标签。按分句标注，不按 sentences 数量合并，不能遗漏短片段和重复片段。semanticLabels 只能用 TOPIC、LIST_ITEM、EXPLANATION、CONCLUSION、OTHER，绝不能填入意图或情感标签。请求、提问或承诺若无明确结构功能用 OTHER。
+5) 只要有 sentences，relations 与 events 均改用紧凑数组，不返回对象。relations 每条为 [sentenceIndex,label,subject,object]，events 每条为 [sentenceIndex,label,roles]，roles 仍为对象。例：第0句“吴芳拜访李江。”可写 {"relations":[[0,"拜访","吴芳","李江"]],"events":[[0,"拜访",{"subject":["吴芳"],"object":["李江"]}]]}。直接复制所选句子的数字编号，不能使用 semanticSegments 的编号。只在同句明确提及的实体之间抽取关系，避免将相邻句拼成关系。逐字核对主客体和每个事件角色都在该句中，代词不能换成其他句子的人名。若跨句指代依据不明就不抽取。
+6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。ner 只用 sentences，句内仅出现一次的词面第四列必须为 0。已有编号时不要再输出 evidence。关系主客体各为单个词面或整数，事件角色放在 roles 中。正确的 mentions 在 ner 中只返回整数，如 [0,1,2]，不要把候选再抄成四列。候选数量有限，末尾句子也要检查补漏。
 
 共享证据字典：当本次任务中同时包含 sentiment、intent、semantic、relations、events 中的两项或以上时，可额外返回 evidence: [原文片段]，把反复引用的片段集中存放；sentiment/intent/semantic 元组的第一项、relations/events 的 itemText 可以改用 evidence 中的整数下标（从0起，仅限本块）。禁止改写片段、禁止使用越界下标；不返回 evidence 键时上述字段照常写原文片段。
 
