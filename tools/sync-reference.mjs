@@ -81,8 +81,8 @@ export async function syncReference() {
       "frontend/dist/frontend/src/assets/semanote-mark.svg",
     ],
     [
-      "frontend/src/assets/semanote-logo.png",
-      "frontend/dist/frontend/src/assets/semanote-logo.png",
+      "frontend/src/assets/semanote.svg",
+      "frontend/dist/frontend/src/assets/semanote.svg",
     ],
   );
   for (const name of await readdir(resolve(projectRoot, "docs/licenses")))
@@ -90,6 +90,11 @@ export async function syncReference() {
   for (const name of [
     "workspace.png",
     "insights.png",
+    "architecture.svg",
+    "server.svg",
+    "server-compact.svg",
+    "local.svg",
+    "local-compact.svg",
     "dashboard.png",
     "system-framework.svg",
     "annotation-demo.png",

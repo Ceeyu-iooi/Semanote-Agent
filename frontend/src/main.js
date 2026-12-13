@@ -23,6 +23,7 @@ import "./styles/papilot-workspace.css";
 import "./styles/papilot-refinement.css";
 import "./styles/paper.css";
 import "./styles/studio.css";
+import "./styles/team.css";
 
 try {
   const followsSystem = localStorage.getItem('semanote.themeMode') === 'system';
@@ -37,4 +38,34 @@ try {
   /* Ignore corrupt reading preferences. */
 }
 
-createApp(SessionGate).directive("reveal", reveal).mount("#app");
+import Skeleton from "./components/Skeleton.vue";
+import "./styles/insights.css";
+// Measure the selected control after layout, including font or viewport changes.
+const slide={
+  mounted(el){
+    function align(){
+      const selected=el.querySelector('[aria-current],[aria-pressed="true"]');
+      if (el.classList.contains('glass-tabs')) {
+        const tabs = Array.from(el.querySelectorAll('button'));
+        const style = getComputedStyle(el);
+        const chrome = 2 * (parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth));
+        const gap = parseFloat(style.columnGap) || 0;
+        el.style.width = Math.ceil(tabs.reduce((width, tab) => width + tab.offsetWidth, chrome + gap * (tabs.length - 1))) + 'px';
+      }
+      if(!selected)return;
+      el.style.setProperty('--sx',selected.offsetLeft+'px');
+      el.style.setProperty('--sw',selected.offsetWidth+'px');
+      el.style.setProperty('--sy',selected.offsetTop+'px');
+      el.style.setProperty('--sh',selected.offsetHeight+'px');
+    }
+    el.classList.add('slide-track');
+    el.measure=align;
+    el.sensor=new ResizeObserver(align);
+    el.sensor.observe(el);
+    el.querySelectorAll('button').forEach(node=>el.sensor.observe(node));
+    align();
+  },
+  updated(el){el.measure()},
+  unmounted(el){el.sensor.disconnect()}
+};
+createApp(SessionGate).component('Skeleton',Skeleton).directive('slide',slide).directive("reveal", reveal).mount("#app");

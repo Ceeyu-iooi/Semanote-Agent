@@ -171,6 +171,7 @@ public class WorkspaceService {
         String documentId = identity(), revisionId = identity(), timestamp = now();
         repository.jdbc().update("INSERT INTO textDocument(id,title,currentRevisionId,sourceJson,createdAt,updatedAt) VALUES (?,?,?,?,?,?)", documentId, title, revisionId, repository.json(source), timestamp, timestamp);
         repository.jdbc().update("INSERT INTO textRevision(id,documentId,revisionNumber,textBody,textHash,createdAt) VALUES (?,?,?,?,?,?)", revisionId, documentId, 1, text, fingerprint(text), timestamp);
+        recordAuthor(revisionId);
         return documentId;
     }
 
@@ -187,6 +188,7 @@ public class WorkspaceService {
             int changed = repository.jdbc().update("UPDATE textDocument SET title=?, currentRevisionId=?, currentSnapshotId=?, rowVersion=rowVersion+1, updatedAt=? WHERE id=? AND rowVersion=? AND archived=FALSE", documentTitle, revisionId, textChanged ? null : current.get("currentSnapshotId"), now(), documentId, rowVersion);
             if (changed != 1) conflict();
             if (textChanged) repository.jdbc().update("INSERT INTO textRevision(id,documentId,revisionNumber,textBody,textHash,createdAt) VALUES (?,?,?,?,?,?)", revisionId, documentId, currentRevision.path("revisionNumber").asInt() + 1, text, fingerprint(text), now());
+            if (textChanged) recordAuthor(revisionId);
         });
         invalidateCaches();
         return document(documentId);
@@ -297,6 +299,9 @@ public class WorkspaceService {
                 }
                 repository.jdbc().batchUpdate("INSERT INTO textDocument(id,title,currentRevisionId,sourceJson,createdAt,updatedAt) VALUES (?,?,?,?,?,?)", documents);
                 repository.jdbc().batchUpdate("INSERT INTO textRevision(id,documentId,revisionNumber,textBody,textHash,createdAt) VALUES (?,?,?,?,?,?)", revisions);
+                String username = author();
+                repository.jdbc().batchUpdate("INSERT INTO versionAuthor VALUES (?,?)",
+                        revisions.stream().map(row -> new Object[]{row[0], username}).toList());
                 progress.accept(ids.size(), selected.size());
             }
             return ids;
@@ -308,10 +313,19 @@ public class WorkspaceService {
         return summary;
     }
 
+    private String author() {
+        var user = collaboration == null ? null : collaboration.current();
+        return user == null ? "系统" : user.get("username").toString();
+    }
+
+    private void recordAuthor(String versionId) {
+        repository.jdbc().update("INSERT INTO versionAuthor VALUES (?,?)", versionId, author());
+    }
+
     public Map<String, Object> history(String documentId) {
         repository.one("SELECT id FROM textDocument WHERE id=?", documentId);
-        return Map.of("revisions", repository.jdbc().queryForList("SELECT * FROM textRevision WHERE documentId=? ORDER BY revisionNumber DESC", documentId),
-                "snapshots", repository.jdbc().queryForList("SELECT id,revisionId,producerKind,baseSnapshotId,jobId,createdAt FROM annotationSnapshot WHERE documentId=? ORDER BY createdAt DESC,id", documentId));
+        return Map.of("revisions", repository.jdbc().queryForList("SELECT r.*,a.username FROM textRevision r LEFT JOIN versionAuthor a ON a.versionId=r.id WHERE documentId=? ORDER BY revisionNumber DESC", documentId),
+                "snapshots", repository.jdbc().queryForList("SELECT id,revisionId,producerKind,baseSnapshotId,jobId,createdAt,a.username FROM annotationSnapshot s LEFT JOIN versionAuthor a ON a.versionId=s.id WHERE documentId=? ORDER BY createdAt DESC,id", documentId));
     }
 
     public Map<String, Object> saveSnapshot(String documentId, JsonNode body) {
@@ -355,6 +369,7 @@ public class WorkspaceService {
             int changed = repository.jdbc().update("UPDATE textDocument SET currentSnapshotId=?,rowVersion=rowVersion+1,updatedAt=? WHERE id=? AND rowVersion=? AND currentRevisionId=? AND archived=FALSE", snapshotId, now(), documentId, rowVersion, revisionId);
             if (changed != 1) conflict();
             repository.jdbc().update("INSERT INTO annotationSnapshot(id,documentId,revisionId,producerKind,baseSnapshotId,jobId,layersJson,createdAt) VALUES (?,?,?,?,?,?,?,?)", snapshotId, documentId, revisionId, finalKind, finalBaseId, finalJobId, repository.json(layers), now());
+            recordAuthor(snapshotId);
             // Same transaction: derived statistics counters never disagree with layersJson.
             metrics.record(snapshotId, documentId, revisionId, layers);
         });

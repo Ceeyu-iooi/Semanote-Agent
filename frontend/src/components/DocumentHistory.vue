@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from "vue";
 import { request } from "../api.js";
-const props = defineProps({ documentId: String });
+const props = defineProps({ documentId: String, externalPreview: Boolean });
 const emit = defineEmits(["revision", "snapshot"]);
 const data = ref(null),
   busy = ref(false),
@@ -58,6 +58,7 @@ async function choose(entry) {
     return;
   }
   emit("snapshot", entry.id);
+  if (props.externalPreview) return;
   previewBusy.value = true;
   try {
     const result = await request(
@@ -120,7 +121,7 @@ const diff = computed(() => {
           @click="choose(entry)"
         >
           <strong>{{ entry.label }}</strong
-          ><code>{{ entry.id }}</code
+          ><span>{{ entry.username || "作者未记录" }}</span
           ><time>{{
             entry.createdAt
               ? new Date(entry.createdAt).toLocaleString("zh-CN")
@@ -142,6 +143,5 @@ const diff = computed(() => {
       <h3>快照对应的原文</h3>
       <pre>{{ snapshot.revision?.textBody }}</pre>
     </div>
-    <p class="caption muted">按真实修订与快照时间呈现；这些记录不是 Git 提交</p>
   </section>
 </template>

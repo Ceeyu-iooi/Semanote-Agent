@@ -19,7 +19,7 @@ async function load() {
     if ((result.snapshot?.id ?? null) !== (props.snapshotId ?? null))
       throw new Error("快照已变化，请刷新列表。");
     data.value = result;
-    emit("loaded", result.snapshot);
+    emit("loaded", result.snapshot ? {...result.snapshot, revision: result.revision} : null);
   } catch (failure) {
     if (current === sequence) error.value = failure.message;
   } finally {
@@ -40,7 +40,7 @@ const rows = computed(() =>
 </script>
 <template>
   <section>
-    <p v-if="busy" role="status">正在读取保存快照…</p>
+    <Skeleton v-if="busy"/>
     <p v-else-if="error" role="alert">
       {{ error }} <button class="text-action" @click="load">重试</button>
     </p>
@@ -53,7 +53,7 @@ const rows = computed(() =>
         title="当前文本的保存标注"
       />
       <p class="caption muted">
-        当前修订的已保存快照 · {{ data.snapshot.id }}
+        当前修订的已保存快照
       </p></template
     >
     <p v-else class="muted">保存标注快照后，这里会呈现该文本的统计图表</p>

@@ -27,6 +27,7 @@ export function dailyUsageRows(series, metric, range, now = new Date()) {
           : null
         : metric === "calls"
           ? (row.remoteCalls ?? null)
+          : row.knownTokens != null ? row.knownTokens
           : row.promptTokens != null && row.completionTokens != null
             ? row.promptTokens + row.completionTokens
             : null;

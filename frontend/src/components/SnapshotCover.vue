@@ -1,24 +1,19 @@
 <script setup>
-import { computed } from "vue";
-import { taskNames } from "../api.js";
-const props = defineProps({row: Object, snapshot: Object});
-// Preview real code-point ranges from the saved revision. Never project draft annotations.
-const marks = computed(() => {
-  if (!props.snapshot || props.snapshot.id !== props.row.currentSnapshotId) return [];
-  return Object.entries(props.snapshot.layers || {}).flatMap(([key, layer], index) =>
-    layer.status !== "success" ? [] : (layer.result?.items || []).flatMap(item =>
-      (item.spans || []).filter(span => span.start < 90).map(span => ({
-        ...span, label: taskNames[key], index,
-      }))));
-});
-const letters = computed(() => Array.from(props.row.preview || "").map((text, i) => ({
-  text, mark: marks.value.findLast(m => m.start <= i && i < m.end),
-})));
+import {computed} from "vue";
+import AnnotationCanvas from "./AnnotationCanvas.vue";
+const props = defineProps({row:Object, snapshot:Object});
+const saved = computed(() => props.snapshot?.id === props.row.currentSnapshotId ? props.snapshot : null);
+const excerpt = computed(() => Array.from(saved.value?.revision?.textBody || props.row.preview || "").slice(0,420).join(""));
+const length = computed(() => Array.from(excerpt.value).length);
+const items = computed(() => ["keywords","pos","ner"].flatMap(task =>
+  (saved.value?.layers?.[task]?.result?.items || []).flatMap(item => {
+    const spans = (item.spans || []).filter(span => span.end <= length.value);
+    return spans.length ? [{...item,task,spans}] : [];
+  })));
 </script>
 <template>
-  <div class="snapshot-cover" :aria-label="row.currentSnapshotId ? '标注快照缩略图' : '原文缩略图'" role="img">
-    <div aria-hidden="true"><span v-for="(letter, i) in letters" :key="i"
-      :style="letter.mark ? {backgroundColor: 'hsl(' + (164 + letter.mark.index * 47) + ' 78% 83%)'} : {}">{{ letter.text }}</span></div>
+  <div class="snapshot-cover" :aria-label="saved ? '标注快照缩略图' : '原文缩略图'" role="img">
+    <div inert><AnnotationCanvas :text="excerpt" :items="items"/></div>
     <small>{{ row.textLength?.toLocaleString() }} 字符</small>
   </div>
 </template>

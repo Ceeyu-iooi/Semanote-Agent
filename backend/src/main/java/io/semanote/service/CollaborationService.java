@@ -34,12 +34,30 @@ public class CollaborationService {
         this.enabled=enabled; this.bootstrapPassword=bootstrapPassword;
     }
     @PostConstruct public void bootstrap() {
-        if (!enabled) return;
+        if (!enabled) { avatar("local"); return; }
         if (repository.jdbc().queryForObject("SELECT COUNT(*) FROM workspaceUser", Long.class)==0) {
             validatePassword(bootstrapPassword);
             repository.jdbc().update("INSERT INTO workspaceUser(id,username,passwordHash,role,createdAt) VALUES (?,?,?,?,?)",
                     WorkspaceService.identity(), "admin", passwordHash(bootstrapPassword), "admin", WorkspaceService.now());
         }
+        repository.jdbc().update("UPDATE workspaceUser SET role='member' WHERE role IN ('annotator','reviewer')");
+        repository.jdbc().update("INSERT IGNORE INTO workspaceAvatar SELECT id,FLOOR(RAND()*8) FROM workspaceUser");
+    }
+    private int avatar(String id) {
+        repository.jdbc().update("INSERT IGNORE INTO workspaceAvatar VALUES (?,?)",id,random.nextInt(8));
+        return repository.jdbc().queryForObject("SELECT avatar FROM workspaceAvatar WHERE userId=?",Integer.class,id);
+    }
+    public Object profile() {
+        var user = new java.util.LinkedHashMap<>(current());
+        user.put("avatar",avatar(user.get("id").toString()));
+        return user;
+    }
+    public Object changeAvatar(JsonNode body) {
+        var value = body.path("avatar");
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt()<0 || value.asInt()>7)
+            throw new ApiFailure(400,"invalidAvatar","请选择素材库中的头像。");
+        repository.jdbc().update("REPLACE INTO workspaceAvatar(userId,avatar) VALUES (?,?)",current().get("id"),value.asInt());
+        return profile();
     }
     public Map<String,Object> current() {
         if (!enabled) return Map.of("id","local","username","本机工作区","role","admin","authEnabled",false);
@@ -77,14 +95,14 @@ public class CollaborationService {
     public void logout(HttpServletRequest request) {
         if(request.getCookies()!=null) for(var cookie:request.getCookies()) if("semanote_session".equals(cookie.getName())) repository.jdbc().update("DELETE FROM workspaceSession WHERE tokenHash=?",digest(cookie.getValue()));
     }
-    public List<Map<String,Object>> users() { requireAdmin(); return repository.jdbc().queryForList("SELECT id,username,role,active,createdAt FROM workspaceUser ORDER BY username"); }
+    public List<Map<String,Object>> users() { requireAdmin(); return repository.jdbc().queryForList("SELECT id,username,role,active,createdAt,avatar FROM workspaceUser LEFT JOIN workspaceAvatar ON userId=id WHERE active=TRUE ORDER BY username"); }
     public Object createUser(JsonNode body) {
         requireAdmin(); String username=body.path("username").asText(""); String password=body.path("password").asText(""); String role=body.path("role").asText("");
-        if(!username.matches("[A-Za-z0-9_.-]{3,64}") || !Set.of("admin","annotator","reviewer").contains(role)) throw new ApiFailure(400,"invalidUser","账号需为 3–64 位英文、数字或 ._-，请选择有效角色。");
+        if(!username.matches("[A-Za-z0-9_.-]{3,64}") || !Set.of("admin","member").contains(role)) throw new ApiFailure(400,"invalidUser","账号需为 3–64 位英文、数字或 ._-，请选择有效角色。");
         validatePassword(password); String id=WorkspaceService.identity();
         try { repository.jdbc().update("INSERT INTO workspaceUser(id,username,passwordHash,role,createdAt) VALUES (?,?,?,?,?)",id,username,passwordHash(password),role,WorkspaceService.now()); }
         catch(org.springframework.dao.DuplicateKeyException exception) { throw new ApiFailure(409,"duplicateUser","该账号已存在。"); }
-        return Map.of("id",id,"username",username,"role",role);
+        return Map.of("id",id,"username",username,"role",role,"avatar",avatar(id));
     }
     /** Every authenticated member can use the shared workspace. Dispatch stays admin-only. */
     public String scope(String alias) { current(); return "1=1"; }
@@ -99,12 +117,59 @@ public class CollaborationService {
     public Object assignments() {
         return repository.jdbc().queryForList("SELECT a.*,d.title,u.username AS assigneeName,r.username AS reviewerName FROM annotationAssignment a JOIN textDocument d ON d.id=a.documentId JOIN workspaceUser u ON u.id=a.assigneeId JOIN workspaceUser r ON r.id=a.reviewerId WHERE "+scope("d")+" ORDER BY a.updatedAt DESC");
     }
+    public Object team() {
+        current();
+        return repository.jdbc().queryForList("SELECT id,username,avatar FROM workspaceUser LEFT JOIN workspaceAvatar ON userId=id WHERE active=TRUE ORDER BY username");
+    }
+    // Serialize account changes. Deactivation preserves task and audit references.
+    public Object updateUser(String id,JsonNode body) {
+        requireAdmin();
+        String actor=current().get("id").toString();
+        if(actor.equals(id)) throw new ApiFailure(409,"selfChange","请其他管理员修改当前账号。");
+        return transaction.execute(status -> {
+            var db=repository.jdbc();
+            var admins=db.queryForList("SELECT id FROM workspaceUser WHERE active=TRUE AND role='admin' ORDER BY id FOR UPDATE",String.class);
+            if(!admins.contains(actor)) denied();
+            repository.one("SELECT id FROM workspaceUser WHERE id=? AND active=TRUE FOR UPDATE",id);
+            if(body.path("remove").asBoolean(false)) {
+                if(!db.queryForList("SELECT id FROM annotationAssignment WHERE (assigneeId=? OR reviewerId=?) AND state<>'accepted' FOR UPDATE",id,id).isEmpty())
+                    throw new ApiFailure(409,"unfinished","该成员仍有未完成任务，请先完成验收。");
+                db.update("UPDATE workspaceUser SET active=FALSE WHERE id=?",id);
+            } else {
+                String name=body.path("username").asText(""), role=body.path("role").asText("");
+                if(!name.matches("[A-Za-z0-9_.-]{3,64}") || !Set.of("admin","member").contains(role))
+                    throw new ApiFailure(400,"invalidUser","请检查账号和角色。");
+                try { db.update("UPDATE workspaceUser SET username=?,role=? WHERE id=?",name,role,id); }
+                catch(org.springframework.dao.DuplicateKeyException e) {throw new ApiFailure(409,"duplicateUser","账号已占用。");}
+                String password=body.path("password").asText("");
+                if(!password.isEmpty()) {
+                    validatePassword(password);
+                    db.update("UPDATE workspaceUser SET passwordHash=? WHERE id=?",passwordHash(password),id);
+                }
+            }
+            db.update("DELETE FROM workspaceSession WHERE userId=?",id);
+            return Map.of("updated",true);
+        });
+    }
+    public Object batch(JsonNode body) {
+        requireAdmin();
+        JsonNode ids=body.path("documentIds");
+        if(!ids.isArray() || ids.isEmpty() || ids.size()>100)
+            throw new ApiFailure(400,"invalidBatch","每批请选择 1 至 100 份文本。");
+        return transaction.execute(status -> {
+            for(JsonNode id:ids) insertAssignment(((com.fasterxml.jackson.databind.node.ObjectNode)body).deepCopy().put("documentId",id.asText()));
+            return Map.of("assigned",ids.size());
+        });
+    }
     public Object assign(JsonNode body) {
+        return transaction.execute(status -> insertAssignment(body));
+    }
+    private Object insertAssignment(JsonNode body) {
         requireAdmin(); String documentId=WorkspaceService.requiredText(body,"documentId"), assigneeId=WorkspaceService.requiredText(body,"assigneeId"),reviewerId=WorkspaceService.requiredText(body,"reviewerId");
         if(assigneeId.equals(reviewerId)) throw new ApiFailure(400,"selfReview","标注员和验收员须为不同账号。");
         repository.one("SELECT id FROM textDocument WHERE id=? AND archived=FALSE",documentId);
-        repository.one("SELECT id FROM workspaceUser WHERE id=? AND active=TRUE AND role IN ('annotator','admin')",assigneeId);
-        repository.one("SELECT id FROM workspaceUser WHERE id=? AND active=TRUE AND role IN ('reviewer','admin')",reviewerId);
+        repository.one("SELECT id FROM workspaceUser WHERE id=? AND active=TRUE FOR UPDATE",assigneeId);
+        repository.one("SELECT id FROM workspaceUser WHERE id=? AND active=TRUE FOR UPDATE",reviewerId);
         String id=WorkspaceService.identity();
         try { repository.jdbc().update("INSERT INTO annotationAssignment(id,documentId,assigneeId,reviewerId,state,rowVersion,updatedAt) VALUES (?,?,?,?,'assigned',1,?)",id,documentId,assigneeId,reviewerId,WorkspaceService.now()); }
         catch(org.springframework.dao.DuplicateKeyException exception) {throw new ApiFailure(409,"alreadyAssigned","该文本已有任务，请在现有任务中继续。");}

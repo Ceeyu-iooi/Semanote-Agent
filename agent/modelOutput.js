@@ -30,17 +30,34 @@ export function orderedLabels(task, payload, units) {
   return units.map((_, index) => indexed.get(index));
 }
 
+// A model may repeat a previously accepted name ID in a four-column row
+// for a later sentence. Resolve the literal only with a unique new anchor.
+function repeatedName(input, hints, sentences, accepted) {
+  if (!Array.isArray(input) || input.length !== 4) return;
+  const [id, label, index, nth] = input;
+  const source = Number.isSafeInteger(id) && hints[id]?.row;
+  if (!source || !accepted.has(id) || source[1] !== label ||
+      !["PERSON", "ORGANIZATION"].includes(label) || nth !== 0 ||
+      !Number.isSafeInteger(index) || index <= source[2] || !sentences[index]) return;
+  const word = source[0];
+  if (positions(sentences[index].itemText, word).length !== 1 ||
+      hints.some(h => h.row[2] === index && h.row[0] === word && h.row[1] !== label)) return;
+  return [word, label, index, nth];
+}
+
 /** Resolve a mention in the supplied sentence, or in the block for legacy
  * three-column rows. Only exact, unambiguous positions can enter a draft. */
 export function groundEntities(rows, text, sentences, hints = []) {
   requireValue(Array.isArray(rows), "missingLayer");
   const byScope = new Map(), globalStarts = new Map(), sentenceStarts = new Map();
-  const errors = [], mentions = [];
-  const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"]]);
+  const errors = [], mentions = [], accepted = new Set();
+  const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"], ["ORGANISATION", "ORGANIZATION"]]);
   for (const input of rows) {
     let row;
     try {
-      row = resolveEntity(input, hints, text);
+      row = repeatedName(input, hints, sentences, accepted) ?? resolveEntity(input, hints, text);
+      const id = Array.isArray(input) ? input[0] : input;
+      if (Number.isSafeInteger(id) && hints[id]?.row[1] === row[1]) accepted.add(id);
     } catch (error) {
       if (!error.code) throw error;
       errors.push(error.code);
@@ -125,6 +142,39 @@ export function groundEntities(rows, text, sentences, hints = []) {
   for (const code of errors) issues[code] = (issues[code] ?? 0) + 1;
   return { raw, error: errors[0], rejected: errors.length, issues };
 }
+
+// Short sentence-index tuples save repeated JSON keys. Expand before the
+// same sentence, reference and span checks used for object responses.
+export function expandEvidenceTuple(task, item) {
+  if (!Array.isArray(item)) return item;
+  requireValue(item.length === (task === "relations" ? 4 : 3), "invalidEvidenceTuple");
+  const [sentenceIndex, label, value, object] = item;
+  return task === "relations" ? { sentenceIndex, label, subject: value, object }
+    : { sentenceIndex, label, roles: value };
+}
+
+export function normalizeEventRoles(roles) {
+  requireValue(roles && !Array.isArray(roles) && typeof roles === "object", "invalidRoles");
+  return Object.fromEntries(Object.entries(roles).map(([key, value]) => {
+    const values = Array.isArray(value) ? value : [value];
+    requireValue(values.every(v => typeof v === "string" || Number.isSafeInteger(v) ||
+      (v && typeof v === "object" && !Array.isArray(v))), "invalidRole");
+    return [key, values];
+  }));
+}
+
+export function normalizePos(word, tag) {
+  const label = typeof tag === "string" ? tag.trim().toUpperCase() : "";
+  if (/^\p{P}$/u.test(word)) return "PUNCT";
+  if (label === "TIME" && /^(?:凌晨|早晨|早上|上午|中午|下午|晚上|夜间|午夜|今天|昨日|昨天|明天|近日)$/u.test(word))
+    return "NOUN";
+  // Unambiguous alternatives only. Unknown and ambiguous tags still fail validation.
+  return posAliases.get(label) ?? label;
+}
+const posAliases = new Map([
+  ["NN", "NOUN"], ["NR", "PROPN"], ["VV", "VERB"], ["JJ", "ADJ"],
+  ["AD", "ADV"], ["PN", "PRON"], ["CD", "NUM"], ["PROPER_NOUN", "PROPN"],
+]);
 
 /** Resolve explicit role locations. A sentence-scoped reference must match
  * exactly one mention there; otherwise leave the layer for review. */

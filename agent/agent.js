@@ -1,3 +1,4 @@
+import { reconcileEntities } from "./entityEvidence.js";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -24,7 +25,7 @@ import {
 import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
 import { mapBounded, planChunks } from "./chunkPlan.js";
-import { indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
+import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
 import { buildMentions, expandRole, usesMentions } from "./hybrid.js";
@@ -38,7 +39,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.7.1";
+export const adapterVersion = "2.8.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -83,11 +84,7 @@ function candidate(task, payload, sentences, semanticSegments) {
     return (payload.tokens || []).map((tuple) => ({ itemText: tuple[0] }));
   if (task === "pos")
     return (payload.tokens || []).map(([itemText, label], tokenIndex) => {
-      const normalized = typeof label === "string" ? label.trim().toUpperCase() : "";
-      // A model can confuse the NER TIME tag with POS. Other unknown labels
-      // remain invalid rather than silently becoming a guessed part of speech.
-      return { tokenIndex, label: /^\p{P}$/u.test(itemText) ? "PUNCT" :
-        normalized === "TIME" && /^(?:凌晨|早晨|早上|上午|中午|下午|晚上|夜间|午夜|今天|昨日|昨天|明天|近日)$/u.test(itemText) ? "NOUN" : normalized };
+      return { tokenIndex, label: normalizePos(itemText, label) };
     });
   if (["intent", "sentiment", "semantic"].includes(task)) {
     const source = task === "semantic" ? semanticSegments : sentences;
@@ -103,7 +100,8 @@ function candidate(task, payload, sentences, semanticSegments) {
       occurrence: tuple[2] ?? 0,
     }));
   if (["relations", "events"].includes(task))
-    return value.map((item) => {
+    return value.map((raw) => {
+      const item = expandEvidenceTuple(task, raw);
       if (!Object.hasOwn(item, "sentenceIndex")) return { ...item, itemText: evidence(item.itemText) };
       const { sentenceIndex: rawIndex, ...entry } = item;
       const sentenceIndex = indexValue(rawIndex);
@@ -128,11 +126,9 @@ function uniqueEvidence(item, text) {
 
 function groundRelation(item, text, sentences, hints) {
   const { sentenceIndex, ...entry } = item;
-  const resolveRole = value => roleReference(expandRole(value, hints, sentenceIndex), sentences, text);
+  const resolveRole = value => roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
   if (entry.roles) {
-    requireValue(!Array.isArray(entry.roles) && typeof entry.roles === "object", "invalidRoles");
-    entry.roles = Object.fromEntries(Object.entries(entry.roles).map(([name, values]) => {
-      requireValue(Array.isArray(values), "invalidRole");
+    entry.roles = Object.fromEntries(Object.entries(normalizeEventRoles(entry.roles)).map(([name, values]) => {
       return [name, values.map(resolveRole)];
     }));
   } else {
@@ -763,6 +759,11 @@ export async function annotate(
           request.text,
         );
       else items = mergeItems(task, parts[task], request.text);
+      if (task === "ner") {
+        const evidence = name => failures[name] ? [] :
+          layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
+        items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+      }
       if (task === "pos") {
         requireValue(
           layers.segmentation.status === "success",

@@ -1,4 +1,6 @@
 <script setup>
+import HoverCard from "./HoverCard.vue";
+const hidden=defineModel("hidden",{default:()=>[]});
 import AppIcon from "./AppIcon.vue";
 import { computed, ref } from "vue";
 import { taskNames, entityNames, labelNames } from "../api.js";
@@ -15,6 +17,9 @@ const emit = defineEmits(["focus", "activate"]);
 const opened = ref(
   props.tasks?.includes(props.activeTask) ? props.activeTask : props.tasks?.[0],
 );
+function toggleTag(key){
+  hidden.value=hidden.value.includes(key)?hidden.value.filter(value=>value!==key):[...hidden.value,key];
+}
 function toggle(card) {
   const next = opened.value === card.task ? null : card.task;
   if (next) emit("activate", card.task);
@@ -46,7 +51,7 @@ function clusters(card) {
   }
   return [...grouped].map(([name,entries])=>({name,entries:[...entries.values()].sort((a,b)=>b.count-a.count)}));
 }
-const titles = { left: "词项与证据", right: "语义与上下文" };
+const titles = { left: "词项与证据", right: "标注索引" };
 function label(item) {
   return entityNames[item.label] || labelNames[item.label] || item.label || "";
 }
@@ -117,7 +122,17 @@ function choose(card, item = null) {
         <Transition name="extract" mode="out-in"
           ><div :key="card.key" class="extraction-card-content">
             <template v-if="card.status === 'success'"
-              ><div v-if="card.items.length" class="extraction-groups"><section v-for="group in clusters(card)" :key="group.name" class="extraction-group"><h4>{{ group.name }} <small>{{ group.entries.length }} 项</small></h4><button v-for="entry in group.entries.slice(0,12)" :key="entry.item.itemId" class="extraction-chip" @click="choose(card,entry.item)"><span>{{ entry.text }}</span><small>{{ entry.count }} 处</small></button></section></div>
+              ><div v-if="card.items.length" class="extraction-groups"><section v-for="(group,i) in clusters(card)" :key="group.name" class="tag-group" :style="{'--hue':(216+i*79)%360}">
+                <input :aria-label="'显示'+group.name" type="checkbox"
+                  :checked="!hidden.includes(card.task+':'+group.entries[0].item.label)"
+                  @change="toggleTag(card.task+':'+group.entries[0].item.label)"/>
+                <HoverCard :label="group.name+' · '+group.entries.length">
+                  <strong>{{group.name}} · {{group.entries.length}} 项</strong>
+                  <button v-for="entry in group.entries" :key="entry.text" class="extraction-chip" @click="choose(card,entry.item)">
+                    <span>{{entry.text}}</span><small>{{entry.count}} 处</small>
+                  </button>
+                </HoverCard>
+              </section></div>
               <p v-else class="extraction-empty">
                 本篇未发现{{ taskNames[card.task] }}
               </p>

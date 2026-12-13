@@ -49,7 +49,7 @@ const percentage = (count, total) =>
 <template>
   <section class="page-heading">
     <div>
-      <h1>标注统计<span class="heading-period">.</span></h1>
+      <h1>标注统计</h1>
       <p class="muted">当前修订的已保存结果。</p>
     </div>
     <button class="btn btn-outline-primary" @click="emit('refresh')">
@@ -57,44 +57,11 @@ const percentage = (count, total) =>
     </button>
   </section>
   <template v-if="statistics"
-    ><section class="statistics-hero row g-0" v-reveal>
-      <div class="col-lg-6 statistics-lead">
-        <h2>已保存标注</h2>
-        <div class="hero-number">
-          <AnimatedNumber :value="statistics.savedCount" /><small
-            >份已保存标注</small
-          >
-        </div>
-        <p class="caption">
-          共 {{ statistics.documentCount.toLocaleString() }} 份文本 ·
-          自动候选和人工草稿不计入
-        </p>
-        <span class="caption"
-          >保存覆盖
-          {{
-            percentage(statistics.savedCount, statistics.documentCount)
-          }}</span
-        >
-      </div>
-      <div class="col-lg-6 statistics-highlights">
-        <div>
-          <span>实体出现</span
-          ><strong><AnimatedNumber :value="totalEntities" /></strong
-          ><small>按出现位置统计</small>
-        </div>
-        <div>
-          <span>标注条目</span
-          ><strong
-            ><AnimatedNumber
-              :value="
-                Object.values(statistics.itemCounts || {}).reduce(
-                  (sum, n) => sum + n,
-                  0,
-                )
-              " /></strong
-          ><small>十一层保存结果</small>
-        </div>
-      </div>
+    ><section class="team-counts">
+      <article>已保存文本<strong>{{statistics.savedCount.toLocaleString()}}</strong><progress :value="statistics.savedCount" :max="statistics.documentCount||1"/>{{percentage(statistics.savedCount,statistics.documentCount)}}</article>
+      <article>尚未保存<strong>{{(statistics.documentCount-statistics.savedCount).toLocaleString()}}</strong></article>
+      <article>实体出现<strong>{{totalEntities.toLocaleString()}}</strong></article>
+      <article>标注条目<strong>{{Object.values(statistics.itemCounts||{}).reduce((n,v)=>n+v,0).toLocaleString()}}</strong></article>
     </section>
     <div v-if="!statistics.savedCount" class="empty-state surface">
       <h2>保存第一份标注，发现更多信息。</h2>

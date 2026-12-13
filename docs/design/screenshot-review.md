@@ -15,3 +15,17 @@
 - annotation-demo.png：9dced0d05a5bcbf73444a9effc74cd8e8754fc536b4d1dc51bc53415b72547c5
 
 这两个同一文件沿用已有逐文件公开白名单；不把另一份截图或 DOM 检查当作本文件的视觉核验。
+
+## 2026-12-13 · 导航与标注索引
+
+隔离库使用原创合成文本和演示管理员。逐张查看实际 PNG 并核对复制前后 SHA-256，无真实语料、个人账号、密钥或调用明细。
+
+- dashboard.png 展示顶部进度入口、最近文本和实体分布。摘要 9264d6009db677b17f0150a5b83b3d96b979baab0fea1d0d7c034204e6beef86
+- annotation-demo.png 展示星桥读书会、实体高亮和四类勾选标签。摘要 e1d1a5f6c8fc4f26f7ece0ea7134fe40ca340c8a143d6e7ae52a3725ba307cd5
+
+## 0.1.3 仓库首页
+
+基于 c76bf6f 中的合成示例截图，以透明画布添加圆角和投影。逐张检查最终 PNG，首页和读书会示例均未出现真实语料、个人资料或凭据。SHA-256 如下。
+
+- dashboard.png 8aef5ae71295025d98dd04b376da917190a073ca0fc4a2802ae23ed751ef6de9
+- annotation-demo.png 8b2d7877253e540ed044f2374564acae33c3ddf1ce707f82f6dbe8e0bb6155da
