@@ -162,3 +162,10 @@ test("任务列表回包异常保留可用列表，后续轮询仍能恢复", ()
   begin()([]);
   assert.deepEqual(writes, [[job], []]);
 });
+
+test("UIE candidates have a distinct count rather than being counted twice",()=>{
+  const summary=executionSummary({localNlp:{engine:"hanlp-portable-1.8.6",offered:5,uie:{state:"ready",offered:2}}});
+  assert.match(summary,/HanLP 本地分析 · 提供 3 条候选/);
+  assert.match(summary,/UIE 候选 2 条/);
+  assert.doesNotMatch(summary,/5 条/);
+});

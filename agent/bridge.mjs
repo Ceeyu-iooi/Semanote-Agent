@@ -4,6 +4,7 @@ import { annotate, manual } from "./agent.js";
 import { validateResponse, requireValue } from "./contract.js";
 import { parseStrictJson } from "./json.js";
 import { runtimeRoot } from "./provider.js";
+import { enrichUieHints } from "./uieHints.js";
 
 try {
   const buffers = [];
@@ -37,7 +38,7 @@ try {
     result = await annotate(envelope.request, config, {
       previousResponse: envelope.previousResponse,
       autoRepair: envelope.autoRepair === true,
-      localNlp: envelope.localNlp,
+      localNlp: await enrichUieHints(envelope.request, envelope.localNlp, {previousResponse:envelope.previousResponse}),
       onProgress: (event) => {
         if (envelope.streamProgress)
           process.stdout.write(JSON.stringify(event) + "\n");

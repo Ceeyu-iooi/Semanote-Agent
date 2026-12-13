@@ -19,9 +19,13 @@ export function executionSummary(run) {
   }
   if (run.localNlp?.engine === "unavailable") parts.push("HanLP 不可用，已使用原文校验");
   else if (run.localNlp?.engine === "hanlp-portable-1.8.6") {
+    const ordinary = Math.max(0, (run.localNlp.offered ?? 0) - (run.localNlp.uie?.offered ?? 0));
     parts.push("HanLP" + (run.localNlp.hit ? " 本地复用" : " 本地分析") +
-      (run.localNlp.offered ? " · 提供 " + run.localNlp.offered + " 条候选" : ""));
+      (ordinary ? " · 提供 " + ordinary + " 条候选" : ""));
   }
+  if (run.localNlp?.uie?.state==="ready") parts.push(`UIE 候选 ${run.localNlp.uie.offered} 条`);
+  if (run.localNlp?.uie?.state==="unavailable") parts.push("UIE 暂不可用，已走常规标注");
+  if (run.localNlp?.uie?.state==="skippedSize") parts.push("文本超出 UIE 试用长度");
   if (run.cacheWriteFailures) parts.push(`缓存写入失败 ${run.cacheWriteFailures} 块`);
   return parts.join(" · ");
 }
