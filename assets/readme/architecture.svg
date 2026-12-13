@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="574" viewBox="0 0 1200 574" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" fill="#182635">
+<title>Semanote 服务与部署架构</title>
+<defs>
+ <filter id="lift" x="-25%" y="-50%" width="150%" height="210%" color-interpolation-filters="sRGB">
+  <feDropShadow dx="0" dy="9" stdDeviation="9" flood-color="#213954" flood-opacity=".12"/>
+ </filter>
+ <linearGradient id="paper" x2="1" y2="1"><stop stop-color="#e0f4f2"/><stop offset=".52" stop-color="#f5f8fc"/><stop offset="1" stop-color="#e2ebfb"/></linearGradient>
+ <marker id="tip" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1 1L6 4L1 7" fill="none" stroke="#517586" stroke-width="1.6"/></marker>
+</defs>
+<rect width="1200" height="574" rx="28" fill="url(#paper)"/>
+<rect x="254" y="19" width="694" height="535" rx="24" stroke="#7da5a7" stroke-width="1.5" stroke-dasharray="6 6" fill="#ffffff40"/>
+<text x="278" y="49" font-size="19" fill="#365965">服务器私有网络</text>
+<path d="M232 113h44" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M464 113h44" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M696 113h44" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M834 161v87" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M602 161v87" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M926 297h46" stroke="#517586" stroke-width="2" marker-end="url(#tip)" stroke-dasharray="5 4"/>
+<path d="M834 345v87" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M602 433v-87" stroke="#517586" stroke-width="2" marker-end="url(#tip)" />
+<path d="M232 481h276" stroke="#517586" stroke-width="2" marker-end="url(#tip)" stroke-dasharray="5 4"/>
+<g fill="#39576c" font-size="19" text-anchor="middle"><text x="370" y="466">SSH</text><text x="668" y="210">读写</text><text x="763" y="210">JSON</text><text x="767" y="396">缓存</text><text x="668" y="396">备份</text></g>
+<g transform="translate(48 65)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">Vue 工作台</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">标注 · 提交 · 验收</text></g>
+<g transform="translate(280 65)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">OpenResty</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">HTTPS 入口</text></g>
+<g transform="translate(512 65)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">Spring Boot</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">会话与任务调度</text></g>
+<g transform="translate(744 65)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">任务队列</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">并发控制与重试</text></g>
+<g transform="translate(512 249)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#3d80d5"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">MySQL 8.4</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">修订 · 快照 · 审计</text></g>
+<g transform="translate(744 249)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">Node.js 智能体</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">分块与证据校验</text></g>
+<g transform="translate(976 249)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#d68938"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">模型供应商</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">经授权发送文本</text></g>
+<g transform="translate(48 433)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#d68938"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">GitHub Actions</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">develop 更新触发</text></g>
+<g transform="translate(512 433)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#148c83"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">部署与恢复</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">备份与健康检查</text></g>
+<g transform="translate(744 433)">
+<rect width="184" height="96" rx="16" fill="white" filter="url(#lift)"/>
+<rect x="72" width="40" height="5" rx="2.5" fill="#3d80d5"/>
+<text x="92" y="41" text-anchor="middle" font-size="21" font-weight="600">运行目录</text>
+<text x="92" y="72" text-anchor="middle" font-size="18" fill="#465e70">配置 · 缓存 · 元数据</text></g>
+</svg>
