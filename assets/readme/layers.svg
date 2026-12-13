@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="618" viewBox="0 0 1200 618" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif">
+<title>标注能力</title>
+<desc>分词、词性，词语边界与词性，按词性高亮原文。关键词、命名实体，关键词、人名、时间、地点等，查看词云，按类别定位实体。分段、语义，段落边界与语义类型，在文本统计中查看片段。关系、事件，实体关系、参与者与时间，查看关系图与事件时间轴。情感、意图，情感倾向与表达意图，按类别筛选原句。错误，错别字、用词、语法与标点，对照原文核对修改建议</desc>
+<defs><filter id="shadow" x="-10%" y="-10%" width="120%" height="125%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#10141c" flood-opacity=".13"/></filter></defs>
+<rect x="30" y="18" width="1140" height="552" rx="24" fill="#fff" stroke="#dedfe1" filter="url(#shadow)"/>
+<text x="72" y="65" font-size="23" fill="#18191b" font-weight="600">图层</text><text x="365" y="65" font-size="23" fill="#18191b" font-weight="600">标注结果</text><text x="800" y="65" font-size="23" fill="#18191b" font-weight="600">查看方式</text>
+<path d="M56 90H1144" stroke="#252628" stroke-width="2"/>
+<text x="72" y="138" font-size="23" fill="#18191b" font-weight="600">分词、词性</text><text x="365" y="138" font-size="23" fill="#414347" font-weight="400">词语边界与词性</text><text x="800" y="138" font-size="23" fill="#414347" font-weight="400">按词性高亮原文</text>
+<path d="M56 170H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="218" font-size="23" fill="#18191b" font-weight="600">关键词、命名实体</text><text x="365" y="218" font-size="23" fill="#414347" font-weight="400">关键词、人名、时间、地点等</text><text x="800" y="218" font-size="23" fill="#414347" font-weight="400">查看词云，按类别定位实体</text>
+<path d="M56 250H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="298" font-size="23" fill="#18191b" font-weight="600">分段、语义</text><text x="365" y="298" font-size="23" fill="#414347" font-weight="400">段落边界与语义类型</text><text x="800" y="298" font-size="23" fill="#414347" font-weight="400">在文本统计中查看片段</text>
+<path d="M56 330H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="378" font-size="23" fill="#18191b" font-weight="600">关系、事件</text><text x="365" y="378" font-size="23" fill="#414347" font-weight="400">实体关系、参与者与时间</text><text x="800" y="378" font-size="23" fill="#414347" font-weight="400">查看关系图与事件时间轴</text>
+<path d="M56 410H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="458" font-size="23" fill="#18191b" font-weight="600">情感、意图</text><text x="365" y="458" font-size="23" fill="#414347" font-weight="400">情感倾向与表达意图</text><text x="800" y="458" font-size="23" fill="#414347" font-weight="400">按类别筛选原句</text>
+<path d="M56 490H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="538" font-size="23" fill="#18191b" font-weight="600">错误</text><text x="365" y="538" font-size="23" fill="#414347" font-weight="400">错别字、用词、语法与标点</text><text x="800" y="538" font-size="23" fill="#414347" font-weight="400">对照原文核对修改建议</text>
+</svg>
