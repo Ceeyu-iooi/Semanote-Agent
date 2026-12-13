@@ -55,3 +55,8 @@ test("only an explicitly opened failed NER job can be restored for manual review
   assert.equal(chooseCandidate({ ...doc, currentRevisionId: "changed" }, [failed], failed.id), null);
   assert.equal(chooseCandidate({ ...doc, snapshot: { createdAt: job.createdAt } }, [failed], failed.id), null);
 });
+
+test("local suggestions are separate from accepted labels and input token reuse", () => {
+  assert.match(executionSummary({localNlp:{engine:"hanlp-portable-1.8.6",hit:true,offered:2}}),/本地复用 · 提供 2 条候选/);
+  assert.match(executionSummary({localNlp:{engine:"unavailable"}}),/不可用/);
+});

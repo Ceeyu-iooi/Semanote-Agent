@@ -27,6 +27,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
+import { buildMentions, expandEntities, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
 /** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
@@ -37,7 +38,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.6.0";
+export const adapterVersion = "2.7.0";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -125,17 +126,18 @@ function uniqueEvidence(item, text) {
   return { ...item, occurrence };
 }
 
-function groundRelation(item, text, sentences) {
+function groundRelation(item, text, sentences, hints) {
   const { sentenceIndex, ...entry } = item;
+  const resolveRole = value => roleReference(expandRole(value, hints, sentenceIndex), sentences, text);
   if (entry.roles) {
     requireValue(!Array.isArray(entry.roles) && typeof entry.roles === "object", "invalidRoles");
     entry.roles = Object.fromEntries(Object.entries(entry.roles).map(([name, values]) => {
       requireValue(Array.isArray(values), "invalidRole");
-      return [name, values.map(value => roleReference(value, sentences, text))];
+      return [name, values.map(resolveRole)];
     }));
   } else {
-    entry.subject = roleReference(entry.subject, sentences, text);
-    entry.object = roleReference(entry.object, sentences, text);
+    entry.subject = resolveRole(entry.subject);
+    entry.object = resolveRole(entry.object);
   }
   if (sentenceIndex === undefined)
     return sentenceEvidence([uniqueEvidence(entry, text)], text)[0];
@@ -371,6 +373,7 @@ export async function annotate(
     previousResponse = null,
     onProgress = () => {},
     providerCall = generate,
+    localNlp = null,
     useCache = true,
     concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
@@ -439,6 +442,9 @@ export async function annotate(
     groups = remoteTasks.length ? planChunks(chunks(request.text, chunkLimit, retained), retained, useCache) : [],
     totalChunks = groups.reduce((sum, group) => sum + group.starts.length, 0);
   counters.uniqueChunks = groups.length;
+  if (localNlp && remoteTasks.some(usesMentions)) {
+    counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
+  }
   counters.reusedLayers = 0;
   counters.requestedLayers = totalChunks * remoteTasks.length;
   onProgress({
@@ -453,6 +459,9 @@ export async function annotate(
   let blockedProvider = null;
   const completed = await mapBounded(groups, concurrency, async chunk => {
     const failures = {};
+    const sentences = remoteTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task))
+      ? sourceSentences(chunk.text) : [];
+    const hints = remoteTasks.some(usesMentions) ? buildMentions(chunk, sentences, localNlp) : [];
     // Only the canonical key is ever written. Legacy identities are read-only.
     const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
       cacheVariants(config).map(variant =>
@@ -461,13 +470,13 @@ export async function annotate(
     const cachePath = cachePaths[0];
     const release = useCache ? await lockCache(cachePath, (config.timeoutSeconds + 30) * 1000) : null;
     try {
-      return await processGroup(chunk, cachePaths, failures);
+      return await processGroup(chunk, cachePaths, failures, sentences, hints);
     } finally {
       await release?.();
     }
   });
 
-  async function processGroup(chunk, cachePaths, failures) {
+  async function processGroup(chunk, cachePaths, failures, sentences, hints) {
     const cachePath = cachePaths[0];
     let promote = false, review = null;
     const candidates = new Map();
@@ -485,6 +494,13 @@ export async function annotate(
       return entry;
     }
     const stored = useCache ? { ...await readEntry(cachePath) } : {};
+    // Isolate indexed layers within the same locked entry. A later request
+    // for POS or segmentation can still reuse their independent cached rows.
+    const mentionKey = hints.length ? hash(JSON.stringify([localNlp.engine, hints])) : undefined;
+    if (remoteTasks.some(usesMentions) && stored.mentionKey !== mentionKey) {
+      for (const task of taskTypes.filter(usesMentions)) delete stored[task];
+      stored.mentionKey = mentionKey;
+    }
     const valid = {},
       missing = [];
     const { previousTokens } = chunk;
@@ -492,6 +508,7 @@ export async function annotate(
       for (const path of cachePaths) {
         const entry = await readEntry(path);
         if (!Array.isArray(entry[task])) continue;
+        if (usesMentions(task) && entry.mentionKey !== mentionKey) continue;
         try {
           let tokens = [];
           if (task === "pos") {
@@ -556,13 +573,15 @@ export async function annotate(
         localCacheHits: counters.localCacheHits,
       });
       try {
-        const sentences = modelTasks.some((task) => ["ner", "relations", "events", "intent", "sentiment"].includes(task))
-          ? sourceSentences(chunk.text) : [];
+        const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
+        const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
+        if (counters.localNlp) counters.localNlp.offered += mentions.length;
         const semanticSegments = modelTasks.includes("semantic")
           ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
         reply = await providerCall(config, chunk.text, modelTasks, {
           jobId: request.requestId,
-          ...(sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
+          ...(mentions.length ? { mentions } : {}),
+          ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
           ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
           ...(missing.includes("pos") && retainedTokens?.length
             ? { segmentation: retainedTokens }
@@ -607,7 +626,7 @@ export async function annotate(
           try {
             let raw;
             if (task === "ner") {
-              const entities = groundEntities(reply.payload.ner, chunk.text, sentences);
+              const entities = groundEntities(expandEntities(reply.payload.ner, hints), chunk.text, sentences);
               raw = entities.raw;
               if (entities.error) {
                 // Preserve only verified rows for explicit manual review.
@@ -620,7 +639,7 @@ export async function annotate(
             if (["sentiment", "intent", "semantic"].includes(task))
               raw = groundOrdered(raw, chunk.text);
             if (["relations", "events"].includes(task)) {
-              raw = raw.map(item => groundRelation(item, chunk.text, sentences));
+              raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints));
               const seen = new Set();
               raw = raw.filter((item) => {
                 const key = JSON.stringify([

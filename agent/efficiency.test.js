@@ -282,3 +282,98 @@ test("mixed chunks retain exact review positions, retry only the incomplete bloc
   assert.equal(warm.execution.networkCalls, 0);
   validateResponse(input, warm);
 });
+
+test("HanLP hints anchor the second identical sentence, corrections and literal additions", async () => {
+  const cfg = { ...config(), maxOutputTokens: 8192 };
+  const sentence = "林晓舟于2025年10月18日在南京玄武湖公园参加秋季公益长跑比赛。";
+  const input = request(sentence.repeat(2), ["ner", "relations", "events"]);
+  const localNlp = { engine: "hanlp-portable-1.8.6", rows: [
+    [0,3,"PERSON"],[16,18,"LOCATION"],[34,37,"LOCATION"],[50,52,"LOCATION"],
+  ] };
+  const result = await annotate(input,cfg,{localNlp,providerCall:async (_,text,tasks,context) => {
+    assert.equal(context.mentions.length,6);
+    assert.deepEqual(context.mentions[4],["2025年10月18日","TIME",1,0]);
+    return { payload: {
+      ner: [0,1,["南京玄武湖公园","LOCATION",0,0],[3,"PERSON"],4,["南京玄武湖公园","LOCATION",1,0]],
+      relations: [{sentenceIndex:1,label:"到访",subject:3,object:5}],
+      events: [{sentenceIndex:1,label:"参赛",roles:{subject:[3],time:[4],location:["南京玄武湖公园"]}}],
+    },log };
+  }});
+  validateResponse(input,result);
+  assert.equal(result.status,"success");
+  assert.deepEqual(result.layers.ner.result.items.map(i=>[i.spans[0].start,i.label]),
+    [[0,"PERSON"],[4,"TIME"],[16,"LOCATION"],[34,"PERSON"],[38,"TIME"],[50,"LOCATION"]]);
+  const relation = result.layers.relations.result.items[0];
+  assert.equal(relation.subject.spans[0].start,34);
+  assert.equal(relation.object.spans[0].start,50);
+  assert.equal(result.layers.events.result.items[0].roles.time[0].spans[0].start,38);
+  const warm = await annotate(input,cfg,{localNlp,providerCall:assert.fail});
+  validateResponse(input,warm);
+  assert.equal(warm.execution.networkCalls,0);
+  assert.equal(warm.execution.localNlp.offered,0);
+  assert.deepEqual(warm.layers.ner.result.items.map(i=>i.spans),result.layers.ner.result.items.map(i=>i.spans));
+});
+
+test("bad references never become successes, leak across sentences or poison cache", async () => {
+  const cfg = config(), input = request("北京见。北京见。",["ner","events","relations"]);
+  const localNlp = { engine:"hanlp-portable-1.8.6",rows:[[0,2,"LOCATION"],[4,6,"LOCATION"]] };
+  const result = await annotate(input,cfg,{localNlp,providerCall:async()=>({payload:{
+    ner:[0,99], events:[{sentenceIndex:1,label:"见面",roles:{location:[0]}}],
+    relations:[{sentenceIndex:0,label:"位于",subject:0,object:2}],
+  },log})});
+  validateResponse(input,result);
+  assert.equal(result.status,"failed");
+  assert.equal(result.entityReview.rows.length,1);
+  assert.equal(result.layers.events.error.code,"invalidEvidenceReference");
+  assert.equal(result.layers.relations.error.code,"invalidEvidenceReference");
+  const retry = await annotate(input,cfg,{localNlp,previousResponse:result,
+    providerCall:async()=>({payload:{ner:[0,1],events:[],relations:[]},log})});
+  validateResponse(input,retry);
+  assert.equal(retry.status,"success");
+  const unavailable = await annotate(input,cfg,{localNlp:{engine:"unavailable"},providerCall:async(_,t,k,c)=>{
+    assert.equal(c.mentions,undefined);
+    return {payload:{ner:[["北京","LOCATION",1,0]],events:[],relations:[]},log};
+  }});
+  assert.equal(unavailable.execution.networkCalls,1);
+  assert.equal(unavailable.layers.ner.result.items[0].spans[0].start,4);
+});
+
+test("offset hints respect emoji, whitespace, second chunk and currency boundaries",async()=>{
+  const input = request(block("甲")+"  🌱买花20元，李明付费。",["ner"]);
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[41,43,"PERSON"],[31,35,"LOCATION"],[-3,6,"PERSON"]]};
+  const result=await annotate(input,config(),{localNlp,useCache:false,providerCall:async(_,text,tasks,c)=>{
+    if(text.startsWith("甲"))return {payload:{ner:[]},log};
+    assert.deepEqual(c.mentions,[["20元","MONEY",0,0],["李明","PERSON",0,0]]);
+    return {payload:{ner:[0,1]},log};
+  }});
+  validateResponse(input,result);
+  assert.deepEqual(result.layers.ner.result.items.map(x=>x.spans[0].start),[37,41]);
+});
+
+test("a solar term and a person's name can have different classes in adjacent sentences",async()=>{
+  const input=request("白露到了。白露到北京参赛。",["ner","relations","events"]);
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[0,2,"TIME"],[5,7,"TIME"],[8,10,"LOCATION"]]};
+  const payload={"ner":[[1,"PERSON"],2],"relations":[{"sentenceIndex":1,"label":"到访","subject":1,"object":2}],"events":[{"sentenceIndex":1,"label":"参赛","roles":{"subject":[1],"location":[2]}}]};
+  const result=await annotate(input,config(),{localNlp,useCache:false,providerCall:async()=>({payload,log})});
+  validateResponse(input,result);
+  assert.equal(result.status,"success");
+  assert.deepEqual(result.layers.ner.result.items.map(i=>i.label),["PERSON","LOCATION"]);
+  assert.equal(result.layers.events.result.items[0].roles.subject[0].spans[0].start,5);
+  assert.equal(result.layers.relations.result.items[0].subject.spans[0].start,5);
+});
+
+test("changing hints invalidates only the dependent layers, preserving unrelated cached work",async()=>{
+  const cfg=config(), text="李明去杭州。", input=request(text,["ner","keywords"]);
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[0,2,"PERSON"]]};
+  const first=await annotate(input,cfg,{localNlp,providerCall:async()=>({payload:{ner:[0],keywords:["杭州"]},log})});
+  assert.equal(first.status,"success");
+  const keywords=await annotate(request(text,["keywords"]),cfg,{providerCall:assert.fail});
+  assert.equal(keywords.execution.networkCalls,0);
+  const next=await annotate(input,cfg,{localNlp:{...localNlp,rows:[[3,5,"LOCATION"]]},
+    providerCall:async(_,t,tasks)=>{
+      assert.deepEqual(tasks,["ner"]);
+      return {payload:{ner:[0]},log};
+    }});
+  assert.equal(next.layers.ner.result.items[0].itemText,"杭州");
+  assert.equal(next.execution.reusedLayers,1);
+});
