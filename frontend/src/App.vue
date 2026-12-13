@@ -805,7 +805,9 @@ function importEntityReview() {
   draftLayers.value.ner = review.rows.map(({ itemText, label, occurrence }) =>
     ({ itemText, label, occurrence }));
   activeLayer.value = "ner";
-  notice.value = "已带入能定位的实体，请核对类别并补齐遗漏后保存。";
+  notice.value = review.source === "local"
+    ? "已带入本地候选，模型未确认，请逐条核对后再保存。"
+    : "已带入能定位的实体，请核对类别并补齐遗漏后保存。";
 }
 function beginEditing(task = "ner") {
   if (!canAnnotate.value) return;
@@ -1368,6 +1370,11 @@ const completedLayers = computed(
 const failureHints = {
   ambiguousRole: "角色在原文中有多处，需明确位置",
   invalidOccurrence: "同一词面出现多次，位置无法确定",
+  invalidItem: "返回的条目格式不符",
+  invalidEntityShape: "实体编号格式不符",
+  invalidEntityReference: "找不到对应候选编号",
+  conflictingEntityReference: "编号与原文位置冲突",
+  ambiguousEntityReference: "数字词面与候选编号有歧义",
   sourceMismatch: "返回的词面与原文不一致",
   invalidLabel: "返回了不支持的标签",
   invalidEvidenceReference: "证据编号超出范围或重复",
@@ -1381,7 +1388,11 @@ const failureHints = {
 };
 const failedLayers = computed(() => Object.entries(candidate.value?.response?.layers || {})
   .filter(([, layer]) => layer.status === "failed")
-  .map(([task, layer]) => ({ task, reason: failureHints[layer.error?.code] || layer.error?.message || "校验失败" })));
+  .map(([task, layer]) => {
+    const counts = Object.entries(layer.error?.issues || {}).map(([code, count]) =>
+      (failureHints[code] || "未通过校验") + " " + count + " 条");
+    return { task, reason: counts.join("，") || failureHints[layer.error?.code] || layer.error?.message || "校验失败" };
+  }));
 const effectiveTasks = computed(() => {
   const tasks =
     candidate.value?.response?.effectiveTasks ||
@@ -1889,8 +1900,11 @@ function canExport() {
                   已保留 {{ completedLayers }} 层候选，保存后计入统计和导出。
                 </span>
                 <p v-if="entityReview" class="caption mt-2 mb-0">
-                  命名实体未标全，已定位 {{ entityReview.rows.length }} 条。<span
-                    v-if="entityReview.rejected">另有 {{ entityReview.rejected }} 条未通过校验。</span>
+                  <span v-if="entityReview.source === 'local'">
+                    模型返回的实体均未通过校验。本地有 {{ entityReview.rows.length }} 条候选，需逐条核对。
+                  </span>
+                  <span v-else>命名实体未标全，已定位 {{ entityReview.rows.length }} 条。<span
+                    v-if="entityReview.rejected">另有 {{ entityReview.rejected }} 条未通过校验。</span></span>
                   <button type="button" class="text-action" @click="importEntityReview">带入草稿并补标</button>
                 </p>
                 <p v-if="candidate.errorMessage" class="inline-error">
@@ -2335,7 +2349,7 @@ function canExport() {
                     </div>
                     <button v-if="editing && activeLayer === 'ner' && entityReview && !draftLayers.ner && !selection"
                       type="button" class="text-action" @click="importEntityReview">
-                      带入已定位的 {{ entityReview.rows.length }} 条实体
+                      带入 {{ entityReview.rows.length }} 条{{ entityReview.source === 'local' ? '本地候选（待核对）' : '已定位实体' }}
                     </button>
                     <button v-if="editing && activeLayer === 'ner' && !draftLayers.ner && !selection"
                       type="button" class="text-action" @click="remember('ner'); draftLayers.ner = []">

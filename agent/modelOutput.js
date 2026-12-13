@@ -1,3 +1,4 @@
+import { resolveEntity } from "./hybrid.js";
 import { entityLabels, positions, requireValue } from "./contract.js";
 
 /** JSON object keys are strings. Do not coerce blanks, signs or fractions to indexes. */
@@ -31,12 +32,20 @@ export function orderedLabels(task, payload, units) {
 
 /** Resolve a mention in the supplied sentence, or in the block for legacy
  * three-column rows. Only exact, unambiguous positions can enter a draft. */
-export function groundEntities(rows, text, sentences) {
+export function groundEntities(rows, text, sentences, hints = []) {
   requireValue(Array.isArray(rows), "missingLayer");
   const byScope = new Map(), globalStarts = new Map(), sentenceStarts = new Map();
   const errors = [], mentions = [];
   const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"]]);
-  for (const row of rows) {
+  for (const input of rows) {
+    let row;
+    try {
+      row = resolveEntity(input, hints, text);
+    } catch (error) {
+      if (!error.code) throw error;
+      errors.push(error.code);
+      continue;
+    }
     const tuple = Array.isArray(row);
     if (!row || typeof row !== "object" || (tuple && (row.length < 2 || row.length > 4))) {
       errors.push("invalidItem");
@@ -112,7 +121,9 @@ export function groundEntities(rows, text, sentences) {
     seen.add(key);
     return true;
   });
-  return { raw, error: errors[0], rejected: errors.length };
+  const issues = {};
+  for (const code of errors) issues[code] = (issues[code] ?? 0) + 1;
+  return { raw, error: errors[0], rejected: errors.length, issues };
 }
 
 /** Resolve explicit role locations. A sentence-scoped reference must match

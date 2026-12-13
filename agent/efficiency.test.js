@@ -377,3 +377,53 @@ test("changing hints invalidates only the dependent layers, preserving unrelated
   assert.equal(next.layers.ner.result.items[0].itemText,"杭州");
   assert.equal(next.execution.reusedLayers,1);
 });
+
+test("decimal candidate keys preserve repeated names, label corrections and partial encodings", async () => {
+  const input = request("林舟在杭州遇见林舟。", ["ner"]);
+  const localNlp = {engine:"hanlp-portable-1.8.6", rows:[[0,2,"PERSON"],[3,5,"LOCATION"],[7,9,"PERSON"]]};
+  for (const ner of [
+    ["0","1","2"], [[0],["1"],[2]], [["0","PERSON"],["1","LOCATION"],["2","PERSON"]],
+    [{id:0}, {mentionId:"1",itemText:"杭州"}, {mentionIndex:2,sentenceIndex:0,occurrence:1}],
+    [[0,"PERSON",0,0],1,[2,"PERSON",0,1]],
+  ]) {
+    const cfg = config();
+    const result = await annotate(input,cfg,{localNlp,providerCall:async()=>({payload:{ner},log})});
+    validateResponse(input,result);
+    assert.equal(result.status,"success");
+    assert.deepEqual(result.layers.ner.result.items.map(i => i.spans[0].start),[0,3,7]);
+    const warm = await annotate(input,cfg,{localNlp,providerCall:assert.fail});
+    assert.equal(warm.execution.networkCalls,0);
+    validateResponse(input,warm);
+  }
+});
+
+test("contradictory, ambiguous and missing IDs never replace literal evidence", async()=>{
+  const input=request("林舟在杭州等0号车。",["ner"]);
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[0,2,"PERSON"],[3,5,"LOCATION"]]};
+  const result=await annotate(input,config(),{localNlp,useCache:false,
+    providerCall:async()=>({payload:{ner:[["0","PERSON"],{id:1,itemText:"林舟"},["0","TIME",0,0],
+      {id:1,sentenceIndex:2},["1"],"99",true,"01",null,[1,"LOCATION",0,4]]},log})});
+  validateResponse(input,result);
+  assert.equal(result.layers.ner.status,"failed");
+  assert.deepEqual(result.layers.ner.error.issues,{ambiguousEntityReference:1,conflictingEntityReference:3,
+    invalidEntityReference:1,invalidEntityShape:3});
+  assert.deepEqual(result.entityReview.rows.map(i=>i.itemText),["0","杭州"]);
+  assert.equal(result.entityReview.source,undefined);
+});
+
+test("all rejected references keep local suggestions separate from success and cache",async()=>{
+  const input=request("小林回家。小林回家。",["ner"]);
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[0,2,"PERSON"],[5,7,"PERSON"]]};
+  const cfg=config();
+  const failed=await annotate(input,cfg,{localNlp,providerCall:async()=>({payload:{ner:["9",false]},log})});
+  validateResponse(input,failed);
+  assert.equal(failed.layers.ner.result,null);
+  assert.equal(failed.entityReview.source,"local");
+  assert.deepEqual(failed.entityReview.rows.map(i=>i.occurrence),[0,1]);
+  const empty=await annotate(input,cfg,{localNlp,previousResponse:failed,
+    providerCall:async()=>({payload:{ner:[]},log})});
+  validateResponse(input,empty);
+  assert.equal(empty.execution.networkCalls,1);
+  assert.equal(empty.entityReview,undefined);
+  assert.deepEqual(empty.layers.ner.result.items,[]);
+});

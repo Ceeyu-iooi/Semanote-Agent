@@ -27,7 +27,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
-import { buildMentions, expandEntities, expandRole, usesMentions } from "./hybrid.js";
+import { buildMentions, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
 /** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
@@ -38,7 +38,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.7.0";
+export const adapterVersion = "2.7.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -626,11 +626,17 @@ export async function annotate(
           try {
             let raw;
             if (task === "ner") {
-              const entities = groundEntities(expandEntities(reply.payload.ner, hints), chunk.text, sentences);
+              const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
               raw = entities.raw;
               if (entities.error) {
                 // Preserve only verified rows for explicit manual review.
-                review = { items: convertItems("ner", raw, chunk.text), rejected: entities.rejected };
+                review = {
+                  items: convertItems("ner", raw, chunk.text),
+                  rejected: entities.rejected, issues: entities.issues,
+                  // Local-only suggestions never enter a successful layer or the provider cache.
+                  local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
+                    ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
+                };
                 failures.ner = entities.error;
                 delete stored.ner;
                 continue;
@@ -713,6 +719,7 @@ export async function annotate(
     });
     return { valid, failures, starts: chunk.starts, review };
   }
+  const localParts = [], entityIssues = {};
   let rejectedEntities = 0, entityReview;
   for (const result of completed) {
     for (const task of remoteTasks) {
@@ -720,7 +727,12 @@ export async function annotate(
         failures[task] ||= result.failures[task] || "missingLayer";
         if (task === "ner" && result.review) {
           rejectedEntities += result.review.rejected * result.starts.length;
-          for (const start of result.starts) parts.ner.push({ start, items: result.review.items });
+          for (const [code, count] of Object.entries(result.review.issues))
+            entityIssues[code] = (entityIssues[code] ?? 0) + count * result.starts.length;
+          for (const start of result.starts) {
+            parts.ner.push({ start, items: result.review.items });
+            if (result.review.local.length) localParts.push({ start, items: result.review.local });
+          }
         }
       } else {
         for (const start of result.starts) parts[task].push({ start, items: result.valid[task] });
@@ -790,9 +802,15 @@ export async function annotate(
         const items = mergeItems("ner", parts.ner, request.text);
         const rows = toRaw("ner", items, request.text);
         if (rows.length) entityReview = { rows, rejected: rejectedEntities };
+        else if (localParts.length) {
+          localParts.sort((a,b) => a.start - b.start);
+          const local = toRaw("ner", mergeItems("ner", localParts, request.text), request.text);
+          entityReview = { rows: local, rejected: rejectedEntities, source: "local" };
+        }
       }
       layers[task].error = {
         code: error.code || "invalidAnnotation",
+        ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
         message: "该层未通过原文或模型校验，请检查后显式重试。",
         retryable: true,
       };
