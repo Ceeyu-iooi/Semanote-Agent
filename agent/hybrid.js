@@ -1,6 +1,17 @@
 import { organizationHints } from "./entityEvidence.js";
 import { entityLabels, positions, requireValue } from "./contract.js";
 
+function validClockRanges(surface) {
+  const clock = /(?<![0-9])([0-9]{1,2})(?:[:：]([0-9]{2}))?\s*[-－—~～至]\s*([0-9]{1,2})(?:[:：]([0-9]{2}))?(时)?/gu;
+  for (const [,first,firstMinute,last,lastMinute,explicit] of surface.matchAll(clock)) {
+    if (!firstMinute && !lastMinute && !explicit) continue;
+    const a=Number(firstMinute??0), b=Number(lastMinute??0);
+    if (+first>23 || +last>24 || a>59 || b>59 || (+last===24 && b!==0) ||
+        +first*60+a>=+last*60+b) return false;
+  }
+  return true;
+}
+
 export const usesMentions = task => ["ner", "relations", "events"].includes(task);
 
 // Java returns only offsets. Derive every surface from this exact source;
@@ -28,6 +39,14 @@ export function buildMentions(chunk, sentences, local) {
     const end = start + Array.from(match[0]).length;
     if (hints.some(h => h.label === "TIME" && h.start <= start && h.end >= end)) continue;
     hints.push({ start, end, label: "TIME" });
+  }
+  // Make the exact schedule anchors available even if the optional model misses
+  // them. Explicit ranges and lists only; do not infer an omitted weekday.
+  const schedules = /(?<![0-9])(?<![0-9][:：])(?:每周[一二三四五六日天](?:[、和及](?:周)?[一二三四五六日天])+(?:上午|下午|晚上)?|(?:2[0-3]|[01]?[0-9])(?:[:：][0-5][0-9])?\s*[-－—~～至]\s*(?:2[0-4]|[01]?[0-9])(?:[:：][0-5][0-9])?时)/gu;
+  for (const match of chunk.text.matchAll(schedules)) {
+    if (!validClockRanges(match[0])) continue;
+    const start=Array.from(chunk.text.slice(0,match.index)).length;
+    hints.push({start,end:start+Array.from(match[0]).length,label:"TIME"});
   }
   const ranges = sentences.map(s => {
     const start = positions(chunk.text, s.itemText)[s.occurrence];
