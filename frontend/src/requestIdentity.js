@@ -14,10 +14,10 @@ export function createRequestId(cryptoProvider = globalThis.crypto) {
 /** One confirmation dialog owns its request IDs. A lost receipt never triggers another POST. */
 export function createAnnotationSubmitter(send, read, issueId = createRequestId) {
   const attempts = new Map();
-  return async function submit({ documentId, revisionId, tasks, provider, previousJobId }) {
+  return async function submit({ documentId, revisionId, tasks, provider, previousJobId, autoRepair = false }) {
     const path = previousJobId ? `/jobs/${previousJobId}/retry` : "/jobs";
     // JobService compares the exact task array, including order, for a duplicate ID.
-    const input = previousJobId ? {} : { documentId, revisionId, tasks, provider };
+    const input = previousJobId ? {} : { documentId, revisionId, tasks, provider, ...(autoRepair && { autoRepair: true }) };
     const key = JSON.stringify([path, documentId, revisionId, input]);
     if (!attempts.has(key)) attempts.set(key, { id: issueId(), confirmed: false });
     const attempt = attempts.get(key);
@@ -27,7 +27,8 @@ export function createAnnotationSubmitter(send, read, issueId = createRequestId)
       job.revisionId === revisionId && (previousJobId
         ? job.previousJobId === previousJobId
         : !job.previousJobId && job.provider === provider &&
-          JSON.stringify(job.request?.tasks) === JSON.stringify(tasks));
+          JSON.stringify(job.request?.tasks) === JSON.stringify(tasks) &&
+          (job.request?.autoRepair === true) === (autoRepair === true));
     try {
       attempt.confirmed = matches(await send(path, {
         ...input, requestId: attempt.id, remoteConsent: true,

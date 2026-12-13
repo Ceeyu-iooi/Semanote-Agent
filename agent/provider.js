@@ -240,6 +240,7 @@ export async function generate(config, text, tasks, context = {}) {
       "incompleteCompletion",
       "模型未完整生成，未自动重发。",
     );
+    requireValue(!data.choices[0].message?.refusal, "providerRefusal", "模型明确拒绝返回标注。");
     const content = data.choices[0].message?.content;
     requireValue(
       typeof content === "string" && content.length,

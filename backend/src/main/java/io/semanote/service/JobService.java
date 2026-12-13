@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 
-/** Durable per-text jobs; no implicit model retries, even after server restart. */
+/** Durable per-text jobs; optional bounded repair never restarts after interruption. */
 @Service
 @org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization
 public class JobService {
@@ -74,16 +74,20 @@ public class JobService {
         if (!tasks.isArray() || tasks.isEmpty() || tasks.size() > WorkspaceService.TASKS.size()) throw new ApiFailure(400, "invalidTasks", "请选择至少一项标注任务。");
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (JsonNode task : tasks) if (!task.isTextual() || !WorkspaceService.TASKS.contains(task.asText()) || !seen.add(task.asText())) throw new ApiFailure(400, "invalidTasks", "任务类型不正确或重复。");
+        JsonNode repairOption = body.path("autoRepair");
+        if (!repairOption.isMissingNode() && !repairOption.isBoolean()) throw new ApiFailure(400, "invalidAutoRepair", "自动补跑选项必须为布尔值。");
+        boolean autoRepair = repairOption.asBoolean(false);
         List<Map<String, Object>> existing = repository.jdbc().queryForList("SELECT id,documentId,revisionId,provider,requestJson FROM annotationJob WHERE id=?", jobId);
         if (!existing.isEmpty()) {
             Map<String, Object> old = existing.getFirst();
-            if (!documentId.equals(old.get("documentId")) || !revisionId.equals(old.get("revisionId")) || !provider.equals(old.get("provider")) || !tasks.equals(repository.parse(old.get("requestJson")).path("tasks"))) throw new ApiFailure(409, "requestIdConflict", "同一请求身份不能用于不同输入。");
+            JsonNode oldRequest = repository.parse(old.get("requestJson"));
+            if (!documentId.equals(old.get("documentId")) || !revisionId.equals(old.get("revisionId")) || !provider.equals(old.get("provider")) || !tasks.equals(oldRequest.path("tasks")) || autoRepair != oldRequest.path("autoRepair").asBoolean(false)) throw new ApiFailure(409, "requestIdConflict", "同一请求身份不能用于不同输入。");
             return job(jobId);
         }
         Map<String, Object> document = workspace.document(documentId);
         if (!revisionId.equals(document.get("currentRevisionId")) || Boolean.TRUE.equals(document.get("archived"))) throw new ApiFailure(409, "staleRevision", "请选择未归档文本的当前修订。");
         JsonNode revision = repository.parse(repository.json(document.get("revision")));
-        Map<String, Object> request = Map.of("requestId", jobId, "revisionId", revisionId, "text", revision.path("textBody").asText(), "tasks", tasks);
+        Map<String, Object> request = Map.of("requestId", jobId, "revisionId", revisionId, "text", revision.path("textBody").asText(), "tasks", tasks, "autoRepair", autoRepair);
         return enqueue(jobId, documentId, revisionId, provider, request, null, null);
     }
 
@@ -110,7 +114,8 @@ public class JobService {
 
     private Map<String, Object> enqueue(String id, String documentId, String revisionId, String provider, Object request, String previousId, JsonNode previousResponse) {
         if (executor.getQueue().remainingCapacity() == 0) throw new ApiFailure(503, "queueFull", "队列已满，请等待当前任务完成。");
-        JsonNode tasks = repository.parse(repository.json(request)).path("tasks");
+        JsonNode requestNode = repository.parse(repository.json(request));
+        JsonNode tasks = requestNode.path("tasks");
         JsonNode providerConfig = tasks.size() == 1 && "paragraphs".equals(tasks.get(0).asText())
                 ? repository.parse(repository.json(Map.of("id", provider))) : modelSettings.executionConfig(provider);
         String timestamp = WorkspaceService.now();
@@ -118,6 +123,8 @@ public class JobService {
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("action", "annotate"); envelope.put("remoteConsent", true); envelope.put("streamProgress", true); envelope.put("request", request); envelope.put("provider", provider);
         envelope.put("providerConfig", providerConfig);
+        // Explicit retries do not inherit permission for another automatic request.
+        if (previousId == null && requestNode.path("autoRepair").asBoolean(false)) envelope.put("autoRepair", true);
         if (previousResponse != null && !previousResponse.isNull()) envelope.put("previousResponse", previousResponse);
         scheduled.incrementAndGet();
         try {

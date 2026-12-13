@@ -36,6 +36,7 @@ try {
     }
     result = await annotate(envelope.request, config, {
       previousResponse: envelope.previousResponse,
+      autoRepair: envelope.autoRepair === true,
       localNlp: envelope.localNlp,
       onProgress: (event) => {
         if (envelope.streamProgress)
