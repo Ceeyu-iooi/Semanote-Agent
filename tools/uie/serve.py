@@ -19,44 +19,22 @@ MAX_BODY, MAX_TEXT = 8192, 480
 
 
 def local_model(model_dir):
-    for name, actual in MINI_DIGESTS.items():
-        with (model_dir / name).open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != actual:
-                raise ValueError("Unverified UIE Mini file: " + name)
-    # The pinned Taskflow version's static exporter is incompatible with this
-    # Paddle runtime. Only replace execution; retain stock tokenization/decoding.
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "2")
+    # Check the same checkpoint bytes that will be deserialized, never a request path.
+    assets = {}
+    for name, expected in MINI_DIGESTS.items():
+        data = (model_dir / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("Unverified UIE Mini file: " + name)
+        assets[name] = data
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    import paddle
-    from paddlenlp import Taskflow
-    from paddlenlp.taskflow.information_extraction import UIETask
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    from mini_cpu import MiniCPU
 
-    class EagerCPU:
-        def __init__(self, model):
-            self.model = model
-
-        def run(self, output_names, inputs):
-            with paddle.no_grad():
-                result = self.model(**{key:paddle.to_tensor(value) for key,value in inputs.items()})
-            return tuple(value.numpy() for value in result)
-
-    def configure(task):
-        if task._init_class != "UIE" or paddle.get_device() != "cpu" or not task._custom_model:
-            raise ValueError("Only verified local UIE on CPU is supported")
-        task._construct_model(task.model)
-        task._predictor_type = "local-eager-cpu"
-        task.predictor = EagerCPU(task._model)
-
-    UIETask._get_inference_model = configure
-    return Taskflow("information_extraction",model="uie-mini",task_path=str(model_dir),device_id=-1,
-                    schema=["时间","金额"],batch_size=1,max_seq_len=256,
-                    dynamic_max_length=[32,64,128,256],position_prob=0.5,split_sentence=True)
+    return MiniCPU(assets["model_state.pdparams"], assets["vocab.txt"], json.loads(assets["config.json"]))
 
 
 def candidates(model,text):
-    result, = model([text])
+    result = model.extract(text)
     rows=[]
     for prompt,label in (("时间","TIME"),("金额","MONEY")):
         for item in result.get(prompt, []):

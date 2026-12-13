@@ -11,20 +11,10 @@ compose=("${base[@]}")
 previous="$(docker inspect semanote-web-1 --format '{{.Config.Image}}' 2>/dev/null || true)"
 export SEMANOTE_IMAGE_TAG="$revision"
 uie=false
-reuse_uie=false
 min_disk=4194304
 if [[ -f deploy/compose.uie.yaml ]]; then
   uie=true
   compose+=(-f deploy/compose.uie.yaml)
-  # The previous run built and verified these exact bits before its live probe
-  # failed. Reuse only if both source tree and locally tagged image agree.
-  reuse_sha=2f27d98ca075c633ed1c5893f4f79fad22fc5e53
-  reuse_id="$(docker image inspect "semanote-uie:$reuse_sha" --format '{{.Id}}' 2>/dev/null || true)"
-  if [[ "$(git rev-parse "$revision:tools/uie")" == "$(git rev-parse "$reuse_sha:tools/uie")" &&
-        "$reuse_id" == sha256:d1516788eba44a0e9575dc019e7221ead63d6cdb89519b57dcbdfe6e82c41b08 ]]; then
-    reuse_uie=true
-    min_disk=2097152
-  fi
   # Fail before touching the running deployment if the optional worker is too large.
   free_kib="$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo)"
   docker_dir="$(docker info --format '{{.DockerRootDir}}')"
@@ -34,17 +24,19 @@ if [[ -f deploy/compose.uie.yaml ]]; then
     echo 'UIE preflight needs x86-64, 1 GiB available RAM and sufficient Docker disk; current release left unchanged'
     exit 5
   fi
+  # Only record the capability relevant to exit 132, never raw host details.
+  if grep -qw avx /proc/cpuinfo; then
+    echo 'UIE CPU: AVX advertised'
+  else
+    echo 'UIE CPU: AVX not advertised'
+  fi
   echo 'UIE production preflight passed'
 fi
 "${compose[@]}" config --quiet
 "${compose[@]}" build web
 if "$uie"; then
-  if "$reuse_uie"; then
-    docker tag "semanote-uie:$reuse_sha" "semanote-uie:$revision"
-    echo 'Reused verified UIE image from the previous build'
-  else
-    "${compose[@]}" build uie
-  fi
+  # Let BuildKit reuse matching layers, never retag the old Paddle runtime.
+  "${compose[@]}" build uie
 fi
 
 report_uie() {
