@@ -1,5 +1,9 @@
 # Web 系统实施与接口契约
 
+2026-12-10 增补：[多用户协作契约](collaboration-contract.md) 与 [服务器部署](server-deployment.md) 覆盖下方历史单人/局域网范围；十一层标注、码点、不可变修订及快照规则继续适用。
+
+2026-12-11 用户统一登录成员的工作区功能，仅账户管理和派发任务限管理员；详见现行协作契约。
+
 ## 当前实现
 
 Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并通过本地 JSON/NDJSON 管道调用 JavaScript 智能体。独立智能体 JSON/NDJSON 契约保持。发布端口 8090，开发后端 8081，Vite 5173。
@@ -45,7 +49,7 @@ Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并
 | 方法及路径 | 语义 |
 |---|---|
 | GET /health、/meta | 本地健康与标签/限制/供应商说明，不返回凭据 |
-| GET/POST /documents | 完整本地文档列表；创建文本 |
+| GET/POST /documents | 无参数兼容旧列表，网页按页获取摘要。创建文本 |
 | GET/PUT /documents/{id} | 当前详情；以 rowVersion 保存新修订/标题 |
 | POST /documents/{id}/archive | rowVersion＋archived；归档或恢复 |
 | GET /documents/{id}/revisions | 历史修订及相应快照 |
@@ -76,3 +80,15 @@ Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并
 - `GET .../exports/{snapshotId}?format=json|txt|md` 均使用指定已保存快照；JSON 格式版本仍 1.0.0，文本导出含原文与各层条目/区间。
 - 任务详情的 `progress` 只在当前进程执行期间返回真实图层检查点。stdout 以 NDJSON 传输检查点及唯一最终结果，后端只把完整最终回执持久化；重启仍按中断处理，不冒称保留了未持久化的检查点。
 - 初始语料列表只显示来源摘要；单文档详情保留完整行列 occurrences。原始 CSV 和实际语料不属于公开部署包。
+
+## 文本库读取与归档
+
+GET /documents?page=1&size=24 只返回页内摘要，query 按标题和正文子串匹配，pending=true 限未保存，archived=true 限回收站。selection=true 单独返回全部匹配项的 id、rowVersion、currentRevisionId 和 title。GET /documents/pinned?ids= 接受最多 16 个逗号分隔的编号，返回未归档置顶元数据。
+
+POST /documents/archive-selection 接受 1 至 50000 个 {id,rowVersion} 的数组，成功返回 {count}，重复编号返回 400，版本或归档状态冲突返回 409，事务整体回滚。单条恢复沿用原接口。
+
+## 成员资料和调用统计
+
+GET /auth/me 返回 avatar（0 到 7）。POST /auth/avatar 只接受当前用户的头像编号，其他编号返回 400。workspaceAvatar 和 versionAuthor 在启动时增量建表。修订和快照新增时记录会话用户名，旧记录作者留空。
+
+GET /model-logs 支持 dataset（导入批次、manual 或 unknown）及 UTC ISO 时间范围 from（含）和 until（不含）。按筛选后的全部记录聚合 modelTokens 和 setTokens，明细排序后分页。日期选择采用北京时间。

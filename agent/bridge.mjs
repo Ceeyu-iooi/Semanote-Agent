@@ -34,6 +34,7 @@ try {
     }
     result = await annotate(envelope.request, config, {
       previousResponse: envelope.previousResponse,
+      localNlp: envelope.localNlp,
       onProgress: (event) => {
         if (envelope.streamProgress)
           process.stdout.write(JSON.stringify(event) + "\n");

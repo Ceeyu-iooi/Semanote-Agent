@@ -1,3 +1,4 @@
+import { reconcileEntities } from "./entityEvidence.js";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -22,11 +23,23 @@ import {
   validateProvider,
 } from "./provider.js";
 import { promptVersion } from "./prompts.js";
+import { chunkLimitFor } from "./cache-model.mjs";
+import { mapBounded, planChunks } from "./chunkPlan.js";
+import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
+import { buildMentions, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
-export const adapterVersion = "2.3.0";
+/** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
+function cacheVariants(config) {
+  const base = config.baseUrl, path = base.replace(/\/$/, "");
+  const urls = base.endsWith("//") ? [base] : [path, path + "/"];
+  const modes = config.jsonMode === false ? [false] : [true, undefined];
+  return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
+}
+
+export const adapterVersion = "2.8.1";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -55,8 +68,9 @@ function candidate(task, payload, sentences, semanticSegments) {
   const value = payload[task];
   const evidence = (reference) => {
     if (typeof reference === "string") return reference;
-    if (Number.isSafeInteger(reference) && !Array.isArray(payload.evidence) && sentences[reference])
-      return sentences[reference].itemText;
+    const units = task === "semantic" ? semanticSegments : sentences;
+    if (Number.isSafeInteger(reference) && !Array.isArray(payload.evidence) && units[reference])
+      return units[reference].itemText;
     requireValue(
       Number.isSafeInteger(reference) &&
         reference >= 0 &&
@@ -70,26 +84,15 @@ function candidate(task, payload, sentences, semanticSegments) {
     return (payload.tokens || []).map((tuple) => ({ itemText: tuple[0] }));
   if (task === "pos")
     return (payload.tokens || []).map(([itemText, label], tokenIndex) => {
-      const normalized = typeof label === "string" ? label.trim().toUpperCase() : "";
-      // A model can confuse the NER TIME tag with POS. Other unknown labels
-      // remain invalid rather than silently becoming a guessed part of speech.
-      return { tokenIndex, label: /^\p{P}$/u.test(itemText) ? "PUNCT" :
-        normalized === "TIME" && /^(?:凌晨|早晨|早上|上午|中午|下午|晚上|夜间|午夜|今天|昨日|昨天|明天|近日)$/u.test(itemText) ? "NOUN" : normalized };
+      return { tokenIndex, label: normalizePos(itemText, label) };
     });
-  const sentenceLabels = payload[task + "Labels"];
-  if (["intent", "sentiment", "semantic"].includes(task) && Array.isArray(sentenceLabels)) {
+  if (["intent", "sentiment", "semantic"].includes(task)) {
     const source = task === "semantic" ? semanticSegments : sentences;
-    requireValue(sentenceLabels.length === source.length, "incompleteSentenceLabels");
-    return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(sentenceLabels[index]) }));
+    const labels = orderedLabels(task, payload, source);
+    if (labels) return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(labels[index]) }));
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
   if (task === "keywords") return value.map((itemText) => ({ itemText }));
-  if (task === "ner")
-    return value.map((tuple) => ({
-      itemText: tuple[0],
-      label: tuple[1],
-      ...(tuple.length > 2 ? { occurrence: tuple[2] } : {}),
-    }));
   if (["sentiment", "intent", "semantic"].includes(task))
     return value.map((tuple) => ({
       itemText: evidence(tuple[0]),
@@ -97,9 +100,11 @@ function candidate(task, payload, sentences, semanticSegments) {
       occurrence: tuple[2] ?? 0,
     }));
   if (["relations", "events"].includes(task))
-    return value.map((item) => {
+    return value.map((raw) => {
+      const item = expandEvidenceTuple(task, raw);
       if (!Object.hasOwn(item, "sentenceIndex")) return { ...item, itemText: evidence(item.itemText) };
-      const { sentenceIndex, ...entry } = item;
+      const { sentenceIndex: rawIndex, ...entry } = item;
+      const sentenceIndex = indexValue(rawIndex);
       requireValue(Number.isInteger(sentenceIndex) && sentences[sentenceIndex], "invalidSentenceIndex");
       return { ...entry, ...sentences[sentenceIndex], sentenceIndex };
     });
@@ -108,43 +113,206 @@ function candidate(task, payload, sentences, semanticSegments) {
 function normalizeSentenceLabel(value) {
   return typeof value === "string" ? value.trim().toUpperCase() : value;
 }
-function expandNer(raw, text) {
-  const seen = new Set();
-  return raw
-    .flatMap((item) =>
-      Object.hasOwn(item, "occurrence")
-        ? [item]
-        : positions(text, item.itemText).map((_, occurrence) => ({
-            ...item,
-            occurrence,
-          })),
-    )
-    .filter((item) => {
-      const key = JSON.stringify(item);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+// A unique exact quote cannot refer to another occurrence. When it repeats,
+// preserve the supplied index for strict validation instead of guessing.
+function uniqueEvidence(item, text) {
+  const starts = positions(text, item.itemText);
+  requireValue(starts.length > 0, "sourceMismatch");
+  if (starts.length === 1) return { ...item, occurrence: 0 };
+  const occurrence = indexValue(item.occurrence);
+  requireValue(Number.isInteger(occurrence), "invalidOccurrence");
+  return { ...item, occurrence };
 }
-function paragraphs(text, semantic = []) {
-  const chars = Array.from(text),
-    boundaries = new Set([0, chars.length]);
-  for (let i = 0; i < chars.length; i++)
-    if (chars[i] === "\n") boundaries.add(i + 1);
-  for (const item of semantic) {
-    boundaries.add(item.spans[0].start);
+
+function groundRelation(item, text, sentences, hints) {
+  const { sentenceIndex, ...entry } = item;
+  const resolveRole = value => roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
+  if (entry.roles) {
+    entry.roles = Object.fromEntries(Object.entries(normalizeEventRoles(entry.roles)).map(([name, values]) => {
+      return [name, values.map(resolveRole)];
+    }));
+  } else {
+    entry.subject = resolveRole(entry.subject);
+    entry.object = resolveRole(entry.object);
   }
-  if (!semantic.length)
-    for (let index = 0; index < chars.length; index++)
-      if (/[。！？!?]/u.test(chars[index])) {
-        let end = index + 1;
-        while (end < chars.length && /[”’」』]/u.test(chars[end])) end++;
-        boundaries.add(end);
+  if (sentenceIndex === undefined)
+    return sentenceEvidence([uniqueEvidence(entry, text)], text)[0];
+  const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
+  const words = [...new Set(roles.filter(role => typeof role === "string" && role.trim()))];
+  // An explicit cross-sentence role carries its own occurrences. For plain
+  // strings allow correction only when two distinct anchors identify one sentence.
+  const covers = sentence => words.every(word => sentence.itemText.includes(word));
+  if (words.length >= 2 && !covers(entry) && roles.every(role => typeof role === "string")) {
+    const matches = sentences.filter(covers);
+    if (matches.length === 1) return { ...entry, ...matches[0] };
+  }
+  return entry;
+}
+/** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
+export const paragraphSoftLimit = 800;
+/** 语义弱边界左侧至少保留的码点数：不足说明本句尚未说完，不能断段。 */
+export const paragraphSemanticMinLeft = 60;
+/** 语义弱边界右侧至少保留的码点数：避免切出过短尾段。 */
+export const paragraphSemanticMinRight = 20;
+const sentenceEnd = /[。！？!?；;]/u;
+const sentenceCloser = /[”’」』）】》〉〕］"']/u;
+const softSplitMark = /[，、：,:]/u;
+
+function lowerBound(points, value) {
+  let low = 0,
+    high = points.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (points[middle] < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+/** 超长段落按句内逗号/分号向下寻找切点；码点下标，绝不切开可能由代理对组成的字符。 */
+function splitLongParagraph(chars, start, end) {
+  const pieces = [];
+  let cursor = start;
+  while (end - cursor > paragraphSoftLimit) {
+    const floor = cursor + Math.floor(paragraphSoftLimit * 0.4);
+    let split = -1;
+    for (let index = cursor + paragraphSoftLimit; index > floor; index--)
+      if (softSplitMark.test(chars[index - 1])) {
+        split = index;
+        break;
       }
-  const points = [...boundaries].sort((a, b) => a - b);
-  return points.slice(0, -1).map((start, index) => ({
-    itemText: chars.slice(start, points[index + 1]).join(""),
-  }));
+    if (split <= cursor) break;
+    // 与段落选用同一归属规则：切点后的空白留给前一段尾，后一段以非空白开头。
+    while (split < end && /\s/u.test(chars[split])) split++;
+    pieces.push([cursor, split]);
+    cursor = split;
+  }
+  pieces.push([cursor, end]);
+  return pieces;
+}
+/**
+ * 原文分段（paragraphs 层）：只切强边界（换行与句末标点），语义边界仅作弱边界。
+ * 强边界：`\r\n`、单独的 `\r`、`\n` 之后，以及 `。！？!?；;` 连同其后的收尾引号/括号之后。
+ * 弱边界：语义片段起点，只有恰好落在强边界上，或夹在两个强边界之间、左侧已积累
+ * >=60 码点且右侧还剩 >=20 码点时，才允许断段，避免在有语义层时把短句切碎。
+ * 边界之间的纯空白并入前一段落，因此段首不出现空白（全文首段可保留原文前导空白），
+ * 段落之间原有的空白/换行仍留在前一段尾部以保证拼接 == 原文。全空白文本返回单个段。
+ * 返回值保持 items 结构（itemText 与码点 spans），由 convertItems 重新校验并重建身份。
+ */
+export function paragraphUnits(text, semantic = []) {
+  const chars = Array.from(text);
+  if (!chars.length) return [];
+  const strong = new Set([0, chars.length]);
+  for (let index = 0; index < chars.length; index++) {
+    const char = chars[index];
+    if (char === "\r") {
+      strong.add(chars[index + 1] === "\n" ? index + 2 : index + 1);
+      continue;
+    }
+    if (char === "\n") {
+      strong.add(index + 1);
+      continue;
+    }
+    if (sentenceEnd.test(char)) {
+      let end = index + 1;
+      while (
+        end < chars.length &&
+        (sentenceCloser.test(chars[end]) || sentenceEnd.test(chars[end]))
+      )
+        end++;
+      strong.add(end);
+    }
+  }
+  const strongPoints = [...strong].sort((a, b) => a - b);
+  for (const item of semantic) {
+    const start = item?.spans?.[0]?.start;
+    if (
+      !Number.isInteger(start) ||
+      start <= 0 ||
+      start >= chars.length ||
+      strong.has(start)
+    )
+      continue;
+    const index = lowerBound(strongPoints, start);
+    const left = strongPoints[index - 1],
+      right = strongPoints[index];
+    if (
+      start - left >= paragraphSemanticMinLeft &&
+      right - start >= paragraphSemanticMinRight
+    )
+      strong.add(start);
+  }
+  const points = [...strong].sort((a, b) => a - b),
+    ranges = [];
+  for (let index = 0; index < points.length - 1; index++)
+    ranges.push([points[index], points[index + 1]]);
+  const isBlank = ([start, end]) =>
+    chars.slice(start, end).every((char) => /\s/u.test(char));
+  // 纯空白片段并入前一段落；位于最前的原文前导空白无处可并入，改为并入下一段，
+  // 这样既没有空白段，也不丢失原文任何字符（拼接仍 == 原文）。
+  const merged = [];
+  for (const range of ranges) {
+    if (!merged.length) {
+      merged.push([...range]);
+      continue;
+    }
+    if (isBlank(range)) merged[merged.length - 1][1] = range[1];
+    else if (merged.length === 1 && isBlank(merged[0]))
+      merged[0][1] = range[1];
+    else merged.push([...range]);
+  }
+  // 段首不能是空白：把后一段开头的空白并入前一段尾部，保证每段都以非空白开头
+  // （唯一例外是全文首段，它保留原文前导空白，否则无法无损覆盖）。
+  for (let index = 1; index < merged.length; index++) {
+    let start = merged[index][0];
+    while (start < merged[index][1] && /\s/u.test(chars[start])) start++;
+    merged[index - 1][1] = start;
+    merged[index][0] = start;
+  }
+  return merged
+    .flatMap(([start, end]) => splitLongParagraph(chars, start, end))
+    .map(([start, end]) => ({
+      itemText: chars.slice(start, end).join(""),
+      spans: [{ start, end }],
+    }));
+}
+/** Build readable paragraphs locally: preserve explicit lines, group short related
+ * sentences, and never break an unfinished quotation/bracket at a sentence mark.
+ * Semantic evidence can suggest a topic boundary only at a complete source unit.
+ */
+export function paragraphs(text, semantic = []) {
+  const units = paragraphUnits(text);
+  const source = Array.from(text);
+  const topicStarts = new Set(semantic.map(item => item?.spans?.[0]?.start));
+  const output = [];
+  let start = 0, end = 0, size = 0, depth = 0, doubleQuote = false, singleQuote = false;
+  const flush = () => { if (end > start) output.push({ itemText: source.slice(start,end).join(''), spans: [{start,end}] }); start=end; size=0; };
+  for (let index=0; index<units.length; index++) {
+    const unit=units[index];
+    // An explicit section marker is stronger than a model topic hint.
+    const section = /^(?:第[一二三四五六七八九十百零〇0-9]+[章节篇]|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）)/u.test(unit.itemText);
+    if (!depth && !doubleQuote && !singleQuote &&
+        (section || (size >= 80 && topicStarts.has(unit.spans[0].start)))) flush();
+    const chars = Array.from(unit.itemText);
+    for (let i = 0; i < chars.length; i++) {
+      const char = chars[i];
+      if (char === '"') doubleQuote = !doubleQuote;
+      else if (char === "'" && !(/[A-Za-z0-9]/.test(chars[i-1] || '') && /[A-Za-z0-9]/.test(chars[i+1] || ''))) singleQuote = !singleQuote;
+      else if (/[“‘「『（【《(\[]/u.test(char)) depth++;
+      else if (/[”’」』）】》)\]]/u.test(char)) depth=Math.max(0,depth-1);
+    }
+    end=unit.spans[0].end; size=end-start;
+    const explicitLine=/[\r\n]\s*$/u.test(unit.itemText);
+    const next=units[index+1];
+    const nextLength=next ? next.spans[0].end-next.spans[0].start : 0;
+    if (explicitLine) {
+      flush();
+      // A stray quote on a previous line must not suppress every future break.
+      depth = 0;
+      doubleQuote = singleQuote = false;
+    } else if (!depth && !doubleQuote && !singleQuote &&
+        (size >= 320 || (size >= 160 && size + nextLength > 320))) flush();
+  }
+  flush(); return output;
 }
 function mergeItems(task, parts, text) {
   if (task === "keywords") {
@@ -173,6 +341,7 @@ function mergeItems(task, parts, text) {
     part.items.map((item) => {
       const shift = (value) => ({
         ...value,
+        itemId: randomUUID(),
         spans: value.spans.map((span) => ({
           ...span,
           start: span.start + part.start,
@@ -200,7 +369,9 @@ export async function annotate(
     previousResponse = null,
     onProgress = () => {},
     providerCall = generate,
+    localNlp = null,
     useCache = true,
+    concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
 ) {
   const { requestedTasks, effectiveTasks } = validateRequest(request);
@@ -261,9 +432,17 @@ export async function annotate(
     // remain explicit failures; neither shortening nor retries occur after billing.
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
-    tokensPerChar = 8 + taskTypes.filter((task) => !["segmentation", "pos", "paragraphs"].includes(task)).length * 2,
-    chunkLimit = Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / tokensPerChar))),
-    textChunks = chunks(request.text, chunkLimit, layers.segmentation.result?.items);
+    // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
+    chunkLimit = chunkLimitFor(tokenBudget),
+    retained = layers.segmentation.result?.items,
+    groups = remoteTasks.length ? planChunks(chunks(request.text, chunkLimit, retained), retained, useCache) : [],
+    totalChunks = groups.reduce((sum, group) => sum + group.starts.length, 0);
+  counters.uniqueChunks = groups.length;
+  if (localNlp && remoteTasks.some(usesMentions)) {
+    counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
+  }
+  counters.reusedLayers = 0;
+  counters.requestedLayers = totalChunks * remoteTasks.length;
   onProgress({
     event: "progress",
     taskType: "joint",
@@ -271,21 +450,34 @@ export async function annotate(
     layer: null,
     phase: "cache",
     completedChunks: 0,
-    totalChunks: remoteTasks.length ? textChunks.length : 0,
+    totalChunks,
   });
-  for (const chunk of textChunks) {
-    if (!remoteTasks.length) break;
-    counters.chunks++;
-    // The transport removes one trailing slash. Lock both legacy identities in a
-    // stable order so equivalent spellings can safely reuse already saved layers.
-    const base = config.baseUrl;
-    const variants = base.endsWith('//') ? [base] : base.endsWith('/') ? [base.slice(0, -1), base] : [base, base + '/'];
-    const cachePaths = [...new Set(variants.map(url => resolve(runtimeRoot, "annotation-cache", cacheIdentity({ ...config, baseUrl: url }, chunk.text) + ".json")))];
-    const cachePath = cachePaths[0], releases = [];
+  let blockedProvider = null;
+  const completed = await mapBounded(groups, concurrency, async chunk => {
+    const failures = {};
+    const sentences = remoteTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task))
+      ? sourceSentences(chunk.text) : [];
+    const hints = remoteTasks.some(usesMentions) ? buildMentions(chunk, sentences, localNlp) : [];
+    // Only the canonical key is ever written. Legacy identities are read-only.
+    const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
+      cacheVariants(config).map(variant =>
+        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + ".json"))
+    ) : [];
+    const cachePath = cachePaths[0];
+    const release = useCache ? await lockCache(cachePath, (config.timeoutSeconds + 30) * 1000) : null;
     try {
-    if (useCache) for (const path of [...cachePaths].sort()) releases.push(await lockCache(path, (config.timeoutSeconds + 30) * 1000));
-    const candidates = [];
-    if (useCache) for (const path of cachePaths) {
+      return await processGroup(chunk, cachePaths, failures, sentences, hints);
+    } finally {
+      await release?.();
+    }
+  });
+
+  async function processGroup(chunk, cachePaths, failures, sentences, hints) {
+    const cachePath = cachePaths[0];
+    let promote = false, review = null;
+    const candidates = new Map();
+    async function readEntry(path) {
+      if (candidates.has(path)) return candidates.get(path);
       let entry = {};
       try {
         entry = await readJson(path, {});
@@ -294,38 +486,58 @@ export async function annotate(
         counters.cacheRepairs++;
       }
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) { entry = {}; counters.cacheRepairs++; }
-      candidates.push(entry);
+      candidates.set(path, entry);
+      return entry;
     }
-    let stored = { ...(candidates[0] || {}) };
+    const stored = useCache ? { ...await readEntry(cachePath) } : {};
+    // Isolate indexed layers within the same locked entry. A later request
+    // for POS or segmentation can still reuse their independent cached rows.
+    const mentionKey = hints.length ? hash(JSON.stringify([localNlp.engine, hints])) : undefined;
+    if (remoteTasks.some(usesMentions) && stored.mentionKey !== mentionKey) {
+      for (const task of taskTypes.filter(usesMentions)) delete stored[task];
+      stored.mentionKey = mentionKey;
+    }
     const valid = {},
       missing = [];
-    const previousTokens = layers.segmentation.status === "success"
-      ? layers.segmentation.result.items.filter(item => item.spans[0].start >= chunk.start && item.spans[0].end <= chunk.start + Array.from(chunk.text).length).map(item => item.itemText)
-      : null;
+    const { previousTokens } = chunk;
     for (const task of remoteTasks) {
-      for (const entry of candidates) try {
-        requireValue(Array.isArray(entry[task]));
-        const tokens =
-          task === "pos"
-            ? convertItems(
-                "segmentation",
-                entry.segmentation || [],
-                chunk.text,
-              )
-            : [];
-        if (task === "pos" && valid.segmentation) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), valid.segmentation.map(item => item.itemText)));
-        if (task === "pos" && previousTokens) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), previousTokens));
-        const items = convertItems(task, entry[task], chunk.text, tokens);
-        validateCoverage(task, items, chunk.text);
-        valid[task] = items;
-        stored[task] = entry[task];
-        if (task === "pos") stored.segmentation = entry.segmentation;
-        break;
-      } catch { /* Try the equivalent legacy identity before a remote call. */ }
+      for (const path of cachePaths) {
+        const entry = await readEntry(path);
+        if (!Array.isArray(entry[task])) continue;
+        if (usesMentions(task) && entry.mentionKey !== mentionKey) continue;
+        try {
+          let tokens = [];
+          if (task === "pos") {
+            tokens = convertItems("segmentation", entry.segmentation || [], chunk.text);
+            const expected = previousTokens ?? valid.segmentation?.map(item => item.itemText);
+            if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
+          }
+          const items = convertItems(task, entry[task], chunk.text, tokens);
+          validateCoverage(task, items, chunk.text);
+          valid[task] = items;
+          // Promote only revalidated data. Never combine stale POS with other words.
+          if (path !== cachePath) {
+            promote = true;
+            if (task === "segmentation") {
+              delete stored.pos;
+              if (Array.isArray(entry.pos)) {
+                try {
+                  convertItems("pos", entry.pos, chunk.text, items);
+                  stored.pos = entry.pos;
+                } catch { /* A bad companion cannot invalidate good words. */ }
+              }
+            }
+          }
+          stored[task] = entry[task];
+          if (task === "pos") stored.segmentation = entry.segmentation;
+          break;
+        } catch { /* Revalidate the next exact source variant before a remote call. */ }
+      }
       if (!valid[task]) missing.push(task);
     }
     if (Object.keys(valid).length) {
       counters.localCacheHits++;
+      counters.reusedLayers += Object.keys(valid).length;
       if (useCache)
         await recordCacheHit(
           config,
@@ -334,17 +546,16 @@ export async function annotate(
           chunk.text,
         );
     }
-    // A POS-only retry still needs the exact retained segmentation, supplied by the same joint output.
-    const modelTasks = [
-      ...new Set([
-        ...missing,
-        ...(missing.includes("pos") ? ["segmentation"] : []),
-      ]),
-    ];
     const retainedTokens =
       previousTokens ?? valid.segmentation?.map((item) => item.itemText);
+    // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
+    const modelTasks = [...missing];
+    if (missing.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
+      modelTasks.unshift("segmentation");
     let reply = null;
-    if (modelTasks.length) {
+    if (modelTasks.length && blockedProvider) {
+      for (const task of missing) failures[task] = blockedProvider;
+    } else if (modelTasks.length) {
       counters.networkCalls++;
       onProgress({
         event: "progress",
@@ -352,19 +563,21 @@ export async function annotate(
         status: "running",
         phase: "inference",
         layer: null,
-        completedChunks: counters.chunks - 1,
-        totalChunks: textChunks.length,
+        completedChunks: counters.chunks,
+        totalChunks,
         networkCalls: counters.networkCalls,
         localCacheHits: counters.localCacheHits,
       });
       try {
-        const sentences = modelTasks.some((task) => ["relations", "events", "intent", "sentiment"].includes(task))
-          ? sourceSentences(chunk.text) : [];
+        const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
+        const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
+        if (counters.localNlp) counters.localNlp.offered += mentions.length;
         const semanticSegments = modelTasks.includes("semantic")
           ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
         reply = await providerCall(config, chunk.text, modelTasks, {
           jobId: request.requestId,
-          ...(sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
+          ...(mentions.length ? { mentions } : {}),
+          ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
           ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
           ...(missing.includes("pos") && retainedTokens?.length
             ? { segmentation: retainedTokens }
@@ -393,8 +606,12 @@ export async function annotate(
                 ),
                 "retainedSegmentationMismatch",
               );
+            if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
+              stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
+              chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
+            }
           } catch (error) {
-            failures.segmentation = error.code || "tokenMismatch";
+            if (missing.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
             failures.pos = error.code || "dependencyFailed";
             reply.payload.tokens = [];
           }
@@ -403,13 +620,28 @@ export async function annotate(
           (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
         )) {
           try {
-            let raw = candidate(task, reply.payload, sentences, semanticSegments);
-            if (task === "ner") raw = expandNer(raw, chunk.text);
+            let raw;
+            if (task === "ner") {
+              const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
+              raw = entities.raw;
+              if (entities.error) {
+                // Preserve only verified rows for explicit manual review.
+                review = {
+                  items: convertItems("ner", raw, chunk.text),
+                  rejected: entities.rejected, issues: entities.issues,
+                  // Local-only suggestions never enter a successful layer or the provider cache.
+                  local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
+                    ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
+                };
+                failures.ner = entities.error;
+                delete stored.ner;
+                continue;
+              }
+            } else raw = candidate(task, reply.payload, sentences, semanticSegments);
             if (["sentiment", "intent", "semantic"].includes(task))
               raw = groundOrdered(raw, chunk.text);
             if (["relations", "events"].includes(task)) {
-              raw = raw.map(({ sentenceIndex, ...item }) => sentenceIndex === undefined
-                ? sentenceEvidence([item], chunk.text)[0] : item);
+              raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints));
               const seen = new Set();
               raw = raw.filter((item) => {
                 const key = JSON.stringify([
@@ -438,18 +670,38 @@ export async function annotate(
             if (missing.includes(task)) delete stored[task];
           }
         }
-        if (useCache) await atomicJson(cachePath, stored);
+        if (useCache && valid.segmentation && missing.includes("segmentation") && !remoteTasks.includes("pos")) {
+          // tokens already carry UD tags. Cache only a validated companion layer;
+          // do not expose unrequested POS in this response or reuse stale tags.
+          delete stored.pos;
+          try {
+            const tags = candidate("pos", reply.payload);
+            convertItems("pos", tags, chunk.text, valid.segmentation);
+            stored.pos = tags;
+          } catch {
+            // Missing/invalid optional tags must not invalidate correct segmentation.
+          }
+        }
       } catch (error) {
+        if (["providerAuthentication", "providerRateLimited"].includes(error.code))
+          blockedProvider = error.code;
         for (const task of missing)
           failures[task] = error.code || "providerUnavailable";
         if (!reply) accountUsage(error.log);
       }
     }
-    for (const task of remoteTasks) {
-      if (valid[task])
-        parts[task].push({ start: chunk.start, items: valid[task] });
-      else failures[task] ||= "missingLayer";
+    if (useCache && (promote || reply)) {
+      try { await atomicJson(cachePath, stored); }
+      catch { counters.cacheWriteFailures = (counters.cacheWriteFailures || 0) + 1; }
     }
+    const reused = remoteTasks.filter(task => valid[task] && !failures[task]);
+    if (chunk.starts.length > 1 && reused.length) {
+      for (let i = 1; i < chunk.starts.length; i++)
+        await recordCacheHit(config, reused, request.requestId, chunk.text);
+      counters.localCacheHits += chunk.starts.length - 1;
+      counters.reusedLayers += (chunk.starts.length - 1) * reused.length;
+    }
+    counters.chunks += chunk.starts.length;
     onProgress({
       event: "progress",
       taskType: "joint",
@@ -459,10 +711,31 @@ export async function annotate(
       localCacheHits: counters.localCacheHits,
       layer: null,
       completedChunks: counters.chunks,
-      totalChunks: textChunks.length,
+      totalChunks,
     });
-    } finally { for (const release of releases.reverse()) await release(); }
+    return { valid, failures, starts: chunk.starts, review };
   }
+  const localParts = [], entityIssues = {};
+  let rejectedEntities = 0, entityReview;
+  for (const result of completed) {
+    for (const task of remoteTasks) {
+      if (result.failures[task] || !result.valid[task]) {
+        failures[task] ||= result.failures[task] || "missingLayer";
+        if (task === "ner" && result.review) {
+          rejectedEntities += result.review.rejected * result.starts.length;
+          for (const [code, count] of Object.entries(result.review.issues))
+            entityIssues[code] = (entityIssues[code] ?? 0) + count * result.starts.length;
+          for (const start of result.starts) {
+            parts.ner.push({ start, items: result.review.items });
+            if (result.review.local.length) localParts.push({ start, items: result.review.local });
+          }
+        }
+      } else {
+        for (const start of result.starts) parts[task].push({ start, items: result.valid[task] });
+      }
+    }
+  }
+  for (const entries of Object.values(parts)) entries.sort((a, b) => a.start - b.start);
   onProgress({
     event: "progress",
     taskType: "joint",
@@ -470,7 +743,7 @@ export async function annotate(
     layer: null,
     phase: "validating",
     completedChunks: counters.chunks,
-    totalChunks: remoteTasks.length ? textChunks.length : 0,
+    totalChunks,
   });
   for (const task of pending) {
     let items;
@@ -486,6 +759,11 @@ export async function annotate(
           request.text,
         );
       else items = mergeItems(task, parts[task], request.text);
+      if (task === "ner") {
+        const evidence = name => failures[name] ? [] :
+          layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
+        items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+      }
       if (task === "pos") {
         requireValue(
           layers.segmentation.status === "success",
@@ -521,8 +799,19 @@ export async function annotate(
     } catch (error) {
       layers[task].status = "failed";
       layers[task].result = null;
+      if (task === "ner" && parts.ner.length) {
+        const items = mergeItems("ner", parts.ner, request.text);
+        const rows = toRaw("ner", items, request.text);
+        if (rows.length) entityReview = { rows, rejected: rejectedEntities };
+        else if (localParts.length) {
+          localParts.sort((a,b) => a.start - b.start);
+          const local = toRaw("ner", mergeItems("ner", localParts, request.text), request.text);
+          entityReview = { rows: local, rejected: rejectedEntities, source: "local" };
+        }
+      }
       layers[task].error = {
         code: error.code || "invalidAnnotation",
+        ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
         message: "该层未通过原文或模型校验，请检查后显式重试。",
         retryable: true,
       };
@@ -567,6 +856,7 @@ export async function annotate(
           ? "partialFailure"
           : "failed",
     layers,
+    ...(entityReview && { entityReview }),
     execution: {
       ...counters,
       promptTokens: counters.usageKnown ? counters.promptTokens : null,

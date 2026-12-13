@@ -9,7 +9,7 @@ function animate(value) {
     if (document.documentElement.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches) { displayed.value = current = target; return; }
     const start = performance.now();
     const tick = now => {
-      const progress = Math.min(1, (now - start) / 280);
+      const progress = Math.max(0, Math.min(1, (now - start) / 280));
       current = from + (target - from) * (1 - (1 - progress) ** 3);
       displayed.value = Math.round(current);
       if (progress < 1) frame = requestAnimationFrame(tick);

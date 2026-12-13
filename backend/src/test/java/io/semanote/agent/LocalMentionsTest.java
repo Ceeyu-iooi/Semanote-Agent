@@ -1,0 +1,31 @@
+package io.semanote.agent;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+class LocalMentionsTest {
+    @Test void portableModelUsesCodePointsAndOnlyStoresPositions() {
+        var mapper = new ObjectMapper();
+        var input = mapper.createObjectNode().put("action", "annotate").put("remoteConsent", true);
+        String text = "🌿张三在北京工作。\r\n李四也在北京工作。";
+        var request = input.putObject("request").put("text", text);
+        var tasks = request.putArray("tasks").add("keywords");
+        LocalMentions.enrich(input);
+        assertFalse(input.has("localNlp"));
+        tasks.add("ner");
+        LocalMentions.enrich(input);
+        var local = input.path("localNlp");
+        assertEquals("hanlp-portable-1.8.6", local.path("engine").asText());
+        int count = 0;
+        for (var hint : local.path("rows")) {
+            String word = text.substring(text.offsetByCodePoints(0, hint.get(0).asInt()),
+                    text.offsetByCodePoints(0, hint.get(1).asInt()));
+            if (word.equals("北京") && hint.get(2).asText().equals("LOCATION")) count++;
+        }
+        assertEquals(2, count);
+        assertFalse(local.toString().contains("北京"));
+        LocalMentions.enrich(input);
+        assertTrue(input.path("localNlp").path("hit").asBoolean());
+    }
+}

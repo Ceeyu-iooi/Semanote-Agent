@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-13",
+  "sources": [
+    {
+      "repository": "PapilotAI/papilot",
+      "commit": "8a4c12f8b7636bfc905cb753c7210c748db92dec",
+      "license": "MIT"
+    },
+    {
+      "repository": "Ceeyu-iooi/Lingxi-Workspace",
+      "commit": "fdcaa1198fe06b597252d456da8fc3a83864cc95",
+      "license": "CC BY-NC 4.0; skyline MIT"
+    }
+  ],
+  "files": [
+    {
+      "path": "docs/design/tokens.css",
+      "sha256": "bab845f935e8e07f65d91276ce0afcd6cba04443eba7a013ccae58ecdcd8af47"
+    },
+    {
+      "path": "frontend/src/styles/papilot/shell.css",
+      "sha256": "7f38276d82150e868eab33b3b9621edf98e9e5b0a4a3d90916b914c88057f782"
+    },
+    {
+      "path": "frontend/src/styles/papilot/library-panel.css",
+      "sha256": "e3e029b3798b24fcb7accd8c06c8bcb770a56b0c44e1a72e9420f41ece1d2054"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/usage-charts.js",
+      "sha256": "6c9ca92c9a15238fa352c0b01be12085090e6611f830943c5d511521ea44856a"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/chart-scale.js",
+      "sha256": "9dc87eeb5de6850eb821897e7c4264ddf58e504e3f9a96a4a55b31f85cc24569"
+    },
+    {
+      "path": "frontend/src/charts/lingxi/activity-skyline3d.js",
+      "sha256": "f0af0d54531006338295d62a0227a8145c54dfec2d0ea4d44b42e9dc230d13ca"
+    },
+    {
+      "path": "frontend/src/components/ActionMenu.vue",
+      "sha256": "5317c8618aa8330cc7a287475883ddb2260f1dc883b0cfbda7e86851179c559f"
+    },
+    {
+      "path": "frontend/src/styles/papilot/settings.css",
+      "sha256": "068953d1aeb0cda958c3de983346107ed935bd1a668c11865b7effe8c4533f9f"
+    },
+    {
+      "path": "frontend/src/styles/papilot/appearance-settings.css",
+      "sha256": "03627d84e54679037d41e7a6cab7dda7e3d0c4a7ad096302b69cd3f59ec49b2b"
+    },
+    {
+      "path": "frontend/src/styles/papilot-refinement.css",
+      "sha256": "22cf7ac23dff5866fbea6d192fde0d0859f4278088ba4262e12da72867c62862"
+    },
+    {
+      "path": "frontend/src/styles/evidence-charts.css",
+      "sha256": "276bb8402b16d9a95184d4d75bfd2fd43e9577a68e24ff22e89d0ba9ebb07fbe"
+    },
+    {
+      "path": "frontend/src/components/ModelPicker.vue",
+      "sha256": "64292891ca03b4bb682843eb55b2028503a178c88d3ef229dc873dcd38524200"
+    },
+    {
+      "path": "frontend/src/components/ToastStack.vue",
+      "sha256": "214c19f686ea531084c563c2b80eb8db5367f4152eab745e927be235cd298680"
+    },
+    {
+      "path": "frontend/src/components/SnapshotCover.vue",
+      "sha256": "5b319d3613a6f474e1682b78617ee55e4d0c15918ca5ec396ddd84c089f9faf5"
+    },
+    {
+      "path": "frontend/src/styles/paper.css",
+      "sha256": "4eb6b5cf7263af4895e5b8701ba50de8859d1126b69f0e66d9a1a0568e8f442e"
+    }
+  ]
+}

@@ -7,14 +7,27 @@ import "./styles/settings.css";
 import "./styles/developer.css";
 import "./styles/git.css";
 import App from "./App.vue";
+import SessionGate from "./components/SessionGate.vue";
+import "./styles/collaboration.css";
 import DeveloperCenter from "./components/DeveloperCenter.vue";
 import { reveal } from "./motion.js";
 import "./styles/interaction.css";
 import "./styles/review-workspace.css";
-import "./styles/dashboard-theme.css";
+import "./styles/papilot/shell.css";
+import "./styles/papilot/settings.css";
+import "./styles/papilot/appearance-settings.css";
+import "./styles/papilot/library-panel.css";
+import "./styles/lingxi-charts.css";
+import "./styles/evidence-charts.css";
+import "./styles/papilot-workspace.css";
+import "./styles/papilot-refinement.css";
+import "./styles/paper.css";
+import "./styles/studio.css";
+import "./styles/team.css";
 
 try {
-  document.documentElement.dataset.theme = localStorage.getItem("semanote.theme") === "dark" ? "dark" : "light";
+  const followsSystem = localStorage.getItem('semanote.themeMode') === 'system';
+  document.documentElement.dataset.theme = (followsSystem ? matchMedia('(prefers-color-scheme: dark)').matches : localStorage.getItem("semanote.theme") === "dark") ? "dark" : "light";
   const preferences = JSON.parse(
     localStorage.getItem("semanote.preferences") || "{}",
   );
@@ -25,6 +38,34 @@ try {
   /* Ignore corrupt reading preferences. */
 }
 
-createApp(
-  location.pathname.startsWith("/developer") ? DeveloperCenter : App,
-).directive("reveal", reveal).mount("#app");
+import Skeleton from "./components/Skeleton.vue";
+import "./styles/insights.css";
+// Measure the selected control after layout, including font or viewport changes.
+const slide={
+  mounted(el){
+    function align(){
+      const selected=el.querySelector('[aria-current],[aria-pressed="true"]');
+      if (el.classList.contains('glass-tabs')) {
+        const tabs = Array.from(el.querySelectorAll('button'));
+        const style = getComputedStyle(el);
+        const chrome = 2 * (parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth));
+        const gap = parseFloat(style.columnGap) || 0;
+        el.style.width = Math.ceil(tabs.reduce((width, tab) => width + tab.offsetWidth, chrome + gap * (tabs.length - 1))) + 'px';
+      }
+      if(!selected)return;
+      el.style.setProperty('--sx',selected.offsetLeft+'px');
+      el.style.setProperty('--sw',selected.offsetWidth+'px');
+      el.style.setProperty('--sy',selected.offsetTop+'px');
+      el.style.setProperty('--sh',selected.offsetHeight+'px');
+    }
+    el.classList.add('slide-track');
+    el.measure=align;
+    el.sensor=new ResizeObserver(align);
+    el.sensor.observe(el);
+    el.querySelectorAll('button').forEach(node=>el.sensor.observe(node));
+    align();
+  },
+  updated(el){el.measure()},
+  unmounted(el){el.sensor.disconnect()}
+};
+createApp(SessionGate).component('Skeleton',Skeleton).directive('slide',slide).directive("reveal", reveal).mount("#app");

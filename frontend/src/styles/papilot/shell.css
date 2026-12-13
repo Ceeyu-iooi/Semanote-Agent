@@ -1,0 +1,67 @@
+/* Papilot, Copyright (c) 2026 Cui Chen, MIT. Selected upstream rules. */
+/* Buttons */
+.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border:1px solid transparent;border-radius:var(--r);font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none;transition:background-color .15s,border-color .15s,box-shadow .15s}
+.button.compact{height:24px;padding:0 8px;font-size:12px;border-radius:var(--r)}
+.primary{background:var(--primary);color:#fff}
+.primary:hover:not(:disabled){background:var(--primary-hover)}
+.secondary{background:var(--bg);border-color:var(--line);color:var(--text)}
+.secondary:hover:not(:disabled){background:var(--bg-muted);border-color:var(--line-hover)}
+.ghost{color:var(--text-2)}
+.ghost:hover{background:var(--bg-muted);color:var(--text)}
+.danger{background:var(--danger);color:#fff}
+.danger:hover:not(:disabled){background:var(--danger-hover)}
+.icon-button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r);color:var(--text);text-decoration:none;flex-shrink:0;transition:background-color .15s,color .15s}
+.icon-button:hover:not(:disabled),.icon-button[aria-expanded=true]{background:var(--bg-muted);color:var(--text)}
+.icon-button>svg{width:16px;height:16px}
+.compile-button,.compile-button:hover:not(:disabled){color:var(--green)}
+.compile-button:hover:not(:disabled){background:var(--green-soft)}
+.compile-button[data-state="failed"],.compile-button[data-state="failed"]:hover{color:var(--red)}
+.compile-button[data-state="failed"]:hover{background:var(--red-soft)}
+.compile-button[data-state="unknown"],.compile-button[data-state="unknown"]:hover,.compile-button[data-state="idle"],.compile-button[data-state="idle"]:hover,.compile-button:disabled:not([aria-busy="true"]){color:var(--text-3)}
+.compile-button[data-state="unknown"]:hover,.compile-button[data-state="idle"]:hover{background:var(--bg-hover)}
+.compile-button[aria-busy="true"]{color:var(--accent);opacity:1}
+.compile-button .spinner{width:16px;height:16px;border-color:var(--accent-line);border-top-color:currentColor}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid var(--line-strong);border-top-color:var(--text-2);border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0}
+.spinner.light{border-color:rgb(255 255 255/.35);border-top-color:#fff}
+.spinner.large{width:22px;height:22px}
+
+/* App shell */
+.app-shell{display:flex;height:100dvh;overflow:hidden;background:var(--bg)}
+.main{height:100dvh;min-height:0;min-width:0;flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+
+.sidebar{width:240px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--line);padding:0 8px 8px;display:flex;flex-direction:column;height:100dvh}
+.sidebar-header{display:flex;align-items:center;gap:4px;min-height:var(--toolbar-height);flex-shrink:0;padding:4px 8px;margin:0 -8px;border-bottom:1px solid var(--line)}
+.sidebar-header>.menu-anchor{display:flex;flex:1;min-width:0}
+.sidebar-header>.add-project{flex:1;min-width:0;margin-bottom:0}
+.sidebar-header>.icon-button{margin-left:auto}
+.brand{display:flex;align-items:center;gap:7px;min-width:0;min-height:36px;color:var(--text-2);text-decoration:none;font:500 12px/1 var(--sans)}
+.brand-mark{width:16px;height:16px;display:block;flex-shrink:0}
+.sidebar-actions{display:flex;flex-direction:column;gap:0;margin:0 -8px;padding:8px;border-bottom:1px solid var(--line)}
+.sidebar-actions:empty{display:none}
+.sidebar-actions>.menu-anchor{display:flex}
+.project-switcher{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 8px;border-radius:var(--r);font:500 13px/1.3 var(--sans);text-align:left;color:var(--text);transition:background-color .15s}
+.project-switcher:hover,.project-switcher[aria-expanded=true]{background:var(--bg-muted)}
+.project-switcher>svg{color:var(--text-3)}
+.project-switcher-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-link,.add-project{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:0 8px;border-radius:var(--r);font-size:12px;color:var(--text);text-align:left;transition:background-color .12s,box-shadow .12s}
+.nav-link>svg,.add-project>svg{color:var(--text-2)}
+.nav-link:hover:not(:disabled),.add-project:hover:not(:disabled){background:var(--bg-muted)}
+.nav-link.active{background:var(--accent-soft);font-weight:500}
+.nav-link.active:hover:not(:disabled),.manuscript-link.active:hover:not(:disabled){background:var(--accent-soft)}
+.nav-link.active>svg{color:var(--accent)}
+.nav-label{flex-shrink:0}
+.nav-meta{flex:1;min-width:0;text-align:right;font-size:11px;font-weight:400;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-list{overflow:auto;flex:1;margin:0 -4px;padding:2px 4px}
+.task-row{position:relative;display:flex;align-items:center;gap:2px;min-width:0;margin-bottom:0;border-radius:var(--r);transition:background-color .12s}
+.task-list-empty{font-size:12px;color:var(--text-3);padding:8px 10px;line-height:1.6}
+.task-list-tools{display:flex;align-items:center;gap:2px;flex-shrink:0;margin:8px 0 4px;padding-right:0}
+.sidebar-footer{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;min-height:36px;flex-shrink:0;padding:0 6px 0 16px;margin:8px -8px -8px}
+.sidebar-footer:has(.host-account){padding:4px 6px 0;border-top:1px solid var(--line)}
+.sidebar-header>.host-home-link{flex-shrink:0;margin-left:0;color:var(--text-2);text-decoration:none}
+.sidebar-header>.host-home-link:hover{color:var(--text)}
+.sidebar-header.has-host-nav{justify-content:space-between}
+.sidebar-header>.host-brand-link{display:inline-flex;align-items:center;gap:7px;flex:0 1 auto;min-width:0;height:28px;padding:0 8px 0 6px;border-radius:var(--r);color:var(--text);font:500 12px/1 var(--sans);transition:background-color .12s,color .12s}
+.sidebar-header>.host-brand-link:hover{background:var(--bg-muted)}
+.sidebar-header>.host-brand-link>svg:first-child{flex-shrink:0;color:var(--text-3)}
+.sidebar-header>.host-brand-link>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

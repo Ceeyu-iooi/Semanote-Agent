@@ -1,6 +1,15 @@
 <script setup>
-defineProps({ name: String });
+defineProps({ name: String, size: { type: Number, default: 20 } });
 const paths = {
+  more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  pin: 'M9 3h6 M10 3v6l-4 4v2h12v-2l-4-4V3 M12 15v7',
+  trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  panel: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z M9 3v18',
+  down: 'M6 9l6 6 6-6',
+  overview: 'M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z',
+  pen: 'M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4',
+  keyboard: 'M2 5h20v14H2z M6 9h.01 M10 9h.01 M14 9h.01 M18 9h.01 M6 13h.01 M10 13h8',
+  bell: 'M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z M10 21h4',
   segmentation: 'M4 5h6v14H4z M14 5h6v14h-6z',
   keywords: 'M14 4a6 6 0 1 1-4 10l-6 6H2v-3l6-6a6 6 0 0 1 6-7 M16 7h.01',
   pos: 'M3 5h18 M7 5v14 M3 19h8 M15 10h6 M18 10v9',
@@ -17,7 +26,7 @@ const paths = {
   jobs: "M12 8v5l3 2 M20 12a8 8 0 1 1-3-6 M16 3v5h5",
   chart: "M4 20V11h4v9 M10 20V4h4v16 M16 20v-7h4v7",
   settings:
-    "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z",
+    "M10 3Q12 1 14 3L15 5L18 5Q21 5 21 8L20 10Q23 12 20 14L21 16Q21 19 18 19L15 19L14 21Q12 23 10 21L9 19L6 19Q3 19 3 16L4 14Q1 12 4 10L3 8Q3 5 6 5L9 5Z M15.5 12a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0",
   code: "M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18",
   search: "M17 17l5 5 M19 10a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   plus: "M12 4v16 M4 12h16",
@@ -36,8 +45,8 @@ const paths = {
 <template>
   <svg
     class="app-icon"
-    width="20"
-    height="20"
+    :width="size"
+    :height="size"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

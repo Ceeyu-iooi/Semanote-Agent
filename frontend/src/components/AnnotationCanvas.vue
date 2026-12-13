@@ -2,22 +2,25 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { entityNames, taskNames, labelNames } from "../api.js";
 import PointerTip from "./PointerTip.vue";
+import { hitCharacter } from "../selectionRange.js";
 import { buildSegments } from "../annotationPresentation.js";
 const props = defineProps({
   text: { type: String, default: "" },
   items: { type: Array, default: () => [] },
   selectable: Boolean,
+  pointMode: Boolean,
+  picked: Object,
   focusedItem: String,
   focusRange: Object,
   preferences: Object,
   revealKey: String,
   breaks: { type: Array, default: () => [] },
 });
-const emit = defineEmits(["select", "focus"]);
+const emit = defineEmits(["select", "focus", "point"]);
 const canvas = ref(null),
   tip = ref(null);
 const segments = computed(() => buildSegments(props.text, props.items, props.breaks,
-  props.focusRange ? [props.focusRange.start, props.focusRange.end] : []));
+  [props.focusRange, props.picked].filter(Boolean).flatMap(r => [r.start, r.end])));
 const tipHeight = computed(() => {
   const maxRows = segments.value.reduce((max, entry) => Math.max(max, entry.matches.length), 0);
   return Math.min(320, 90 + maxRows * 29);
@@ -35,15 +38,48 @@ function selectText() {
   const prefix = range.cloneRange();
   prefix.selectNodeContents(canvas.value);
   prefix.setEnd(range.startContainer, range.startOffset);
+  // Reject selections splitting a surrogate pair before computing code point offsets.
   const text = range.toString();
-  if (!text.trim()) return;
+  if (!text.trim() || !text.isWellFormed()) return;
   const start = Array.from(prefix.toString()).length;
-  emit("select", { start, end: start + Array.from(text).length, text });
+  const end = start + Array.from(text).length;
+  if (props.picked?.start === start && props.picked?.end === end) return;
+  emit("select", { start, end, text });
 }
-onMounted(() => document.addEventListener("selectionchange", selectText));
-onUnmounted(() => document.removeEventListener("selectionchange", selectText));
+let down = null;
+function startGesture(event) {
+  if (!props.selectable || event.button !== 0 || !event.isPrimary) return;
+  down = { x: event.clientX, y: event.clientY, id: event.pointerId };
+  // A rapid second click must not trigger the browser's word selection.
+  if (props.pointMode) window.getSelection()?.removeAllRanges();
+}
+function finishGesture(event) {
+  if (!down || event.pointerId !== down.id) return;
+  const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+  down = null;
+  if (!props.selectable) return;
+  if (props.pointMode && moved < 5 && canvas.value.contains(event.target)) {
+    const index = hitCharacter(canvas.value, event);
+    window.getSelection()?.removeAllRanges();
+    if (index != null) emit("point", index);
+  } else selectText();
+}
+function cancelGesture() { down = null; }
+function selectionChanged() {
+  if (!down && !props.pointMode) selectText();
+}
+onMounted(() => {
+  document.addEventListener("pointerup", finishGesture);
+  document.addEventListener("pointercancel", cancelGesture);
+  document.addEventListener("selectionchange", selectionChanged);
+});
+onUnmounted(() => {
+  document.removeEventListener("pointerup", finishGesture);
+  document.removeEventListener("pointercancel", cancelGesture);
+  document.removeEventListener("selectionchange", selectionChanged);
+});
 function showTip(segment, event) {
-  if (!segment.matches.length) {
+  if (props.selectable || !segment.matches.length) {
     tip.value = null;
     return;
   }
@@ -66,7 +102,7 @@ function showTip(segment, event) {
       fontSize: `${preferences?.fontSize || 19}px`,
       lineHeight: preferences?.lineHeight || 2.1,
     }"
-    @pointerup="selectText"
+    @pointerdown="startGesture"
     @keyup="selectText"
     @pointerleave="tip = null"
     @wheel="tip = null"
@@ -79,6 +115,7 @@ function showTip(segment, event) {
         segment.classes,
         {
           'semantic-break': segment.breakBefore,
+          'studio-picked': picked && segment.start >= picked.start && segment.end <= picked.end,
           'has-annotation': segment.matches.some(item => item.task !== 'paragraphs'),
           'token-end': segment.tokenEnd,
           'token-start': segment.tokenStart,
@@ -109,7 +146,7 @@ function showTip(segment, event) {
       @focus="showTip(segment, $event)"
       @blur="tip = null"
       @click="
-        segment.matches.length &&
+        !pointMode && segment.matches.length &&
         emit(
           'focus',
           segment.matches.map((item) => item.itemId),
@@ -124,7 +161,7 @@ function showTip(segment, event) {
       >{{ segment.text }}</span
     >
   </div>
-  <PointerTip :anchor="tip" variant="annotation" :min-height="tipHeight"
+  <PointerTip :anchor="selectable ? null : tip" variant="annotation" :min-height="tipHeight"
     ><strong>{{ tip?.text }}</strong>
     <div v-for="item in tip?.matches" :key="item.itemId" class="popover-row">
       <span><i :class="`tip-dot tip-dot--${item.task}`" aria-hidden="true"></i>{{ taskNames[item.task] }}</span

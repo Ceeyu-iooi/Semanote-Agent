@@ -19,6 +19,8 @@ import org.springframework.stereotype.Service;
 /** Metadata files are written atomically by the independent Node agent. */
 @Service
 public class ModelLogService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
     private final Path directory;
     private final ObjectMapper mapper;
     private final Map<Path, JsonNode> completed = new java.util.HashMap<>();
@@ -58,9 +60,57 @@ public class ModelLogService {
     }
     public ModelLogService(ObjectMapper mapper,@Value("${semanote.project-root}") String root){this.mapper=mapper;directory=Path.of(root).resolve(System.getenv().getOrDefault("SEMANOTE_RUNTIME_ROOT", "profile/runtime")).resolve("model-logs");}
     public Object list(String provider,String model,String state,String cache,String query,int page,int size,String sort){
+        return list(provider,model,state,cache,query,page,size,sort,"","","");
+    }
+
+    private static Comparator<JsonNode> order(String sort) {
+        var field = sort.replaceFirst("^-","");
+        Comparator<JsonNode> comparator = switch (field) {
+            case "duration" -> Comparator.comparingLong(row -> row.path("durationMs").asLong());
+            case "input" -> Comparator.comparingLong(row -> row.path("promptTokens").asLong());
+            case "cache" -> Comparator.comparingLong(row -> row.path("cachedTokens").asLong());
+            case "model","provider","state" -> Comparator.comparing(row -> row.path(field).asText());
+            default -> Comparator.comparing(row -> row.path("startedAt").asText());
+        };
+        return (sort.startsWith("-") ? comparator : comparator.reversed())
+                .thenComparing(row -> row.path("id").asText());
+    }
+
+    public Object list(String provider,String model,String state,String cache,String query,int page,int size,
+                       String sort,String dataset,String from,String until) {
+        final Instant lower, upper;
+        try {
+            lower = from.isEmpty() ? Instant.MIN : Instant.parse(from);
+            upper = until.isEmpty() ? Instant.MAX : Instant.parse(until);
+        } catch (java.time.format.DateTimeParseException invalid) {
+            throw new io.semanote.api.ApiFailure(400, "invalidRange", "请提供带时区的起止时间。");
+        }
+        if (!lower.isBefore(upper))
+            throw new io.semanote.api.ApiFailure(400, "invalidRange", "结束时间须晚于开始时间。");
         var snapshot = readRows();
+        Map<String,String> jobSets = new java.util.HashMap<>();
+        Map<String,String> sets = new LinkedHashMap<>();
+        if (jdbc != null && !snapshot.rows().isEmpty()) {
+            jdbc.query("SELECT j.id, COALESCE(d.sourceJson->>'$.batchId','manual') AS batch FROM annotationJob j JOIN textDocument d ON j.documentId=d.id",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs -> jobSets.put(rs.getString(1),rs.getString(2)));
+            jdbc.query("SELECT id,fileName,createdAt FROM importBatch ORDER BY createdAt DESC",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs -> sets.put(rs.getString(1),rs.getString(2)+" · "+rs.getString(3)));
+        }
+        sets.put("manual","单独创建");
+        sets.put("unknown","未关联文本");
+        java.util.function.Function<JsonNode,String> group = row -> jobSets.getOrDefault(row.path("jobId").asText(),"unknown");
         List<JsonNode> all = snapshot.rows();
-        List<JsonNode> filtered=all.stream().filter(row->(provider.isEmpty()||provider.equals(row.path("provider").asText()))&&(model.isEmpty()||model.equals(row.path("model").asText()))&&(state.isEmpty()||state.equals(row.path("state").asText()))&&(cache.isEmpty()||cache.equals(row.path("cache").asText())||("remote".equals(cache)&&!"local".equals(row.path("cache").asText())))&&(query.isEmpty()||(row.path("id").asText()+row.path("jobId").asText()+row.path("model").asText()).contains(query))).sorted("duration".equals(sort)?Comparator.comparingLong((JsonNode row)->row.path("durationMs").asLong()).reversed():Comparator.comparing((JsonNode row)->row.path("startedAt").asText()).reversed()).toList();
+        List<JsonNode> filtered=all.stream()
+                .filter(row -> dataset.isEmpty() || dataset.equals(group.apply(row)))
+                .filter(row -> {
+                    if(from.isEmpty() && until.isEmpty()) return true;
+                    try {
+                        String time=row.path("startedAt").asText();
+                        Instant call=time.length()==10 ? LocalDate.parse(time).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant() : Instant.parse(time);
+                        return !call.isBefore(lower) && call.isBefore(upper);
+                    } catch(java.time.DateTimeException invalid) {return false;}
+                })
+                .filter(row->(provider.isEmpty()||provider.equals(row.path("provider").asText()))&&(model.isEmpty()||model.equals(row.path("model").asText()))&&(state.isEmpty()||state.equals(row.path("state").asText()))&&(cache.isEmpty()||cache.equals(row.path("cache").asText())||("remote".equals(cache)&&!"local".equals(row.path("cache").asText())))&&(query.isEmpty()||(row.path("id").asText()+row.path("jobId").asText()+row.path("model").asText()).contains(query))).sorted(order(sort)).toList();
         Map<String,Long> counts=new LinkedHashMap<>();for(String key:List.of("calls","localHits","failures","promptTokens","completionTokens","cachedTokens","durationMs","unknownUsage","unknownCacheUsage"))counts.put(key,0L);
         for(JsonNode row:filtered){boolean local="local".equals(row.path("cache").asText());counts.merge(local?"localHits":"calls",1L,Long::sum);if("failed".equals(row.path("state").asText()))counts.merge("failures",1L,Long::sum);if(!local&&(!row.path("promptTokens").isNumber()||!row.path("completionTokens").isNumber()))counts.merge("unknownUsage",1L,Long::sum);if(!local&&!row.path("cachedTokens").isNumber())counts.merge("unknownCacheUsage",1L,Long::sum);for(String key:List.of("promptTokens","completionTokens","cachedTokens","durationMs"))counts.merge(key,row.path(key).asLong(0),Long::sum);}
         int safeSize=Math.clamp(size,1,100),safePage=Math.max(1,page),start=(int)Math.min((long)(safePage-1)*safeSize,filtered.size());
@@ -105,6 +155,10 @@ public class ModelLogService {
                 if (!row.path("cachedTokens").isNumber()) cacheKnown=false; else cached+=row.path("cachedTokens").asLong();
             }
             Map<String,Object> point = new LinkedHashMap<>(); point.put("date",day.getKey());
+            // A missing usage receipt must not erase other measured calls on the same day.
+            long known=day.getValue().stream().filter(r -> !"local".equals(r.path("cache").asText()))
+                .mapToLong(r -> r.path("promptTokens").asLong(0)+r.path("completionTokens").asLong(0)).sum();
+            if(usageKnown || known>0) point.put("knownTokens",known);
             point.put("promptTokens",usageKnown ? prompt : null); point.put("completionTokens",usageKnown ? completion : null);
             point.put("cachedTokens",usageKnown && cacheKnown ? cached : null); point.put("remoteCalls",remote); point.put("localHits",localHits);
             dailySeries.add(point);
@@ -121,6 +175,16 @@ public class ModelLogService {
         summary.put("unpricedCalls", unpriced);
         summary.put("equivalentApiValue", counts.get("calls") > 0 && counts.get("calls") == unpriced ? null : equivalent);
         summary.put("pricingSource", DeepSeekPricing.source);
+        Map<String,Long> modelTokens = new TreeMap<>(), setTokens = new TreeMap<>();
+        for (var row : filtered) {
+            if ("local".equals(row.path("cache").asText())) continue;
+            long total = row.path("promptTokens").asLong()+row.path("completionTokens").asLong();
+            modelTokens.merge(row.path("model").asText(),total,Long::sum);
+            setTokens.merge(group.apply(row),total,Long::sum);
+        }
+        result.put("modelTokens",modelTokens);
+        result.put("setTokens",setTokens);
+        result.put("datasets",sets);
         result.put("summary",summary);
         result.put("providers",all.stream().map(row->row.path("provider").asText()).distinct().sorted().toList()); result.put("models",all.stream().map(row->row.path("model").asText()).distinct().sorted().toList());
         result.put("unreadableCount",snapshot.unreadable()); result.put("taskSeries",taskSeries); result.put("dailySeries",dailySeries); return result;

@@ -61,3 +61,88 @@ CREATE TABLE IF NOT EXISTS annotationSnapshot (
   CONSTRAINT snapshotJob FOREIGN KEY (jobId) REFERENCES annotationJob(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (1);
+
+-- Additive collaboration schema. Existing text and snapshot identities remain unchanged.
+CREATE TABLE IF NOT EXISTS workspaceUser (
+  id CHAR(36) PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE,
+  passwordHash VARCHAR(180) NOT NULL, role VARCHAR(16) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE, createdAt VARCHAR(32) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS workspaceSession (
+  tokenHash CHAR(64) PRIMARY KEY, userId CHAR(36) NOT NULL, expiresAt BIGINT NOT NULL,
+  KEY sessionExpiry (expiresAt), FOREIGN KEY (userId) REFERENCES workspaceUser(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS annotationAssignment (
+  id CHAR(36) PRIMARY KEY, documentId CHAR(36) NOT NULL UNIQUE,
+  assigneeId CHAR(36) NOT NULL, reviewerId CHAR(36) NOT NULL,
+  state VARCHAR(16) NOT NULL, snapshotId CHAR(36) NULL, reviewNote VARCHAR(1000) NOT NULL DEFAULT '',
+  rowVersion BIGINT NOT NULL DEFAULT 1, updatedAt VARCHAR(32) NOT NULL,
+  KEY assigneeState (assigneeId,state), KEY reviewerState (reviewerId,state),
+  FOREIGN KEY (documentId) REFERENCES textDocument(id),
+  FOREIGN KEY (assigneeId) REFERENCES workspaceUser(id), FOREIGN KEY (reviewerId) REFERENCES workspaceUser(id),
+  FOREIGN KEY (snapshotId) REFERENCES annotationSnapshot(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS assignmentEvent (
+  id CHAR(36) PRIMARY KEY, assignmentId CHAR(36) NOT NULL, actorId CHAR(36) NOT NULL,
+  fromState VARCHAR(16) NOT NULL, toState VARCHAR(16) NOT NULL, snapshotId CHAR(36) NOT NULL,
+  note VARCHAR(1000) NOT NULL, createdAt VARCHAR(32) NOT NULL,
+  KEY assignmentHistory (assignmentId,createdAt),
+  FOREIGN KEY (assignmentId) REFERENCES annotationAssignment(id), FOREIGN KEY (actorId) REFERENCES workspaceUser(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (2);
+
+-- 2026-12-10 performance schema (additive, idempotent, no destructive rewrite).
+-- Indexes are NOT declared here: MySQL 8 has no portable CREATE INDEX IF NOT EXISTS, so
+-- io.semanote.data.SchemaIndexes installs them at startup after checking
+-- information_schema.STATISTICS. Re-running against an existing production database is safe.
+--   textDocument(archived, updatedAt DESC, id)          -> documentsByArchiveUpdated
+--   annotationSnapshot(documentId, createdAt DESC, id)  -> snapshotsByDocument
+--
+-- Per-snapshot derived counters let GET /statistics aggregate in SQL instead of parsing every
+-- layersJson in Java. They are written in the same transaction as the snapshot
+-- (WorkspaceService.saveSnapshot) and backfilled once for pre-existing snapshots at startup
+-- (SnapshotMetricsStore.backfill). Existing columns are untouched; layersJson stays authoritative.
+CREATE TABLE IF NOT EXISTS snapshotMetrics (
+  snapshotId CHAR(36) NOT NULL,
+  documentId CHAR(36) NOT NULL,
+  revisionId CHAR(36) NOT NULL,
+  task VARCHAR(32) NOT NULL,
+  itemCount INT NOT NULL,
+  PRIMARY KEY (snapshotId, task),
+  KEY metricsByDocument (documentId),
+  CONSTRAINT metricsSnapshot FOREIGN KEY (snapshotId) REFERENCES annotationSnapshot(id),
+  CONSTRAINT metricsDocument FOREIGN KEY (documentId) REFERENCES textDocument(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS snapshotLabelCount (
+  snapshotId CHAR(36) NOT NULL,
+  documentId CHAR(36) NOT NULL,
+  revisionId CHAR(36) NOT NULL,
+  task VARCHAR(32) NOT NULL,
+  label VARCHAR(64) NOT NULL,
+  itemCount INT NOT NULL,
+  PRIMARY KEY (snapshotId, task, label),
+  KEY labelsByDocument (documentId),
+  CONSTRAINT labelsSnapshot FOREIGN KEY (snapshotId) REFERENCES annotationSnapshot(id),
+  CONSTRAINT labelsDocument FOREIGN KEY (documentId) REFERENCES textDocument(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS snapshotKeywordCount (
+  snapshotId CHAR(36) NOT NULL,
+  documentId CHAR(36) NOT NULL,
+  revisionId CHAR(36) NOT NULL,
+  itemText VARCHAR(255) NOT NULL,
+  itemCount INT NOT NULL,
+  PRIMARY KEY (snapshotId, itemText),
+  KEY keywordsByDocument (documentId),
+  CONSTRAINT keywordsSnapshot FOREIGN KEY (snapshotId) REFERENCES annotationSnapshot(id),
+  CONSTRAINT keywordsDocument FOREIGN KEY (documentId) REFERENCES textDocument(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (3);
+
+CREATE TABLE IF NOT EXISTS workspaceAvatar (
+  userId VARCHAR(36) PRIMARY KEY,
+  avatar TINYINT UNSIGNED NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS versionAuthor (
+  versionId CHAR(36) PRIMARY KEY,
+  username VARCHAR(64) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

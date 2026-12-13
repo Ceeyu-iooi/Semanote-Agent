@@ -9,13 +9,40 @@ const emit = defineEmits(["focus"]);
 const tab = ref("events"), selection = ref(null), template = ref(""), loadError = ref(false);
 const frame = ref(null), panel = ref(null), detailPosition = ref(null);
 const closeButton = ref(null), evidence = ref(null);
+const expanded = ref(false), expandButton = ref(null);
+function toggleView() {
+  const viewer = panel.value;
+  closeEvidence();
+  // Keep the iframe mounted so zoom and pan survive both transitions.
+  viewer.close();
+  if (expanded.value) viewer.show();
+  else viewer.showModal();
+  expanded.value = viewer.matches(":modal");
+  expandButton.value.focus({ preventScroll: true });
+}
+function dismiss(event) {
+  if (event.defaultPrevented) return;
+  if (active.value) closeEvidence(true);
+  else if (expanded.value) toggleView();
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+function locate(entry) {
+  if (expanded.value) toggleView();
+  emit("focus", { task: entry.task, itemId: entry.itemId, locateSource: true });
+}
+watch(panel, viewer => { if (!viewer) expanded.value = false; });
 let drag;
 let evidenceTrigger;
 const theme = ref(document.documentElement.dataset.theme || "light");
 const reduced = ref(document.documentElement.dataset.motion === "reduced");
+const narrowScreen = window.matchMedia("(max-width: 640px)");
+const narrow = ref(narrowScreen.matches);
 const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const observer = new MutationObserver(syncPreferences);
 function syncPreferences() {
+  narrow.value = narrowScreen.matches;
   theme.value = document.documentElement.dataset.theme || "light";
   reduced.value = document.documentElement.dataset.motion === "reduced" || motion.matches;
 }
@@ -61,7 +88,7 @@ const relationModel = computed(() => {
   };
 });
 const eventModel = computed(() => ({
-  title: "事件时间轴", timeline: true,
+  title: "事件时间轴", timeline: true, narrow: narrow.value,
   nodes: events.value.map(({ item, value }, i) => ({
     id: "event-" + i, label: item.label, sublabel: value,
     entries: [{
@@ -73,12 +100,16 @@ const eventModel = computed(() => ({
     }],
   })),
   links: events.value.slice(1).map((_, i) => ({
-    id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1),
+    id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1), label: "先后顺序",
   })),
 }));
 const model = computed(() => tab.value === "events" ? eventModel.value : relationModel.value);
-const source = computed(() => template.value && model.value.nodes.length
-  ? workspaceDiagram(template.value, model.value, theme.value, reduced.value) : "");
+const rendered = computed(() => {
+  if (!template.value || !model.value.nodes.length) return {source: '', error: false};
+  try { return {source: workspaceDiagram(template.value, model.value, theme.value, reduced.value), error: false}; }
+  catch { return {source: '', error: true}; }
+});
+const source = computed(() => rendered.value.source);
 const entries = computed(() => [...model.value.nodes, ...model.value.links]);
 const active = computed(() => entries.value.find(entry => entry.id === selection.value));
 watch(() => props.layers, () => { selection.value = null; detailPosition.value = null; });
@@ -165,38 +196,58 @@ function bindViewer() {
   doc.addEventListener("click", open, true);
   doc.addEventListener("keydown", open, true);
   doc.addEventListener("keydown", event => {
-    if (event.key === "Escape") closeEvidence();
+    if (event.key === "Escape" && (active.value || event.target.closest("svg"))) dismiss(event);
+  }, true);
+  doc.addEventListener("keydown", event => {
+    if (event.key === "Escape") dismiss(event);
   });
 }
-onMounted(async () => {
+let pending;
+onMounted(() => {
   syncPreferences();
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-motion"] });
+  narrowScreen.addEventListener("change", syncPreferences);
   motion.addEventListener("change", syncPreferences);
+  loadTemplate();
+});
+async function loadTemplate() {
+  loadError.value = false;
+  pending = new AbortController();
+  const timeout = setTimeout(() => pending.abort(), 12000);
   try {
-    const response = await fetch("/reference/diagrams/system-architecture.html");
+    const response = await fetch("/reference/diagrams/system-architecture.html", {signal: pending.signal});
     if (!response.ok) throw new Error("viewer unavailable");
     const documentText = await response.text();
     if (!documentText.includes('name="generator" content="archify')) throw new Error("viewer invalid");
     template.value = documentText;
   } catch { loadError.value = true; }
-});
+  finally { clearTimeout(timeout); }
+}
 onUnmounted(() => {
+  pending?.abort();
   observer.disconnect();
+  narrowScreen.removeEventListener("change", syncPreferences);
   motion.removeEventListener("change", syncPreferences);
 });
 </script>
 
 <template>
-  <section v-if="events.length || graph.nodes.length" ref="panel" class="surface relationship-panel evidence-explorer archify-workspace" @keydown.esc="closeEvidence(true)">
+  <dialog open aria-label="关系与事件" v-if="events.length || graph.nodes.length" ref="panel" class="surface relationship-panel evidence-explorer archify-workspace" @keydown.esc="dismiss" @cancel.prevent="toggleView">
     <header class="panel-toolbar">
       <h3>关系与事件</h3>
       <div class="nav nav-pills graph-tabs" aria-label="图谱视图">
         <button class="nav-link" :class="{ active: tab === 'events' }" :aria-pressed="tab === 'events'" @click="chooseTab('events')">事件时间轴 <span class="badge">{{ events.length }}</span></button>
         <button class="nav-link" :class="{ active: tab === 'relations' }" :aria-pressed="tab === 'relations'" @click="chooseTab('relations')">实体关系图 <span class="badge">{{ graph.nodes.length }}</span></button>
       </div>
+      <button ref="expandButton" type="button" class="graph-expand" :aria-pressed="expanded" @click="toggleView">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path :d="expanded ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6'" />
+        </svg>
+        {{ expanded ? "退出全屏" : "全屏" }}
+      </button>
     </header>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
-    <p v-else-if="loadError" class="empty-state">无法加载 Archify 图谱，请刷新页面重试。</p>
+    <p v-else-if="loadError || rendered.error" class="empty-state">无法加载图谱。<button class="text-action" @click="loadTemplate">重新加载</button></p>
     <div v-else-if="source" class="workspace-graph-stage">
       <Transition name="workspace-graph-fade" mode="out-in">
         <iframe :key="tab" ref="frame" :srcdoc="source" :title="model.title" class="workspace-graph-frame" @load="bindViewer"></iframe>
@@ -215,9 +266,9 @@ onUnmounted(() => {
             <li v-for="fact in entry.facts" :key="fact.label"><strong>{{ fact.label }}</strong> {{ fact.text }}</li>
           </ul>
           <details v-if="entry.context && entry.context !== entry.text"><summary>原文上下文</summary><p>{{ entry.context }}</p></details>
-          <button v-if="entry.itemId" type="button" class="text-action" @click="emit('focus', { task: entry.task, itemId: entry.itemId, locateSource: true })">定位原文 ↗</button>
+          <button v-if="entry.itemId" type="button" class="text-action" @click="locate(entry)">定位原文 ↗</button>
         </li>
       </ul>
     </section>
-  </section>
+  </dialog>
 </template>

@@ -35,6 +35,11 @@ public class AgentBridge {
     public JsonNode invoke(Object envelope, boolean remote, Consumer<JsonNode> onProgress) {
         Process process = null;
         try {
+            if (remote) {
+                com.fasterxml.jackson.databind.node.ObjectNode input = mapper.valueToTree(envelope);
+                LocalMentions.enrich(input);
+                envelope = input;
+            }
             process = new ProcessBuilder(node, "agent/bridge.mjs")
                     .directory(projectRoot.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             Process activeProcess = process;

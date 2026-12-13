@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 @Service
 @org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization
 public class JobService {
+    @org.springframework.beans.factory.annotation.Autowired private CollaborationService collaboration;
     private final WorkspaceRepository repository;
     private final WorkspaceService workspace;
     private final AgentBridge bridge;
@@ -27,6 +28,7 @@ public class JobService {
     private final Map<String, JsonNode> progress = new ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicInteger scheduled = new java.util.concurrent.atomic.AtomicInteger();
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(500));
+    @org.springframework.beans.factory.annotation.Value("${semanote.job-workers:1}") private int workers = 1;
 
     public JobService(WorkspaceRepository repository, WorkspaceService workspace, AgentBridge bridge, ModelSettingsService modelSettings) {
         this.repository = repository; this.workspace = workspace; this.bridge = bridge; this.modelSettings=modelSettings;
@@ -34,6 +36,9 @@ public class JobService {
 
     @PostConstruct
     public void recoverInterrupted() {
+        if (workers < 1 || workers > 4) throw new IllegalArgumentException("Job workers must be between 1 and 4");
+        executor.setMaximumPoolSize(workers);
+        executor.setCorePoolSize(workers);
         repository.jdbc().update("UPDATE annotationJob SET state='interrupted',errorMessage=?,updatedAt=? WHERE state IN ('queued','running')", "服务曾中断，未形成完整回执；显式重试可能重新调用全部层，请先核对供应商记录。", WorkspaceService.now());
     }
 
@@ -43,11 +48,12 @@ public class JobService {
     public boolean busy() { return scheduled.get() > 0; }
 
     public List<Map<String, Object>> list() {
-        return repository.jdbc().queryForList("SELECT j.id,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId ORDER BY j.createdAt DESC,j.id");
+        return repository.jdbc().queryForList("SELECT j.id,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY j.createdAt DESC,j.id");
     }
 
     public Map<String, Object> job(String jobId) {
         Map<String, Object> job = repository.one("SELECT * FROM annotationJob WHERE id=?", jobId);
+        if (collaboration != null) collaboration.requireRead(job.get("documentId").toString());
         job.put("request", repository.parse(job.remove("requestJson")));
         job.put("response", repository.parse(job.remove("responseJson")));
         job.put("progress", progress.get(jobId));
@@ -57,6 +63,7 @@ public class JobService {
     public synchronized Map<String, Object> start(JsonNode body) {
         requireConsent(body);
         String documentId = WorkspaceService.requiredText(body, "documentId"), revisionId = WorkspaceService.requiredText(body, "revisionId");
+        if (collaboration != null) collaboration.requireWrite(documentId);
         String jobId = WorkspaceService.requiredText(body, "requestId");
         if (!jobId.matches("[A-Za-z0-9_-]{1,100}")) throw new ApiFailure(400, "invalidRequestId", "请求身份格式不正确。");
         // Storage uses UUID-sized IDs; browser request IDs are UUIDs.
@@ -83,6 +90,7 @@ public class JobService {
     public synchronized Map<String, Object> retry(String previousId, JsonNode body) {
         requireConsent(body);
         Map<String, Object> previous = job(previousId);
+        if (collaboration != null) collaboration.requireWrite(previous.get("documentId").toString());
         if (!List.of("failed", "partialFailure", "interrupted").contains(previous.get("state"))) throw new ApiFailure(409, "notRetryable", "该任务无需重试，或仍在处理中。");
         Map<String, Object> document = workspace.document(previous.get("documentId").toString());
         if (!previous.get("revisionId").equals(document.get("currentRevisionId")) || Boolean.TRUE.equals(document.get("archived"))) throw new ApiFailure(409, "staleRevision", "旧修订任务保留历史，请为当前文本发起新标注。");

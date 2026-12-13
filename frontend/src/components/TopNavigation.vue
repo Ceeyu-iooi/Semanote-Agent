@@ -1,65 +1,285 @@
 <script setup>
+// Vue port of Papilot src/web/main.tsx sidebar and task rows (MIT).
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
+import { request } from "../api.js";
+import ActivityOrb from "./ActivityOrb.vue";
+import ModelPicker from "./ModelPicker.vue";
+import ActionMenu from "./ActionMenu.vue";
 import AppIcon from "./AppIcon.vue";
-import ThemeToggle from "./ThemeToggle.vue";
-import logo from "../assets/semanote-mark.svg";
-import { toRef } from "vue";
-import { useNavIndicator } from "../useNavIndicator.js";
+import { sessionUser } from "../session.js";
+import { documentStatus } from "../annotationPresentation.js";
+import { avatars } from "../avatars.js";
+import logo from "../assets/semanote.svg";
 const props = defineProps({
-  page: String,
+  providers: Array,
+  jobs: { type: Array, default: () => [] },
+  page: String, currentJob:Object, progress:Object, importing:Boolean,
   activeCount: Number,
   runningCount: Number,
   hasDocument: Boolean,
+  documents: { type: Array, default: () => [] },
+  currentId: String,
 });
-const { nav, indicator, update } = useNavIndicator(toRef(props, "page"));
-defineEmits(["navigate", "settings", "exit"]);
+const provider = defineModel("provider");
+const emit = defineEmits([
+  "create", "configure",
+  "navigate",
+  "settings",
+  "exit",
+  "open",
+  "archive",
+  "rename",
+]);
+const collapsed = ref(localStorage.getItem("semanote.sidebar") === "collapsed");
+let rememberedPins = [];
+try {
+  const stored = JSON.parse(localStorage.getItem("semanote.pinned") || "[]");
+  if (Array.isArray(stored)) rememberedPins = stored;
+} catch {}
+const pinned = ref(rememberedPins.filter(value => typeof value === "string").slice(0, 16));
+const extra = ref([]);
+watch([pinned, () => props.documents], async ([ids, rows], _, cleanup) => {
+  const missing = ids.filter(id => !rows.some(row => row.id === id));
+  extra.value = [];
+  if (!missing.length || !rows.length) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  try {
+    const result = await request("/documents/pinned?ids=" + encodeURIComponent(missing.join(",")), {signal: controller.signal});
+    if (!controller.signal.aborted) extra.value = result;
+  } catch { /* The recent page remains usable when pinned metadata is offline. */ }
+}, {immediate:true});
+const tabBar = ref(null);
+watch(() => props.page, async () => {
+  await nextTick();
+  tabBar.value?.querySelector("[aria-current]")?.scrollIntoView({inline:"nearest",block:"nearest"});
+});
+function toggleSidebar() {
+  collapsed.value = !collapsed.value;
+  localStorage.setItem(
+    "semanote.sidebar",
+    collapsed.value ? "collapsed" : "open",
+  );
+  document
+    .querySelector(".workspace-app")
+    ?.classList.toggle("sidebar-collapsed", collapsed.value);
+}
+function toggleNavigation() {
+  if (window.matchMedia("(max-width: 760px)").matches)
+    expanded.value = !expanded.value;
+  else toggleSidebar();
+}
+function rowActions(item) {
+  return [
+    {
+      label: "重命名…",
+      icon: "annotate",
+      select: () => emit("rename", item.id),
+    },
+    {
+      label: pinned.value.includes(item.id) ? "取消置顶" : "置顶文本",
+      icon: "pin",
+      select: () => pin(item),
+    },
+    {
+      label: "删除文本…",
+      icon: "trash",
+      danger: true,
+      select: () => {
+        if (window.confirm("移入回收站？原文及标注历史可恢复。"))
+          emit("archive", item, true);
+      },
+    },
+  ];
+}
+function pin(item) {
+  pinned.value = pinned.value.includes(item.id)
+    ? pinned.value.filter((id) => id !== item.id)
+    : [item.id, ...pinned.value].slice(0, 16);
+  localStorage.setItem("semanote.pinned", JSON.stringify(pinned.value));
+}
+onMounted(() =>
+  document
+    .querySelector(".workspace-app")
+    ?.classList.toggle("sidebar-collapsed", collapsed.value),
+);
+const peek = ref(false);
+function previewSidebar(event) {
+  if (collapsed.value && event.pointerType === "mouse" && innerWidth > 760)
+    peek.value = event.clientX <= 10 || (peek.value && event.clientX <= 264);
+}
+onMounted(() => window.addEventListener("pointermove",previewSidebar));
+onUnmounted(() => window.removeEventListener("pointermove",previewSidebar));
+watch(collapsed, () => peek.value = false);
+const expanded = ref(false),
+  query = ref("");
 const entries = [
-  ["dashboard", "总览", "chart"],
-  ["library", "文本库", "library"],
-  ["workspace", "标注工作台", "annotate"],
-  ["jobs", "标注任务", "jobs"],
+  ["dashboard", "总览", "overview"],
   ["statistics", "统计概览", "chart"],
-  ["logs", "调用日志", "jobs"],
+  ["collaboration", "任务管理", "jobs"],
+  ["library", "文本库", "library"],
 ];
+const origin=ref("library");
+const section=computed(()=>({
+  workspace:origin.value, insights:origin.value, logs:"statistics",
+  jobs:"collaboration", users:"collaboration",
+}[props.page] || props.page));
+watch(section,value=>{ if(entries.some(([id])=>id===value)) origin.value=value; },{immediate:true});
+const tabs=computed(()=>{
+  if(["workspace","insights"].includes(props.page) || section.value==="library")
+    return [entries[3],["workspace","标注工作区","pen"],["insights","文本统计","chart"]];
+  if(section.value==="statistics") return [["statistics","标注统计","chart"],["logs","用量统计","jobs"]];
+  if(section.value==="collaboration") return [["collaboration","团队进度","overview"],["jobs","任务队列","jobs"],
+    ...(sessionUser.value?.role==="admin" && sessionUser.value.authEnabled ? [["users","用户管理","settings"]] : [])];
+  return [entries[0],entries[3],entries[2],entries[1]];
+});
+const recent = computed(() =>
+  [...props.documents, ...extra.value]
+    .filter(
+      (row) =>
+        !row.archived &&
+        row.title.toLowerCase().includes(query.value.toLowerCase()),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(pinned.value.includes(b.id)) -
+          Number(pinned.value.includes(a.id)) ||
+        String(b.updatedAt).localeCompare(String(a.updatedAt)),
+    )
+    .slice(0, 16),
+);
+function navigate(id) {
+  peek.value = false;
+  emit("navigate", id);
+  expanded.value = false;
+}
+function settings() {
+  expanded.value = false;
+  emit("settings");
+}
+function closeDrawer(event) {
+  if (event.key === "Escape") peek.value = expanded.value = false;
+}
+onMounted(() => window.addEventListener("keydown", closeDrawer));
+onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
 </script>
 <template>
-  <header class="product-navigation navbar">
-    <a
-      href="/"
-      class="product-brand"
-      @click.prevent="$emit('navigate', 'dashboard')"
-      ><img class="product-monogram" :src="logo" alt=""
-      ><span>Semanote<small>TEXT ANNOTATION</small></span></a
-    >
-    <nav ref="nav" aria-label="主导航" class="top-navigation nav nav-pills sliding-navigation" @scroll="update">
-      <span class="nav-indicator" :style="indicator" aria-hidden="true"></span>
+  <button
+    v-if="expanded"
+    class="sidebar-scrim"
+    aria-label="关闭导航"
+    @click="expanded = false"
+  ></button>
+  <aside
+    class="sidebar"
+    :class="{ 'is-open': expanded, 'is-collapsed': collapsed, 'is-peeking': peek }"
+    aria-label="工作区导航"
+  >
+    <header class="sidebar-header">
+      <button class="project-switcher" @click="navigate('dashboard')">
+        <img :src="logo" alt="" width="32"/><span class="project-switcher-name">Semanote</span></button
+      ><button
+        class="icon-button collapse-control"
+        :aria-label="collapsed ? '固定侧栏' : '收起侧栏'" :aria-expanded="!collapsed"
+        @click="toggleSidebar"
+      >
+        <AppIcon name="panel" />
+      </button>
+    </header>
+    <nav class="sidebar-actions" v-slide aria-label="主导航">
       <button
-        v-for="[id, name, icon] in entries"
+        v-for="[id, label, icon] in entries"
         :key="id"
         class="nav-link"
-        :class="{ active: page === id }"
-        :aria-current="page === id ? 'page' : undefined"
-        :disabled="id === 'workspace' && !hasDocument"
-        @click="$emit('navigate', id)"
+        :class="{ active: section === id }"
+        :aria-current="section === id ? 'page' : undefined"
+        @click="navigate(id)"
       >
-        <AppIcon :name="icon" :size="16" /><span>{{ name }}</span
-        ><small v-if="id === 'library'">{{ activeCount }}</small
-        ><small v-if="id === 'jobs' && runningCount">{{ runningCount }}</small>
+        <AppIcon :name="icon" :size="18" /><span class="nav-label">{{
+          label
+        }}</span
+        ><small v-if="id === 'library'" class="nav-meta">{{
+          activeCount?.toLocaleString()
+        }}</small>
       </button>
     </nav>
-    <div class="navigation-utilities">
-      <ThemeToggle />
-      <a href="/developer" aria-label="开发者中心" title="开发者中心"
-        ><AppIcon name="code" :size="18" /><span>开发者</span></a
-      ><button aria-label="设置" @click="$emit('settings')">
-        <AppIcon name="settings" :size="18" /><span>设置</span>
+    <button class="new-text" @click="expanded = false; emit('create')"><AppIcon name="plus" :size="16"/>新建文本</button>
+    <div class="task-list-tools">
+      <label class="sidebar-search"
+        ><AppIcon name="search" :size="16" /><input
+          v-model="query"
+          type="search"
+          placeholder="搜索最近文本…"
+          aria-label="搜索最近文本" /></label
+      ><button
+        class="icon-button"
+        aria-label="自动标注队列"
+        @click="navigate('jobs')"
+      >
+        <AppIcon name="jobs" :size="18" />
       </button>
-      <button class="mobile-exit" aria-label="退出工作区" @click="$emit('exit')"><AppIcon name="exit" /></button>
     </div>
+    <div class="task-list" aria-label="最近进行的文本标注">
+      <p class="sidebar-section-title">最近文本</p>
+      <div
+        v-for="item in recent"
+        :key="item.id"
+        class="task-row"
+        :class="{ active: page === 'workspace' && currentId === item.id }"
+      >
+        <button
+          class="task-open"
+          @click="
+            emit('open', item.id);
+            expanded = false;
+          "
+        >
+          <span>{{ item.title }}</span><small
+            ><span
+              class="task-state-dot"
+              :class="item.currentSnapshotId ? 'saved' : 'pending'"
+            ></span
+            >{{ documentStatus(item, jobs) }}</small
+          >
+        </button>
+        <AppIcon
+          v-if="pinned.includes(item.id)"
+          class="task-pin"
+          name="pin"
+          :size="14"
+        />
+        <ActionMenu :label="'操作 ' + item.title" :actions="rowActions(item)" />
+      </div>
+      <p v-if="!recent.length" class="task-list-empty">
+        {{ query ? "没有匹配的文本" : "打开文本后，在这里继续标注" }}
+      </p>
+    </div>
+    <footer class="sidebar-footer">
+      <button class="brand" @click="settings">
+        <img class="member-avatar" :src="avatars[sessionUser?.avatar ?? 0]" alt=""/><span><small>{{
+            sessionUser?.displayName || sessionUser?.username || "本机用户"
+          }}</small></span
+        ></button
+      ><button class="icon-button" aria-label="设置" @click="settings">
+        <AppIcon name="settings" :size="20" />
+      </button>
+    </footer>
+  </aside>
+  <header class="workspace-navigation">
+    <button
+      class="icon-button sidebar-toggle"
+      :aria-label="collapsed ? '展开侧栏' : '切换导航'"
+      :aria-expanded="expanded"
+      @click="toggleNavigation"
+    >
+      <AppIcon name="panel" /></button>
+    <nav ref="tabBar" v-slide class="glass-tabs" aria-label="工作区页面">
+      <button v-for="[id,label,icon] in tabs" :key="id" :disabled="['workspace','insights'].includes(id) && !hasDocument"
+        :aria-current="page === id ? 'page' : undefined" @click="navigate(id)">
+        <AppIcon :name="icon" :size="16"/>{{ label }}
+      </button>
+    </nav>
+    <ActivityOrb :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
+    <ModelPicker v-model="provider" :providers="providers" @configure="emit('configure')"/>
   </header>
-  <aside class="side-navigation" aria-label="快捷导航">
-    <button v-for="[id, name, icon] in entries" :key="id" :class="{ active: page === id }" :aria-label="name" :title="name" :aria-current="page === id ? 'page' : undefined" :disabled="id === 'workspace' && !hasDocument" @click="$emit('navigate', id)"><AppIcon :name="icon" /></button>
-  </aside>
-  <aside class="side-navigation side-exit" aria-label="本机服务">
-    <button type="button" title="退出工作区" aria-label="退出工作区" @click="$emit('exit')"><AppIcon name="exit" /></button>
-  </aside>
 </template>

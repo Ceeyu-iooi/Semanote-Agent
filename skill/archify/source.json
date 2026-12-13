@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/tt-a1i/archify",
+  "retrieval": "main archive; extracted archify package only",
+  "observedRepositoryHead": "81c6be8d87090670c45d08a8f97f9d29c5af0bec",
+  "version": "3.2.0",
+  "sha256": {
+    "SKILL.md": "1382cfb7108b05e500b82af93c04fd7b694430d3908039bd92d634f01c1e7181",
+    "bin/archify.mjs": "3cebcee3fa339e3b98deacae8cb9a5570525e003d8823368d304d904ba9ceecd",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
+}

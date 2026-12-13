@@ -2,13 +2,13 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Semanote · B/S 系统框架",
+    "title": "Semanote · 浏览器与服务器全流程",
     "locale": "zh-CN",
     "output": "docs/diagrams/system-architecture.html",
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/Ceeyu-iooi/Semanote-Agent.git",
-      "revision": "5ec94e4e1823d0fe644782f613682ecf0d5099fa",
+      "revision": "0502a84058f16481dd53dbf917179d193ca9911a",
       "link_mode": "local-only"
     }
   },
@@ -16,125 +16,73 @@
     {
       "id": "browser",
       "type": "external",
-      "label": "浏览器",
-      "sublabel": "本机 / 授权局域网",
+      "label": "浏览器与 Vue",
+      "sublabel": "标注 · 修正 · 提交 · 验收",
       "pos": [
         40,
-        40
+        60
       ],
       "size": [
-        160,
-        72
+        200,
+        76
       ],
       "sources": [
         {
-          "path": "docs/web-contract.md",
-          "line": 7,
-          "end_line": 19
+          "path": "frontend/src/components/CollaborationView.vue",
+          "line": 1,
+          "end_line": 45
+        },
+        {
+          "path": "frontend/src/main.js",
+          "line": 1,
+          "end_line": 30
         }
       ]
     },
     {
-      "id": "vue",
-      "type": "frontend",
-      "label": "Vue 工作台",
-      "sublabel": "顶部导航 · 沉浸标注 · 逐篇图表",
+      "id": "proxy",
+      "type": "security",
+      "label": "OpenResty 入口",
+      "sublabel": "HTTPS · 精确域名",
       "pos": [
-        300,
-        40
+        380,
+        60
       ],
       "size": [
-        200,
-        72
+        190,
+        76
       ],
       "sources": [
         {
-          "path": "frontend/src/App.vue",
+          "path": "docs/server-deployment.md",
           "line": 1,
-          "end_line": 25
-        },
-        {
-          "path": "frontend/src/api.js",
-          "line": 1,
-          "end_line": 14
+          "end_line": 30
         }
       ]
     },
     {
       "id": "spring",
       "type": "backend",
-      "label": "Spring Boot 服务",
-      "sublabel": "REST /api/v1 · 版本与任务",
+      "label": "Spring Boot",
+      "sublabel": "会话 · 角色 · 任务范围",
       "pos": [
-        640,
-        40
+        720,
+        60
       ],
       "size": [
-        200,
-        72
+        210,
+        76
       ],
       "sources": [
+        {
+          "path": "backend/src/main/java/io/semanote/api/SessionFilter.java",
+          "line": 1,
+          "end_line": 46
+        },
         {
           "path": "backend/src/main/java/io/semanote/api/WorkspaceController.java",
-          "line": 15,
-          "end_line": 47
-        },
-        {
-          "path": "backend/src/main/java/io/semanote/service/JobService.java",
-          "line": 95,
-          "end_line": 115
-        }
-      ]
-    },
-    {
-      "id": "agent",
-      "type": "backend",
-      "label": "JavaScript 智能体",
-      "sublabel": "Node.js · 十一层校验",
-      "pos": [
-        980,
-        40
-      ],
-      "size": [
-        200,
-        72
-      ],
-      "sources": [
-        {
-          "path": "backend/src/main/java/io/semanote/agent/AgentBridge.java",
-          "line": 28,
-          "end_line": 56
-        },
-        {
-          "path": "agent/bridge.mjs",
-          "line": 5,
-          "end_line": 18
-        }
-      ]
-    },
-    {
-      "id": "reference",
-      "type": "frontend",
-      "label": "独立开发者中心",
-      "sublabel": "设计 · Archify · 实际 Git",
-      "pos": [
-        300,
-        250
-      ],
-      "size": [
-        200,
-        72
-      ],
-      "sources": [
-        {
-          "path": "frontend/src/components/DeveloperCenter.vue",
-          "line": 4,
-          "end_line": 23
-        },
-        {
-          "path": "frontend/src/main.js",
-          "line": 1,
-          "end_line": 8
+          "line": 20,
+          "end_line": 50
         }
       ]
     },
@@ -142,114 +90,270 @@
       "id": "mysql",
       "type": "database",
       "label": "MySQL 8.4",
-      "sublabel": "修订 · 候选 · 保存快照",
+      "sublabel": "用户 · 修订 · 快照 · 审计",
       "pos": [
-        640,
-        250
+        720,
+        290
       ],
       "size": [
-        200,
-        72
+        210,
+        76
       ],
       "sources": [
         {
           "path": "backend/src/main/resources/schema.sql",
-          "line": 12,
-          "end_line": 63
+          "line": 80,
+          "end_line": 92
         },
         {
-          "path": "backend/src/main/java/io/semanote/service/WorkspaceService.java",
-          "line": 143,
-          "end_line": 191
+          "path": "backend/src/main/java/io/semanote/service/CollaborationService.java",
+          "line": 120,
+          "end_line": 165
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "messagebus",
+      "label": "有界任务队列",
+      "sublabel": "双工作线程 · 显式重试",
+      "pos": [
+        1060,
+        60
+      ],
+      "size": [
+        200,
+        76
+      ],
+      "sources": [
+        {
+          "path": "backend/src/main/java/io/semanote/service/JobService.java",
+          "line": 30,
+          "end_line": 55
+        },
+        {
+          "path": "deploy/compose.yaml",
+          "line": 25,
+          "end_line": 44
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "Node.js 智能体",
+      "sublabel": "分块 · 合并推理 · 本地校验",
+      "pos": [
+        1060,
+        290
+      ],
+      "size": [
+        200,
+        76
+      ],
+      "sources": [
+        {
+          "path": "backend/src/main/java/io/semanote/agent/AgentBridge.java",
+          "line": 35,
+          "end_line": 65
+        },
+        {
+          "path": "agent/agent.js",
+          "line": 1,
+          "end_line": 20
+        }
+      ]
+    },
+    {
+      "id": "cache",
+      "type": "database",
+      "label": "受限运行目录",
+      "sublabel": "供应商配置 · 缓存 · 元数据",
+      "pos": [
+        1060,
+        520
+      ],
+      "size": [
+        210,
+        76
+      ],
+      "sources": [
+        {
+          "path": "deploy/compose.yaml",
+          "line": 33,
+          "end_line": 43
+        },
+        {
+          "path": "agent/provider.js",
+          "line": 1,
+          "end_line": 30
         }
       ]
     },
     {
       "id": "provider",
       "type": "cloud",
-      "label": "所选模型服务",
-      "sublabel": "供应商注册表 · 显式选择",
+      "label": "所选模型供应商",
+      "sublabel": "仅经同意外发待标注文本",
       "pos": [
-        980,
-        250
+        1420,
+        290
       ],
       "size": [
-        200,
-        72
+        220,
+        76
       ],
       "sources": [
         {
           "path": "agent/provider.js",
-          "line": 28,
-          "end_line": 58
+          "line": 1,
+          "end_line": 30
         },
         {
-          "path": "agent/provider.js",
-          "line": 28,
-          "end_line": 58
+          "path": "backend/src/main/java/io/semanote/service/JobService.java",
+          "line": 108,
+          "end_line": 120
+        }
+      ]
+    },
+    {
+      "id": "actions",
+      "type": "cloud",
+      "label": "GitHub Actions",
+      "sublabel": "main 更新后串行部署",
+      "pos": [
+        40,
+        520
+      ],
+      "size": [
+        210,
+        76
+      ],
+      "sources": [
+        {
+          "path": ".github/workflows/deploy.yml",
+          "line": 1,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "deploy",
+      "type": "backend",
+      "label": "部署与恢复入口",
+      "sublabel": "构建测试 · 备份 · 健康检查",
+      "pos": [
+        720,
+        520
+      ],
+      "size": [
+        210,
+        76
+      ],
+      "sources": [
+        {
+          "path": "deploy/deploy.sh",
+          "line": 1,
+          "end_line": 34
         }
       ]
     }
   ],
   "connections": [
     {
-      "id": "browser-vue",
       "from": "browser",
-      "to": "vue",
-      "label": "网页访问",
+      "to": "proxy",
+      "label": "HTTPS",
       "variant": "emphasis"
     },
     {
-      "id": "vue-spring",
-      "from": "vue",
+      "from": "proxy",
       "to": "spring",
-      "label": "HTTP JSON",
+      "label": "同源 REST",
       "variant": "emphasis"
     },
     {
-      "id": "spring-agent",
-      "from": "spring",
-      "to": "agent",
-      "label": "stdin / stdout",
-      "variant": "default"
-    },
-    {
-      "id": "vue-reference",
-      "from": "vue",
-      "to": "reference",
-      "label": "独立 /developer",
-      "variant": "default"
-    },
-    {
-      "id": "spring-mysql",
       "from": "spring",
       "to": "mysql",
-      "label": "JDBC 事务",
+      "label": "事务与快照",
       "variant": "default"
     },
     {
-      "id": "agent-provider",
+      "from": "spring",
+      "to": "jobs",
+      "label": "自动标注入队",
+      "variant": "emphasis"
+    },
+    {
+      "from": "jobs",
+      "to": "agent",
+      "label": "JSON / NDJSON",
+      "variant": "dashed"
+    },
+    {
       "from": "agent",
       "to": "provider",
       "label": "同意后 HTTPS",
       "variant": "security"
+    },
+    {
+      "from": "agent",
+      "to": "cache",
+      "label": "隔离配置与缓存",
+      "variant": "default"
+    },
+    {
+      "from": "actions",
+      "to": "deploy",
+      "label": "受限 SSH",
+      "variant": "security"
+    },
+    {
+      "from": "deploy",
+      "to": "mysql",
+      "label": "更新前备份",
+      "variant": "default"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "服务器：私有容器网络与回环入口",
+      "wraps": [
+        "proxy",
+        "spring",
+        "mysql",
+        "jobs",
+        "agent",
+        "cache",
+        "deploy"
+      ],
+      "pad": 24
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "智能标注 + 人工修正",
+      "title": "协作闭环",
       "items": [
-        "自动结果先存候选；显式保存才更新当前快照",
-        "人工修正生成新版本，统计/导出固定同一保存快照"
+        "管理员分配，标注员修正后保存快照并提交",
+        "指定验收员通过或退回；验收始终绑定提交快照"
       ]
     },
     {
       "dot": "slate",
-      "title": "运行与数据边界",
+      "title": "状态和数据",
       "items": [
-        "网页可显式开启局域网共享；MySQL 保持本机监听",
-        "Host/Origin 白名单与网段防火墙限制；共享同一工作空间，无多用户分配"
+        "服务端按任务限制读取、写入、统计和导出",
+        "模型调用不持有数据库行锁；保存与提交通过行锁互斥"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "部署边界",
+      "items": [
+        "MySQL 无公网端口，运行资料独立于代码目录",
+        "main 的后续更新由工作流部署；本轮初次部署为功能候选"
       ]
     }
   ]

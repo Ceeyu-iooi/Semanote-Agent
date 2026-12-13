@@ -2,6 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { entityNames, labelNames } from "../api.js";
 import { frequencyGroups } from "../annotationPresentation.js";
+import LingxiChart from "./charts/LingxiChart.vue";
 import PointerTip from "./PointerTip.vue";
 import { placeWords } from "../wordCloud.js";
 const props = defineProps({
@@ -95,7 +96,7 @@ const name = (row) =>
       </header>
       <div class="frequency-caption"><span>{{ grouping === "label" ? "类别分布" : "词项频次" }}</span><span>选择查看原文</span></div>
       <div v-if="grouping === 'label' && groups.length" class="frequency-donut-layout">
-        <div class="frequency-donut" :style="{ background: ringGradient }"><div><strong>{{ total }}</strong><small>次标注</small></div></div>
+        <LingxiChart type="donut" title="类别分布" :groups="groups.map(row=>({model:name(row),total:row.count}))"/>
         <div class="frequency-donut-legend"><button v-for="(row, index) in groups" :key="row.key" :class="{ selected: selected?.key === row.key }" :aria-pressed="selected?.key === row.key" @click="selectedKey = row.key"><i :style="{ background: palette[index % palette.length] }"></i><span>{{ name(row) }}</span><strong>{{ row.count }}</strong></button></div>
       </div>
     </div>

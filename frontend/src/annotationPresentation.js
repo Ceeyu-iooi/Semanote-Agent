@@ -1,3 +1,52 @@
+/** Local reuse counts chunk/layer pairs. Provider caching counts only input tokens. */
+export function executionSummary(run) {
+  if (!run) return "";
+  const parts = [];
+  if (Number.isFinite(run.durationMs)) {
+    parts.push(run.durationMs < 1000 ? `${run.durationMs} 毫秒` : `${(run.durationMs / 1000).toFixed(1)} 秒`);
+  }
+  if (Number.isInteger(run.networkCalls)) parts.push(`远程 ${run.networkCalls} 次`);
+  if (run.requestedLayers > 0 && Number.isInteger(run.reusedLayers)) {
+    parts.push(`分块图层复用 ${run.reusedLayers}/${run.requestedLayers}`);
+  } else if (run.localCacheHits) parts.push(`本地复用 ${run.localCacheHits} 块`);
+  if (run.networkCalls > 0) {
+    const known = run.promptTokens > 0 && Number.isInteger(run.cachedTokens) &&
+      run.cachedTokens >= 0 && run.cachedTokens <= run.promptTokens;
+    parts.push(known ? `输入缓存 ${(100 * run.cachedTokens / run.promptTokens).toFixed(1)}%` : "输入缓存未知");
+  }
+  if (run.localNlp?.engine === "unavailable") parts.push("HanLP 不可用，已使用原文校验");
+  else if (run.localNlp?.engine === "hanlp-portable-1.8.6") {
+    parts.push("HanLP" + (run.localNlp.hit ? " 本地复用" : " 本地分析") +
+      (run.localNlp.offered ? " · 提供 " + run.localNlp.offered + " 条候选" : ""));
+  }
+  if (run.cacheWriteFailures) parts.push(`缓存写入失败 ${run.cacheWriteFailures} 块`);
+  return parts.join(" · ");
+}
+
+/** Jobs are newest first. Never reapply a candidate across revisions or over its saved result. */
+export function chooseCandidate(doc, jobs, preferredId = null) {
+  const snapshot = doc.snapshot;
+  const savedAt = snapshot && Date.parse(snapshot.createdAt);
+  if (snapshot && !Number.isFinite(savedAt)) return null;
+  for (const job of jobs) {
+    if (job.documentId !== doc.id || job.revisionId !== doc.currentRevisionId) continue;
+    // A failed NER-only job can have usable draft rows. Restore it only
+    // when explicitly opened, never in place of a newer usable candidate.
+    const selectedFailure = preferredId && job.id === preferredId && job.state === "failed";
+    if (!selectedFailure && !["success", "partialFailure", "queued", "running"].includes(job.state)) continue;
+    if (snapshot && (job.id === snapshot.jobId || !(Date.parse(job.createdAt) > savedAt))) continue;
+    return job;
+  }
+  return null;
+}
+
+export function documentStatus(doc, jobs) {
+  if (doc.currentSnapshotId) return "已保存";
+  const job = chooseCandidate(doc, jobs);
+  if (!job) return "待标注";
+  return ["queued", "running"].includes(job.state) ? "标注中" : "候选待保存";
+}
+
 /** A pending candidate owns its view; saved layers cannot masquerade as new inference progress. */
 export function resolveDisplayLayers(
   historicalSnapshot,
@@ -49,6 +98,16 @@ export function frequencyGroups(items, groupBy = "term") {
     group.count = group.positions.size;
   }
   return [...groups.values()];
+}
+
+/** 视觉换行只由 paragraphs 层决定：段落边界即原文强边界（换行/句末）。
+ * semantic 是弱边界，只在段落内部做片段高亮（.mark-semantic），并入换行会把句子切成半行。 */
+export function visualBreaks(layers, enabledTasks = []) {
+  if (!enabledTasks.includes("paragraphs")) return [];
+  const starts = (layers?.paragraphs?.result?.items || [])
+    .map((item) => item?.spans?.[0]?.start)
+    .filter((start) => Number.isInteger(start) && start > 0);
+  return [...new Set(starts)].sort((a, b) => a - b);
 }
 
 /** Sweep annotation boundaries once, instead of scanning every item for every text fragment. */

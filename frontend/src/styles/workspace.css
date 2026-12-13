@@ -34,7 +34,7 @@
   width: 32px;
   height: 36px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
   color: var(--color-primary);
   font-size: 24px;
   font-weight: 500;
@@ -216,7 +216,7 @@
   position: relative;
   min-width: 0;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-large);
   background: var(--color-canvas);
   padding: 13px 14px;
   transition:
@@ -266,7 +266,7 @@
   width: 24px;
   height: 24px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-small);
   font-size: 11px;
   background: var(--color-page);
   color: var(--color-primary);
@@ -296,7 +296,7 @@
   gap: 5px;
   min-height: 28px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   background: var(--color-page);
   padding: 5px 7px;
   text-align: left;
@@ -363,7 +363,7 @@
   height: 5px;
   width: 20px;
   background: var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   animation: extraction-pulse 1.5s ease-in-out infinite;
 }
 .extraction-waiting > span:nth-child(2) {
