@@ -19,7 +19,8 @@ const filters = reactive({
   size: 20,
 });
 let sequence = 0,
-  timer;
+  timer,
+  resettingPage = false;
 const options = ref({});
 const summary = computed(() => data.value?.summary || {});
 async function load() {
@@ -48,12 +49,25 @@ watch(
     sequence++;
     busy.value = true;
     expanded.value = null;
-    filters.page = 1;
+    if (filters.page !== 1) {
+      resettingPage = true;
+      filters.page = 1;
+    }
     clearTimeout(timer);
     timer = setTimeout(load, 180);
   },
 );
-watch(() => filters.page, () => {clearTimeout(timer); load();});
+watch(
+  () => filters.page,
+  () => {
+    if (resettingPage) {
+      resettingPage = false;
+      return;
+    }
+    clearTimeout(timer);
+    load();
+  },
+);
 onMounted(load);
 onUnmounted(() => {
   sequence++;
@@ -311,7 +325,15 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
       条请求未取得完整用量，{{
         summary.unknownCacheUsage || 0
       }}
+<<<<<<< HEAD
+      条未取得缓存用量。{{
+        summary.equivalentApiValue == null
+          ? "未配置服务价格，因此不推算金额。"
+          : "等效 API 价值按公开阶梯价估算，未计价调用不纳入合计。"
+      }}日志不含原文与密钥。
+=======
       条未取得缓存用量。等效价值仅计入可估价的请求。日志不含原文与密钥。
+>>>>>>> origin/develop
     </p>
   </section>
 </template>

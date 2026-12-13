@@ -87,16 +87,26 @@ const graphFocus = ref(null);
 const accountBusy = ref(false);
 const settingsSearch = ref("");
 const settingEntries = computed(() => [
-  ["general", "通用"],
-  ["appearance", "外观"],
-  ["notifications", "通知"],
-  ["shortcuts", "快捷键"],
-  ["model", "模型 API"], ["usage", "使用统计"],
+  ["general", "通用", "模型 默认 开发者 退出 账户"],
+  ["appearance", "外观", "深色 浅色 主题 纸张 字体 字号 紧凑 动效"],
+  ["notifications", "通知", "任务 完成 提醒"],
+  ["shortcuts", "快捷键", "键盘 撤销 实体 选区"],
+  ["model", "模型 API", "供应商 密钥 key deepseek 阿里云 超时 token"],
+  ["usage", "使用统计", "日志 缓存 费用 token 统计"],
 ]);
+const filteredSettingEntries = computed(() => {
+  const q = settingsSearch.value.trim().toLowerCase();
+  if (!q) return settingEntries.value;
+  return settingEntries.value.filter(([, label, keywords]) =>
+    `${label} ${keywords}`.toLowerCase().includes(q),
+  );
+});
 async function switchAccount() {
   if (accountBusy.value) return;
   accountBusy.value = true;
   try {
+    settingsTab.value = "general";
+    settingsSearch.value = "";
     await send("/auth/logout", {});
     location.reload();
   } catch (error) {
@@ -511,12 +521,25 @@ function closeEditor() {
 }
 async function saveText() {
   if (editorBusy.value) return;
+  const trimmedTitle = editor.title.trim();
+  if (!trimmedTitle || Array.from(trimmedTitle).length > 200) {
+    editorError.value = "标题需为 1–200 个字符。";
+    return;
+  }
+  if (!editor.text.trim()) {
+    editorError.value = "正文不能为空。";
+    return;
+  }
+  if (Array.from(editor.text).length > 10000) {
+    editorError.value = "正文不能超过 10,000 个字符。";
+    return;
+  }
   const savedId = editor.id,
     session = editorSession,
     documentSession = documentSequence,
     wasInline = sourceEditing.value;
   const body = {
-    title: editor.title,
+    title: trimmedTitle,
     text: editor.text,
     rowVersion: editor.rowVersion,
   };
@@ -878,13 +901,8 @@ function draftItems(task) {
   const text = Array.from(displayText.value);
   return raw.map((item, index) => {
     let spans = [];
-    if (task === "segmentation" || task === "paragraphs") {
-      while (
-        task !== "paragraphs" &&
-        cursor < text.length &&
-        /\s/u.test(text[cursor])
-      )
-        cursor++;
+    if (task === "segmentation") {
+      while (cursor < text.length && /\s/u.test(text[cursor])) cursor++;
       const end = cursor + Array.from(item.itemText).length;
       if (text.slice(cursor, end).join("") === item.itemText)
         spans = [{ start: cursor, end, surfaceText: item.itemText }];
@@ -1584,7 +1602,8 @@ function startSourceEditing() {
 function cancelSourceEditing() {
   if (editorBusy.value) return;
   if (
-    editor.text !== editor.originalText &&
+    (editor.text !== editor.originalText ||
+      editor.title !== editor.originalTitle) &&
     !window.confirm("放弃尚未保存的原文修改？")
   )
     return;
@@ -1824,7 +1843,7 @@ function canExport() {
                   <button
                     v-if="!current.archived && canAnnotate && !editing && !sourceEditing"
                     class="btn btn-primary"
-                    :disabled="editing || sourceEditing || processing"
+                    :disabled="editing || sourceEditing || processing || isHistorical"
                     @click="showModel([current])"
                   >
                     <AppIcon name="play" />{{
@@ -2447,8 +2466,14 @@ function canExport() {
                                 item.label
                               }}</small
                               ><small
-                                >{{ activeLayer === "ner" ? "第 " + (item.spans[0].start + 1) + " 字起" : itemFrequency(item) + " 次出现" }}</small
-                              ></span
+                                >{{
+                                  activeLayer === "ner"
+                                    ? item.spans.length
+                                      ? "第 " + (item.spans[0].start + 1) + " 字起"
+                                      : "原文未找到"
+                                    : itemFrequency(item) + " 次出现"
+                                }}</small
+                              ></span>
                             ><span
                               v-if="activeLayer !== 'ner'" class="annotation-tag"
                               :class="`tag-${item.label || activeLayer}`"
@@ -2633,7 +2658,7 @@ function canExport() {
       class="workspace-dialog"
       @cancel.prevent="closeEditor"
     >
-      <form @submit.prevent="saveText">
+      <form novalidate @submit.prevent="saveText">
         <header>
           <div>
             <h2>{{ editor.id ? "编辑文本" : "新建文本" }}</h2>
@@ -2858,9 +2883,7 @@ function canExport() {
                 placeholder="搜索设置"
             /></label>
             <button
-              v-for="[id, label] in settingEntries.filter(([, label]) =>
-                label.toLowerCase().includes(settingsSearch.trim().toLowerCase()),
-              )"
+              v-for="[id, label] in filteredSettingEntries"
               :key="id"
               type="button"
               :class="{ selected: settingsTab === id }"
@@ -2869,6 +2892,9 @@ function canExport() {
             >
               <AppIcon :name="({general:'settings',appearance:'sun',notifications:'bell',shortcuts:'keyboard',model:'code',usage:'chart'})[id]" :size="18" />{{ label }}
             </button>
+            <p v-if="!filteredSettingEntries.length" class="muted settings-empty">
+              无匹配设置
+            </p>
           </nav>
           <div class="settings-content" :key="settingsTab">
 

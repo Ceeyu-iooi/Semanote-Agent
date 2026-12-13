@@ -98,7 +98,8 @@ public class WorkspaceService {
                 DocumentQueries.countParameters(filters));
         if (query.wantsFull()) return listRows(filters, true);
         long total = countDocuments(filters);
-        List<Map<String, Object>> rows = total == 0 ? List.of()
+        long offset = (long) (query.page() - 1) * query.size();
+        List<Map<String, Object>> rows = (total == 0 || offset >= total) ? List.of()
                 : mapRows(repository.jdbc().queryForList(
                         DocumentQueries.pageSql(filters, scope()),
                         DocumentQueries.pageParameters(filters, query.page(), query.size())), false);
@@ -162,6 +163,7 @@ public class WorkspaceService {
         String text = requiredText(body, "text"), documentTitle = title(body);
         ImportParser.validateText(text);
         String documentId = transaction.execute(status -> createDocument(documentTitle, text, Map.of("kind", "manual")));
+        invalidateCaches();
         return document(documentId);
     }
 
@@ -188,6 +190,7 @@ public class WorkspaceService {
             if (textChanged) repository.jdbc().update("INSERT INTO textRevision(id,documentId,revisionNumber,textBody,textHash,createdAt) VALUES (?,?,?,?,?,?)", revisionId, documentId, currentRevision.path("revisionNumber").asInt() + 1, text, fingerprint(text), now());
             if (textChanged) recordAuthor(revisionId);
         });
+        invalidateCaches();
         return document(documentId);
     }
 
@@ -231,6 +234,7 @@ public class WorkspaceService {
                 if (changed != chunk.size()) conflict();
             }
         });
+        invalidateCaches();
         return Map.of("count", entries.size());
     }
 
@@ -238,6 +242,7 @@ public class WorkspaceService {
         if (!body.path("archived").isBoolean()) throw new ApiFailure(400, "invalidArchive", "请明确归档或恢复。");
         int changed = repository.jdbc().update("UPDATE textDocument SET archived=?,rowVersion=rowVersion+1,updatedAt=? WHERE id=? AND rowVersion=?", body.path("archived").asBoolean(), now(), documentId, expectedVersion(body));
         if (changed != 1) { document(documentId); conflict(); }
+        invalidateCaches();
         return document(documentId);
     }
 
@@ -464,6 +469,8 @@ public class WorkspaceService {
         try {
             return statisticsFromCountersUnchecked();
         } catch (org.springframework.dao.DataAccessException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(WorkspaceService.class)
+                    .warn("Snapshot counter statistics unavailable, falling back to JSON aggregation: {}", unavailable.getClass().getSimpleName());
             return statisticsFromJson();
         }
     }
@@ -473,19 +480,23 @@ public class WorkspaceService {
         Map<String, Integer> itemCounts = new LinkedHashMap<>(), coverage = new LinkedHashMap<>();
         Map<String, Integer> entityLabels = new LinkedHashMap<>(), posLabels = new LinkedHashMap<>();
         for (String task : TASKS) { itemCounts.put(task, 0); coverage.put(task, 0); }
-        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.METRIC_TOTALS + scope)) {
-            String task = row.get("task").toString();
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.metricTotalsSql(scope))) {
+            Object taskValue = row.get("task");
+            if (taskValue == null) continue;
+            String task = taskValue.toString();
             if (!itemCounts.containsKey(task)) continue;
             itemCounts.put(task, ((Number) row.get("itemCount")).intValue());
             coverage.put(task, ((Number) row.get("coverage")).intValue());
         }
-        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.LABEL_TOTALS + scope)) {
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.labelTotalsSql(scope))) {
+            if (row.get("label") == null) continue;
             Map<String, Integer> target = "ner".equals(row.get("task")) ? entityLabels
                     : "pos".equals(row.get("task")) ? posLabels : null;
             if (target != null) target.put(row.get("label").toString(), ((Number) row.get("itemCount")).intValue());
         }
         Map<String, Integer> keywords = new LinkedHashMap<>();
-        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.KEYWORD_TOTALS + scope)) {
+        for (Map<String, Object> row : repository.jdbc().queryForList(DocumentQueries.keywordTotalsSql(scope))) {
+            if (row.get("itemText") == null) continue;
             keywords.put(row.get("itemText").toString(), ((Number) row.get("itemCount")).intValue());
         }
         long documentCount = countQuery(DocumentQueries.DOCUMENT_COUNT + scope);

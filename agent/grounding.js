@@ -72,9 +72,15 @@ export function sentenceEvidence(raw, text) {
     );
     let start = starts[occurrence],
       end = start + Array.from(item.itemText).length;
-    while (start > 0 && !/[。！？!?\n\r]/u.test(chars[start - 1])) start--;
-    while (end < chars.length && !/[。！？!?\n\r]/u.test(chars[end - 1])) end++;
-    while (end < chars.length && /[”’」』]/u.test(chars[end])) end++;
+    const isCloser = (ch) => /[”’」』]/u.test(ch);
+    const isSentenceEnd = (index) => {
+      let i = index;
+      while (i >= 0 && isCloser(chars[i])) i--;
+      return i >= 0 && /[。！？!?\n\r]/u.test(chars[i]);
+    };
+    while (start > 0 && !isSentenceEnd(start - 1)) start--;
+    while (end < chars.length && !isSentenceEnd(end - 1)) end++;
+    while (end < chars.length && isCloser(chars[end])) end++;
     const itemText = chars.slice(start, end).join("");
     return {
       ...item,

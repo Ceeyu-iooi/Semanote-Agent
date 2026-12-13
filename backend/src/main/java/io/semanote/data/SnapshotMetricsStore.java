@@ -83,13 +83,22 @@ public class SnapshotMetricsStore {
             Map<String, Integer> byLabel = new LinkedHashMap<>();
             Map<String, Integer> byKeyword = new LinkedHashMap<>();
             for (JsonNode item : items) {
-                if (task.equals("keywords")) byKeyword.merge(item.path("itemText").asText(), item.path("spans").size(), Integer::sum);
-                else byLabel.merge(item.path("label").asText(), 1, Integer::sum);
+                if (task.equals("keywords")) {
+                    String keyword = boundKeyword(item.path("itemText").asText());
+                    if (!keyword.isEmpty()) byKeyword.merge(keyword, item.path("spans").size(), Integer::sum);
+                } else byLabel.merge(item.path("label").asText(), 1, Integer::sum);
             }
             byLabel.forEach((label, count) -> labels.add(new LabelMetric(task, label, count)));
             byKeyword.forEach((itemText, count) -> keywords.add(new KeywordMetric(itemText, count)));
         }
         return new Metrics(layerMetrics, labels, keywords);
+    }
+
+    private static String boundKeyword(String value) {
+        if (value == null || value.isEmpty()) return "";
+        int codePoints = value.codePointCount(0, value.length());
+        if (codePoints <= 255) return value;
+        return value.substring(0, value.offsetByCodePoints(0, 255));
     }
 
     /**

@@ -105,7 +105,7 @@ public final class DocumentQueries {
     public static Object[] pageParameters(Filters filters, int page, int size) {
         List<Object> values = whereParameters(filters);
         values.add(size);
-        values.add((page - 1) * size);
+        values.add((long) (page - 1) * size);
         return values.toArray();
     }
 
@@ -143,6 +143,10 @@ public final class DocumentQueries {
             "SELECT k.itemText AS itemText,SUM(k.itemCount) AS itemCount"
                     + " FROM snapshotKeywordCount k JOIN textDocument d ON d.id=k.documentId"
                     + " WHERE d.archived=FALSE AND d.currentSnapshotId=k.snapshotId AND d.currentRevisionId=k.revisionId AND ";
+
+    public static String metricTotalsSql(String scope) { return METRIC_TOTALS + scope + " GROUP BY m.task"; }
+    public static String labelTotalsSql(String scope) { return LABEL_TOTALS + scope + " GROUP BY l.task,l.label"; }
+    public static String keywordTotalsSql(String scope) { return KEYWORD_TOTALS + scope + " GROUP BY k.itemText"; }
 
     /** The document count shown by statistics: visible, non-archived documents. */
     public static final String DOCUMENT_COUNT = "SELECT COUNT(*) FROM textDocument d WHERE d.archived=FALSE AND ";

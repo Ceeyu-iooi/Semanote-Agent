@@ -9,11 +9,13 @@ import java.net.InetAddress;
 import java.util.HashSet;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Allow configured local/LAN authorities while rejecting cross-site writes and DNS rebinding. */
 @Component
+@Order(10)
 public class LocalOriginFilter extends OncePerRequestFilter {
     private final Set<String> allowedHosts = new HashSet<>(Set.of("127.0.0.1", "localhost"));
     @Value("${semanote.public-origin:}") private String publicOrigin = "";
