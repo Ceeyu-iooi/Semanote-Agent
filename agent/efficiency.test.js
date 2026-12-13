@@ -550,3 +550,19 @@ test("explicit retry and local paragraphs never inherit a repair budget", async 
   assert.equal(local.execution.networkCalls, 0);
   assert.equal(local.status, "success");
 });
+
+test("numeric operating hours and weekday lists supply exact deterministic anchors",async()=>{
+  const input={
+    requestId:randomUUID(),revisionId:randomUUID(),
+    text:"🚇工作日7-9时、17-19时开放，每周六、日在新馆办理。另一个无效写法是17-25时、19-17时和27:05-19时。",
+    tasks:["ner"],
+  };
+  const cfg={id:"fixture",model:"fake",apiKey:"fixture",baseUrl:"https://example.org/v1",timeoutSeconds:20,maxOutputTokens:4096};
+  const found=[];
+  await annotate(input,cfg,{useCache:false,localNlp:{engine:"hanlp-portable-1.8.6",rows:[]},
+    providerCall:async(_,__,___,context)=>{
+      found.push(...(context.mentions??[]).filter(h=>h[1]==="TIME").map(h=>h[0]));
+      return {payload:{ner:[]},log:{}};
+    }});
+  assert.deepEqual(found,["7-9时","17-19时","每周六、日"]);
+});
