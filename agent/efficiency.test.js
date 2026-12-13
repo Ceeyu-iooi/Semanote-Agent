@@ -202,3 +202,83 @@ test("stop dispatch after rate limit and drain outstanding work on fatal errors"
   assert.deepEqual(finished,[1]);
   await assert.rejects(mapBounded([],5,()=>{}), {code:"invalidConcurrency"});
 });
+
+test("sentence-local entity indexes distinguish names, solar terms and ordinary nouns", async () => {
+  for (const { text, ner, starts } of [
+    { text: "植物园里，小满正在浇花。小满时节，花开满园。",
+      ner: [["小满","PERSON",0,0],["小满","TIME",1,0]], starts: [5,12] },
+    { text: "植物园海棠开了，海棠在修剪花枝。",
+      ner: [["海棠","PERSON",0,1]], starts: [8] },
+    { text: "🌿海棠。\r\n海棠。海棠。", ner: [["海棠","PER","2","0"]], starts: [9] },
+    { text: "白露来访。白露和白露。",
+      ner: [["白露","TIME",1,1],["白露","PERSON",1,2]], starts: [5,8] },
+  ]) {
+    const input = request(text, ["ner"]);
+    const result = await annotate(input, config(), { useCache: false,
+      providerCall: async (_, source, tasks, context) => {
+        assert.deepEqual(tasks, ["ner"]);
+        assert.equal(context.sentences.join(""), source.replaceAll("\r\n", ""));
+        return { payload: { ner }, log };
+      } });
+    validateResponse(input, result);
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.layers.ner.result.items.map(i => i.spans[0].start), starts);
+    assert.deepEqual(result.layers.ner.result.items.map(i => i.label),
+      ner.map(row => row[1] === "PER" ? "PERSON" : row[1]));
+  }
+});
+
+test("a unique match within the specified sentence overrides a noisy occurrence only there", async () => {
+  const input = request("海棠开花。海棠回来了。", ["ner"]);
+  const result = await annotate(input, config(), { useCache: false, providerCall: async () =>
+    ({ payload: { ner: [{ itemText: "海棠", label: "PERSON", sentenceIndex: "1", occurrence: 55 }] }, log }) });
+  validateResponse(input, result);
+  assert.deepEqual(result.layers.ner.result.items.map(i => i.spans[0].start), [5]);
+});
+
+test("invalid mentions cannot relocate or erase independently verified rows", async () => {
+  const input = request("小禾读书。小禾回家。林舟到场。", ["ner", "keywords"]);
+  const result = await annotate(input, config(), { useCache: false, providerCall: async () =>
+    ({ payload: { keywords: ["读书"], ner: [
+      ["小禾","PERSON",1,0], ["小禾","PERSON",1,0], ["林舟","PERSON",2,0],
+      ["小禾","PERSON",2,0], ["小禾","PERSON",77,0], ["小禾","PERSON"],
+      ["小禾","BAD",0,0], ["虚构","LOCATION",0,0], null,
+    ] }, log }) });
+  validateResponse(input, result);
+  assert.equal(result.status, "partialFailure");
+  assert.equal(result.layers.ner.result, null);
+  assert.equal(result.execution.networkCalls, 1);
+  assert.deepEqual(result.entityReview, { rejected: 6, rows: [
+    { itemText: "小禾", label: "PERSON", occurrence: 1 },
+    { itemText: "林舟", label: "PERSON", occurrence: 0 },
+  ] });
+  const { manual } = await import("./agent.js");
+  const draft = manual({ ...input, layers: { ner: result.entityReview.rows } });
+  assert.deepEqual(draft.layers.ner.result.items.map(i => i.spans[0].start), [5,10]);
+  result.entityReview.rows[0].occurrence = 88;
+  assert.throws(() => validateResponse(input, result), { code: "invalidOccurrence" });
+});
+
+test("mixed chunks retain exact review positions, retry only the incomplete block and clear review", async () => {
+  const cfg = config(), input = request(block("甲") + block("乙") + block("甲"), ["ner"]);
+  const result = await annotate(input, cfg, { providerCall: async (_, text) => ({
+    payload: { ner: text[0] === "甲" ? [["甲","PERSON",0,2]] :
+      [["乙","PERSON",0,4], ["乙","PERSON",0,98]] }, log,
+  }) });
+  validateResponse(input, result);
+  assert.equal(result.status, "failed");
+  assert.equal(result.entityReview.rejected, 1);
+  assert.deepEqual(result.entityReview.rows.map(r => r.occurrence), [2,4,33]);
+  const retry = await annotate(input, cfg, { previousResponse: result, providerCall: async (_, text, tasks) => {
+    assert.equal(text, block("乙"));
+    assert.deepEqual(tasks, ["ner"]);
+    return { payload: { ner: [["乙","PERSON",0,4]] }, log };
+  } });
+  validateResponse(input, retry);
+  assert.equal(retry.execution.networkCalls, 1);
+  assert.equal(retry.entityReview, undefined);
+  assert.deepEqual(retry.layers.ner.result.items.map(i => i.spans[0].start), [2,36,66]);
+  const warm = await annotate(input, cfg, { providerCall: assert.fail });
+  assert.equal(warm.execution.networkCalls, 0);
+  validateResponse(input, warm);
+});

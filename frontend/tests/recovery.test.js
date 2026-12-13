@@ -46,3 +46,12 @@ test("manual drafts keep explicit repeated role positions and exclude failed lay
   assert.equal(raw.events[0].occurrence, 1);
   assert.deepEqual(raw.events[0].roles.time[0].occurrences, [1]);
 });
+
+test("only an explicitly opened failed NER job can be restored for manual review", () => {
+  const failed = { ...job, state: "failed" };
+  assert.equal(chooseCandidate(doc, [failed]), null);
+  assert.equal(chooseCandidate(doc, [failed], failed.id), failed);
+  assert.equal(chooseCandidate(doc, [failed], "other"), null);
+  assert.equal(chooseCandidate({ ...doc, currentRevisionId: "changed" }, [failed], failed.id), null);
+  assert.equal(chooseCandidate({ ...doc, snapshot: { createdAt: job.createdAt } }, [failed], failed.id), null);
+});

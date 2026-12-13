@@ -1,4 +1,4 @@
-import { positions, requireValue } from "./contract.js";
+import { entityLabels, positions, requireValue } from "./contract.js";
 
 /** JSON object keys are strings. Do not coerce blanks, signs or fractions to indexes. */
 export function indexValue(value) {
@@ -29,31 +29,90 @@ export function orderedLabels(task, payload, units) {
   return units.map((_, index) => indexed.get(index));
 }
 
-/** Repair a demonstrably complete one-based numbering only. A lone 1 is
- * a valid reference to the second mention and must never be shifted. */
-export function normalizeMentions(items, text) {
-  const bySurface = new Map();
-  for (const item of items) {
-    let group = bySurface.get(item.itemText);
-    if (!group) {
-      group = { count: positions(text, item.itemText).length, rows: [] };
-      bySurface.set(item.itemText, group);
+/** Resolve a mention in the supplied sentence, or in the block for legacy
+ * three-column rows. Only exact, unambiguous positions can enter a draft. */
+export function groundEntities(rows, text, sentences) {
+  requireValue(Array.isArray(rows), "missingLayer");
+  const byScope = new Map(), globalStarts = new Map(), sentenceStarts = new Map();
+  const errors = [], mentions = [];
+  const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"]]);
+  for (const row of rows) {
+    const tuple = Array.isArray(row);
+    if (!row || typeof row !== "object" || (tuple && (row.length < 2 || row.length > 4))) {
+      errors.push("invalidItem");
+      continue;
     }
-    if (item.occurrence !== undefined) item.occurrence = indexValue(item.occurrence);
-    group.rows.push(item);
+    const itemText = tuple ? row[0] : row.itemText;
+    const value = tuple ? row[1] : row.label;
+    const name = typeof value === "string" ? value.trim().toUpperCase() : "";
+    const label = aliases.get(name) ?? name;
+    if (!entityLabels.includes(label)) {
+      errors.push("invalidLabel");
+      continue;
+    }
+    if (typeof itemText !== "string" || !itemText.trim()) {
+      errors.push("invalidItem");
+      continue;
+    }
+    if (!globalStarts.has(itemText)) globalStarts.set(itemText, positions(text, itemText));
+    const starts = globalStarts.get(itemText);
+    if (!starts.length) {
+      errors.push("sourceMismatch");
+      continue;
+    }
+    const index = indexValue(tuple ? (row.length === 4 ? row[2] : undefined) : row.sentenceIndex);
+    const occurrence = indexValue(tuple ? row[row.length === 4 ? 3 : 2] : row.occurrence);
+    const mention = { itemText, label, occurrence };
+    mentions.push(mention);
+    if (starts.length === 1) {
+      mention.occurrence = 0;
+      continue;
+    }
+    const key = JSON.stringify([itemText, index ?? null]);
+    if (index !== undefined && (!Number.isSafeInteger(index) || !sentences[index])) {
+      errors.push("invalidSentenceIndex");
+      mention.occurrence = null;
+      continue;
+    }
+    if (!byScope.has(key)) {
+      let indexes;
+      if (index === undefined) {
+        indexes = starts.map((_, i) => i);
+      } else {
+        const sentence = sentences[index];
+        if (!sentenceStarts.has(index))
+          sentenceStarts.set(index, positions(text, sentence.itemText)[sentence.occurrence]);
+        const start = sentenceStarts.get(index);
+        indexes = positions(sentence.itemText, itemText).map(offset => starts.indexOf(start + offset));
+      }
+      byScope.set(key, { indexes, group: [] });
+    }
+    byScope.get(key).group.push(mention);
   }
-  for (const { count, rows } of bySurface.values()) {
-    requireValue(count > 0, "sourceMismatch");
-    if (count === 1) {
-      for (const item of rows) item.occurrence = 0;
-    } else if (count === rows.length && new Set(rows.map(item => item.occurrence)).size === count &&
-        rows.every(item => Number.isInteger(item.occurrence) && item.occurrence >= 1 && item.occurrence <= count)) {
-      for (const item of rows) item.occurrence--;
-    } else {
-      requireValue(rows.every(item => Number.isInteger(item.occurrence)), "invalidOccurrence");
+  for (const { indexes, group } of byScope.values()) {
+    // A lone 1 may refer to the second mention. Only a full permutation
+    // of 1..N justifies converting from one-based indexes.
+    const count = indexes.length;
+    const oneBased = group.length === count && new Set(group.map(m => m.occurrence)).size === count &&
+      group.every(m => Number.isInteger(m.occurrence) && m.occurrence >= 1 && m.occurrence <= count);
+    for (const mention of group) {
+      const n = mention.occurrence;
+      const index = count === 1 ? 0 : Number.isInteger(n) ? n - Number(oneBased) : -1;
+      if (!(indexes[index] >= 0)) {
+        errors.push("invalidOccurrence");
+        mention.occurrence = null;
+      } else mention.occurrence = indexes[index];
     }
   }
-  return items;
+  const seen = new Set();
+  const raw = mentions.filter(item => {
+    if (item.occurrence === null) return false;
+    const key = JSON.stringify(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { raw, error: errors[0], rejected: errors.length };
 }
 
 /** Resolve explicit role locations. A sentence-scoped reference must match

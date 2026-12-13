@@ -23,7 +23,8 @@ const ALL_TASKS = [
 ];
 
 test("prompt version marks the stable-prefix contract", () => {
-  assert.equal(promptVersion, "2.9.0");
+  assert.equal(promptVersion, "2.10.0");
+  assert.match(systemPrompt, /sentenceIndex,句内出现序号/);
   assert.ok(systemPrompt.length > 1000, "system prompt keeps the full rule set");
 });
 

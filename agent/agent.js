@@ -24,7 +24,7 @@ import {
 import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
 import { mapBounded, planChunks } from "./chunkPlan.js";
-import { indexValue, normalizeMentions, orderedLabels, roleReference } from "./modelOutput.js";
+import { indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
 
 import { lockCache } from './cacheLock.js';
@@ -37,7 +37,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.5.1";
+export const adapterVersion = "2.6.0";
 /** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
 export function chunks(text, limit = 650, retained = []) {
   const chars = Array.from(text),
@@ -95,10 +95,6 @@ function candidate(task, payload, sentences, semanticSegments) {
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
   if (task === "keywords") return value.map((itemText) => ({ itemText }));
-  if (task === "ner")
-    return value.map(tuple => Array.isArray(tuple)
-      ? { itemText: tuple[0], label: entityLabel(tuple[1]), occurrence: tuple[2] }
-      : { itemText: tuple.itemText, label: entityLabel(tuple.label), occurrence: tuple.occurrence });
   if (["sentiment", "intent", "semantic"].includes(task))
     return value.map((tuple) => ({
       itemText: evidence(tuple[0]),
@@ -115,22 +111,8 @@ function candidate(task, payload, sentences, semanticSegments) {
     });
   return value;
 }
-function entityLabel(value) {
-  const label = normalizeSentenceLabel(value);
-  return ({ PER: "PERSON", LOC: "LOCATION", ORG: "ORGANIZATION" })[label] || label;
-}
 function normalizeSentenceLabel(value) {
   return typeof value === "string" ? value.trim().toUpperCase() : value;
-}
-function groundNer(raw, text) {
-  const seen = new Set();
-  return normalizeMentions(raw, text)
-    .filter((item) => {
-      const key = JSON.stringify(item);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
 }
 // A unique exact quote cannot refer to another occurrence. When it repeats,
 // preserve the supplied index for strict validation instead of guessing.
@@ -487,7 +469,7 @@ export async function annotate(
 
   async function processGroup(chunk, cachePaths, failures) {
     const cachePath = cachePaths[0];
-    let promote = false;
+    let promote = false, review = null;
     const candidates = new Map();
     async function readEntry(path) {
       if (candidates.has(path)) return candidates.get(path);
@@ -574,7 +556,7 @@ export async function annotate(
         localCacheHits: counters.localCacheHits,
       });
       try {
-        const sentences = modelTasks.some((task) => ["relations", "events", "intent", "sentiment"].includes(task))
+        const sentences = modelTasks.some((task) => ["ner", "relations", "events", "intent", "sentiment"].includes(task))
           ? sourceSentences(chunk.text) : [];
         const semanticSegments = modelTasks.includes("semantic")
           ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
@@ -623,8 +605,18 @@ export async function annotate(
           (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
         )) {
           try {
-            let raw = candidate(task, reply.payload, sentences, semanticSegments);
-            if (task === "ner") raw = groundNer(raw, chunk.text);
+            let raw;
+            if (task === "ner") {
+              const entities = groundEntities(reply.payload.ner, chunk.text, sentences);
+              raw = entities.raw;
+              if (entities.error) {
+                // Preserve only verified rows for explicit manual review.
+                review = { items: convertItems("ner", raw, chunk.text), rejected: entities.rejected };
+                failures.ner = entities.error;
+                delete stored.ner;
+                continue;
+              }
+            } else raw = candidate(task, reply.payload, sentences, semanticSegments);
             if (["sentiment", "intent", "semantic"].includes(task))
               raw = groundOrdered(raw, chunk.text);
             if (["relations", "events"].includes(task)) {
@@ -700,12 +692,17 @@ export async function annotate(
       completedChunks: counters.chunks,
       totalChunks,
     });
-    return { valid, failures, starts: chunk.starts };
+    return { valid, failures, starts: chunk.starts, review };
   }
+  let rejectedEntities = 0, entityReview;
   for (const result of completed) {
     for (const task of remoteTasks) {
       if (result.failures[task] || !result.valid[task]) {
         failures[task] ||= result.failures[task] || "missingLayer";
+        if (task === "ner" && result.review) {
+          rejectedEntities += result.review.rejected * result.starts.length;
+          for (const start of result.starts) parts.ner.push({ start, items: result.review.items });
+        }
       } else {
         for (const start of result.starts) parts[task].push({ start, items: result.valid[task] });
       }
@@ -770,6 +767,11 @@ export async function annotate(
     } catch (error) {
       layers[task].status = "failed";
       layers[task].result = null;
+      if (task === "ner" && parts.ner.length) {
+        const items = mergeItems("ner", parts.ner, request.text);
+        const rows = toRaw("ner", items, request.text);
+        if (rows.length) entityReview = { rows, rejected: rejectedEntities };
+      }
       layers[task].error = {
         code: error.code || "invalidAnnotation",
         message: "该层未通过原文或模型校验，请检查后显式重试。",
@@ -816,6 +818,7 @@ export async function annotate(
           ? "partialFailure"
           : "failed",
     layers,
+    ...(entityReview && { entityReview }),
     execution: {
       ...counters,
       promptTokens: counters.usageKnown ? counters.promptTokens : null,

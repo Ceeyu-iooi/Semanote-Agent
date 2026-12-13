@@ -372,11 +372,11 @@ async function openDocument(id, recover = true, preferredJob = null) {
     const latest = recover && !document.archived && chooseCandidate(document, jobs.value);
     const target = recover && !document.archived && preferredJob && jobs.value.find(job => job.id === preferredJob &&
       job.documentId === id && job.revisionId === document.currentRevisionId);
-    const job = (target && chooseCandidate(document, [target])) || latest;
+    const job = (target && chooseCandidate(document, [target], preferredJob)) || latest;
     if (job && (!document.snapshot || job.id === preferredJob)) {
       try {
         const detail = await request(`/jobs/${job.id}`);
-        if (detail.id === job.id && chooseCandidate(document, [detail])) restored = detail;
+        if (detail.id === job.id && chooseCandidate(document, [detail], preferredJob)) restored = detail;
       } catch (error) {
         if (sequence === documentSequence) actionError.value = "候选加载失败，仍可从任务记录打开。" + message(error);
       }
@@ -769,6 +769,24 @@ async function startModel() {
   } finally {
     modelBusy.value = false;
   }
+}
+const entityReview = computed(() => {
+  const job = candidate.value;
+  if (isHistorical.value || current.value?.archived || !canAnnotate.value ||
+      job?.response?.layers?.ner?.status !== "failed" ||
+      job.request?.text !== current.value?.revision.textBody) return null;
+  return job.response.entityReview?.rows?.length ? job.response.entityReview : null;
+});
+function importEntityReview() {
+  const review = entityReview.value;
+  if (!review || saving.value || processing.value) return;
+  if (!editing.value) beginEditing("ner");
+  if (!editing.value || draftLayers.value.ner) return;
+  remember("ner");
+  draftLayers.value.ner = review.rows.map(({ itemText, label, occurrence }) =>
+    ({ itemText, label, occurrence }));
+  activeLayer.value = "ner";
+  notice.value = "已带入能定位的实体，请核对类别并补齐遗漏后保存。";
 }
 function beginEditing(task = "ner") {
   if (!canAnnotate.value) return;
@@ -1292,7 +1310,9 @@ const completedLayers = computed(
 );
 const failureHints = {
   ambiguousRole: "角色在原文中有多处，需明确位置",
-  invalidOccurrence: "证据出现序号与原文不符",
+  invalidOccurrence: "同一词面出现多次，位置无法确定",
+  sourceMismatch: "返回的词面与原文不一致",
+  invalidLabel: "返回了不支持的标签",
   invalidEvidenceReference: "证据编号超出范围或重复",
   incompleteSentenceLabels: "句子或分句未标全",
   invalidPos: "词性不在允许的标签中",
@@ -1806,6 +1826,11 @@ function canExport() {
                 <span v-if="!processing && !isHistorical && completedLayers" class="caption">
                   已保留 {{ completedLayers }} 层候选，保存后计入统计和导出。
                 </span>
+                <p v-if="entityReview" class="caption mt-2 mb-0">
+                  命名实体未标全，已定位 {{ entityReview.rows.length }} 条。<span
+                    v-if="entityReview.rejected">另有 {{ entityReview.rejected }} 条未通过校验。</span>
+                  <button type="button" class="text-action" @click="importEntityReview">带入草稿并补标</button>
+                </p>
                 <p v-if="candidate.errorMessage" class="inline-error">
                   {{ candidate.errorMessage }}
                 </p>
@@ -2252,6 +2277,10 @@ function canExport() {
                         {{ name }}
                       </button>
                     </div>
+                    <button v-if="editing && activeLayer === 'ner' && entityReview && !draftLayers.ner && !selection"
+                      type="button" class="text-action" @click="importEntityReview">
+                      带入已定位的 {{ entityReview.rows.length }} 条实体
+                    </button>
                     <button v-if="editing && activeLayer === 'ner' && !draftLayers.ner && !selection"
                       type="button" class="text-action" @click="remember('ner'); draftLayers.ner = []">
                       确认本文无实体
@@ -2277,7 +2306,7 @@ function canExport() {
                         @pending="pendingExtra"
                     /></KeepAlive>
                     <p
-                      v-if="visibleLayers[detailLayer]?.error"
+                      v-if="!editing && visibleLayers[detailLayer]?.error"
                       class="inline-error"
                     >
                       {{ visibleLayers[detailLayer].error.message }}
