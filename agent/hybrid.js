@@ -39,18 +39,38 @@ export function buildMentions(chunk, sentences, local) {
   return result;
 }
 
-// An integer accepts a hint. [id,label] changes its class. Literal four-column
-// rows remain available for novel entities; a bad ID is not an empty success.
-export function expandEntities(rows, hints) {
-  if (!Array.isArray(rows)) return rows;
-  return rows.map(value => {
-    const pair = Array.isArray(value);
-    const id = pair ? value[0] : value;
-    if (!Number.isInteger(id)) return value;
-    const row = hints[id]?.row;
-    if (!row || (pair && value.length !== 2)) return null;
-    return [row[0], pair ? value[1] : row[1], row[2], row[3]];
-  });
+// JSON object keys in mentions are strings. Resolve only exact decimal IDs.
+// Four-column literal quotes, including numeric dates, remain source text.
+export function resolveEntity(row, hints, text) {
+  const decimal = value => typeof value === "string" && /^(0|[1-9]\d*)$/.test(value);
+  let id, label, sentence, occurrence, surface;
+  if (Array.isArray(row)) {
+    if (typeof row[0] === "string") {
+      if (!decimal(row[0]) || row.length > 2) return row;
+      if (row.length === 2 && text.includes(row[0])) {
+        requireValue(!hints[Number(row[0])], "ambiguousEntityReference");
+        return row;
+      }
+    }
+    if (typeof row[0] !== "number" && !decimal(row[0])) return row;
+    requireValue([1, 2, 4].includes(row.length), "invalidEntityShape");
+    [id, label, sentence, occurrence] = row;
+  } else if (row && typeof row === "object") {
+    const ids = ["mentionId", "mentionIndex", "id"].filter(key => Object.hasOwn(row, key));
+    if (!ids.length) return row;
+    requireValue(ids.length === 1 && Object.keys(row).every(key =>
+      [ids[0], "label", "sentenceIndex", "occurrence", "itemText"].includes(key)), "invalidEntityShape");
+    id = row[ids[0]];
+    ({ label, sentenceIndex: sentence, occurrence, itemText: surface } = row);
+  } else id = row;
+  if (decimal(id)) id = Number(id);
+  requireValue(Number.isSafeInteger(id) && id >= 0, "invalidEntityShape");
+  const source = hints[id]?.row;
+  requireValue(source, "invalidEntityReference");
+  const matches = (value, expected) => value === undefined || value === expected || value === String(expected);
+  requireValue((surface === undefined || surface === source[0]) &&
+    matches(sentence, source[2]) && matches(occurrence, source[3]), "conflictingEntityReference");
+  return [source[0], label === undefined ? source[1] : label, source[2], source[3]];
 }
 
 export function expandRole(value, hints, sentenceIndex) {
