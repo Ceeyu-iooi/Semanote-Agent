@@ -480,6 +480,7 @@ export async function annotate(
   counters.uniqueChunks = groups.length;
   if (localNlp && remoteTasks.some(usesMentions)) {
     counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
+    if (localNlp.uie) counters.localNlp.uie = {state:localNlp.uie.state, offered:0};
   }
   counters.reusedLayers = 0;
   counters.requestedLayers = totalChunks * remoteTasks.length;
@@ -636,6 +637,8 @@ export async function annotate(
           const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
           const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
           if (counters.localNlp) counters.localNlp.offered += mentions.length;
+          if (counters.localNlp?.uie && mentions.length)
+            counters.localNlp.uie.offered += hints.filter(h=>h.source==="uie").length;
           const semanticSegments = modelTasks.includes("semantic")
             ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
           reply = await providerCall(config, chunk.text, modelTasks, {

@@ -1,0 +1,30 @@
+# Opt-in release overlay. No app configuration, data mounts or credentials
+# are supplied to UIE. Loopback is shared with web but is not published.
+services:
+  web:
+    environment:
+      SEMANOTE_UIE_HINTS: "1"
+  uie:
+    image: semanote-uie:${SEMANOTE_IMAGE_TAG:-current}
+    build:
+      context: ../tools/uie
+      dockerfile: Dockerfile
+      network: host
+    depends_on:
+      web:
+        condition: service_started
+    network_mode: service:web
+    restart: unless-stopped
+    init: true
+    cpus: 1.25
+    mem_limit: 1152m
+    memswap_limit: 1152m
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=100m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      options:
+        max-size: "8m"
+        max-file: "2"
