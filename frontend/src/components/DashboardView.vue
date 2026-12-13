@@ -4,6 +4,7 @@ import AppIcon from "./AppIcon.vue";
 import LingxiChart from "./charts/LingxiChart.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
 import { dashboardModel } from "../dashboardModel.js";
+import { documentStatus } from "../annotationPresentation.js";
 
 const props = defineProps({
   documents: Array,
@@ -142,7 +143,7 @@ function date(value) {
                     class="status-dot"
                     :class="{ saved: document.currentSnapshotId }"
                   ></span
-                  >{{ document.currentSnapshotId ? "已保存" : "待标注" }}
+                  >{{ documentStatus(document, jobs) }}
                 </td>
                 <td>
                   <button

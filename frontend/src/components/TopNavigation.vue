@@ -6,9 +6,11 @@ import ModelPicker from "./ModelPicker.vue";
 import ActionMenu from "./ActionMenu.vue";
 import AppIcon from "./AppIcon.vue";
 import { sessionUser } from "../session.js";
+import { documentStatus } from "../annotationPresentation.js";
 import logo from "../assets/semanote-logo.png";
 const props = defineProps({
   providers: Array,
+  jobs: { type: Array, default: () => [] },
   page: String,
   activeCount: Number,
   runningCount: Number,
@@ -214,7 +216,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
               class="task-state-dot"
               :class="item.currentSnapshotId ? 'saved' : 'pending'"
             ></span
-            >{{ item.currentSnapshotId ? "已保存" : "待标注" }}</small
+            >{{ documentStatus(item, jobs) }}</small
           >
         </button>
         <AppIcon

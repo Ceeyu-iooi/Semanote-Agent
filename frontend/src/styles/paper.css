@@ -290,6 +290,32 @@
 .draft-tools label { gap: 8px; margin-right: 8px; }
 .draft-tools select { color: var(--text); font-weight: 600; }
 .manual-mode .draft-tools .tool-button:disabled { opacity: .45; cursor: default; }
+.immersive-workspace > .editor-surface:has(.annotation-actions) { overflow: clip; }
+.annotation-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  background: var(--color-canvas);
+}
+.annotation-actions .editor-statusbar { position: static; }
+.manual-mode .annotation-canvas, .manual-mode .annotation-canvas span {
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  animation: none;
+}
+.manual-mode .annotation-canvas { white-space: pre-wrap; }
+.manual-mode .annotation-canvas .has-annotation:hover { outline: none; }
+.manual-mode .annotation-canvas span::selection { color: HighlightText; background: Highlight; }
+.manual-mode .document-page { scroll-padding-bottom: 64px; }
+.manual-mode .selection-fields { min-width: 0; }
+.annotation-actions .inline-error { padding-block: 8px; }
+@media (max-width: 833px) {
+  .annotation-actions { bottom: 64px; }
+}
+@media (max-height: 600px) {
+  .annotation-actions { position: static; }
+}
 .manual-mode .document-page {
   min-height: clamp(220px, 34vh, 380px);
   padding-block: 18px 28px;
@@ -297,6 +323,10 @@
   overflow-y: auto;
 }
 .draft-guide { justify-content: space-between; margin-bottom: 20px; line-height: 1.6; }
+.source-lookup { margin: 0 0 16px; font-size: 13px; color: var(--text-2); }
+.source-lookup summary { cursor: pointer; }
+.source-lookup form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.source-lookup :is(input, select) { flex: 1 1 150px; min-width: 0; font-size: 13px; }
 .manual-mode .selection-actionbar { background: var(--accent-soft); }
 .manual-mode .selection-fields { color: var(--text); }
 .manual-mode .draft-excerpt { flex: 1 1 110px; min-width: 0; font-weight: 600; }
@@ -310,6 +340,9 @@
 .task-presets span { margin-left: auto; font-size: 12px; }
 .reuse-summary { margin: 14px 0 18px; }
 .reuse-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+.layer-failures { font-size: 13px; line-height: 1.7; }
+.layer-failures summary { cursor: pointer; }
+.layer-failures > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 @media (min-width: 834px) {
   .immersive-workspace.manual-mode > .annotation-inspector { grid-column: 2; grid-row: 2; }
   .immersive-workspace.manual-mode > .document-insights { grid-column: 1 / -1; grid-row: 3; }

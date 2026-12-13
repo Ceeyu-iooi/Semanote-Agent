@@ -294,6 +294,16 @@ export async function startBackend(port = releasePort) {
   if (record && ownedBackend(record, await activeProcess(record))) {
     if (record.artifact !== artifact) throw new Error("Stop the previous Semanote backend before upgrading");
     if (record.port !== port) throw new Error("Stop the existing Semanote backend before switching modes");
+    // Spring can outlive its managed database. Reconnect only to an existing
+    // installation; do not initialize a replacement beneath a live backend.
+    if (await exists(resolve(runtimeRoot, "mysql-pid.json")) &&
+        await exists(resolve(runtimeRoot, "mysql-data/semanote")) &&
+        await exists(resolve(runtimeRoot, "local-config.json")) &&
+        !await exists(resolve(runtimeRoot, "mysql-init.sql"))) {
+      const db = await readJson(resolve(runtimeRoot, "mysql-pid.json"));
+      if (Number.isInteger(db?.pid) && db.pid > 0 && !await activeProcess(db))
+        await startDatabase();
+    }
     const health = await getJson(healthUrl(port));
     if (health.runtime !== "spring") throw new Error("The port is not serving Spring Boot");
     await printWebAddresses(port);

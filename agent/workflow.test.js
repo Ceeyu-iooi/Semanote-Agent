@@ -22,6 +22,52 @@ const config = {
   timeoutSeconds: 20,
 };
 const source = "林晓喜欢阅读。";
+
+test("semantic references use clauses even when the sentence list is shorter", async () => {
+  for (const payload of [
+    { semantic: [[0,"TOPIC"],[1,"EXPLANATION"]] },
+    { semanticLabels: {1:"EXPLANATION",0:"TOPIC"} },
+    { semanticLabels: [[1,"EXPLANATION"],[0,"TOPIC"]] },
+  ]) {
+    const request = input(["semantic","intent"],"开始，继续。");
+    const result = await annotate(request, config, { useCache: false,
+      providerCall: async () => ({payload:{...payload,intentLabels:["INFORM"]},log:usage}) });
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.layers.semantic.result.items.map(x => x.itemText), ["开始，","继续。"]);
+    validateResponse(request,result);
+  }
+});
+
+test("incomplete and duplicate semantic indexes remain failures", async () => {
+  for (const semanticLabels of [{0:"TOPIC"},[[0,"TOPIC"],[0,"OTHER"]]]) {
+    const request = input(["semantic"],"开始，继续。");
+    const result = await annotate(request,config,{useCache:false,
+      providerCall:async()=>({payload:{semanticLabels},log:usage})});
+    assert.equal(result.layers.semantic.status,"failed");
+  }
+});
+
+test("only unique exact evidence can repair occurrence errors", async () => {
+  const request = input(["ner","relations"],"小禾读书。小禾画画。");
+  const result = await annotate(request,config,{useCache:false,providerCall:async()=>({log:usage,payload:{
+    ner:[["小禾","PERSON",3]],
+    relations:[{itemText:"小禾读书。",occurrence:1,subject:"小禾",object:"书",label:"阅读"}],
+  }})});
+  assert.equal(result.layers.ner.status,"failed");
+  assert.equal(result.layers.relations.result.items[0].subject.spans[0].start,0);
+  validateResponse(request,result);
+});
+
+test("role anchors correct an index only when they uniquely identify a source sentence", async () => {
+  const request = input(["events","relations"],"林夏带着画册。林夏回家。小吴看书。");
+  const result = await annotate(request,config,{useCache:false,providerCall:async()=>({log:usage,payload:{
+    events:[{sentenceIndex:2,label:"携带",roles:{subject:["林夏"],object:["画册"]}}],
+    relations:[{sentenceIndex:2,label:"见面",subject:"林夏",object:"小吴"}],
+  }})});
+  assert.equal(result.layers.events.result.items[0].itemText,"林夏带着画册。");
+  assert.equal(result.layers.relations.error.code,"ambiguousRole");
+  validateResponse(request,result);
+});
 const input = (tasks, text = source) => ({
   requestId: randomUUID(),
   revisionId: randomUUID(),

@@ -76,10 +76,8 @@ export function requireValue(
 }
 export function positions(text, word) {
   if (typeof word !== "string" || !word.isWellFormed()) return [];
-  const source = Array.from(text),
-    needle = Array.from(word),
-    found = [];
-  if (!needle.length) return found;
+  const found = [];
+  if (!word.length) return found;
   // String#indexOf is linear in the native runtime; convert only matched UTF-16 boundaries.
   let offset = 0,
     previous = 0,
@@ -88,7 +86,7 @@ export function positions(text, word) {
     codePoints += Array.from(text.slice(previous, offset)).length;
     found.push(codePoints);
     previous = offset;
-    offset += source[codePoints]?.length || 1;
+    offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
   }
   return found;
 }
@@ -106,7 +104,21 @@ function spanFromChars(chars, start, end) {
   );
   return { start, end, surfaceText: chars.slice(start, end).join("") };
 }
-function sourceItem(text, raw, task) {
+// Bound the per-conversion index. No source text survives its request.
+function occurrenceLookup(text) {
+  const cache = new Map();
+  let entries = 0;
+  return word => {
+    if (cache.has(word)) return cache.get(word);
+    const starts = positions(text, word);
+    if (entries + starts.length <= 40000 && cache.size < 10000) {
+      cache.set(word, starts);
+      entries += starts.length;
+    }
+    return starts;
+  };
+}
+function sourceItem(chars, lookup, raw, task) {
   requireValue(
     raw &&
       typeof raw === "object" &&
@@ -115,7 +127,7 @@ function sourceItem(text, raw, task) {
       raw.itemText.trim(),
     "invalidItem",
   );
-  const starts = positions(text, raw.itemText);
+  const starts = lookup(raw.itemText);
   requireValue(starts.length, "sourceMismatch", "标注证据未逐字出现在原文中。");
   const occurrence = raw.occurrence ?? 0;
   requireValue(
@@ -125,7 +137,7 @@ function sourceItem(text, raw, task) {
     "invalidOccurrence",
   );
   const selected = task === "keywords" ? starts : [starts[occurrence]];
-  const chars = Array.from(text), wordLength = Array.from(raw.itemText).length;
+  const wordLength = Array.from(raw.itemText).length;
   const item = {
     itemId: randomUUID(),
     itemText: raw.itemText,
@@ -146,9 +158,13 @@ function sourceItem(text, raw, task) {
   }
   return item;
 }
-function sourceRole(text, value, evidence) {
+function sourceRole(chars, lookup, value, evidence) {
   const itemText = typeof value === "string" ? value : value?.itemText;
-  const item = sourceItem(text, { itemText }, "keywords");
+  requireValue(typeof itemText === "string" && itemText.trim() && itemText.isWellFormed(), "invalidItem");
+  const starts = lookup(itemText);
+  requireValue(starts.length, "sourceMismatch", "标注证据未逐字出现在原文中。");
+  const size = Array.from(itemText).length;
+  let selected;
   if (typeof value === "object" && value !== null) {
     requireValue(
       Array.isArray(value.occurrences) &&
@@ -156,26 +172,19 @@ function sourceRole(text, value, evidence) {
         new Set(value.occurrences).size === value.occurrences.length,
       "invalidRoleOccurrence",
     );
-    item.spans = value.occurrences.map((index) => {
+    selected = value.occurrences.map((index) => {
       requireValue(
-        Number.isInteger(index) && index >= 0 && index < item.spans.length,
+        Number.isInteger(index) && index >= 0 && index < starts.length,
         "invalidRoleOccurrence",
       );
-      return item.spans[index];
+      return starts[index];
     });
   } else {
-    const inside = item.spans.filter(
-      (s) => s.start >= evidence.start && s.end <= evidence.end,
-    );
-    if (inside.length) item.spans = inside;
-    else
-      requireValue(
-        item.spans.length === 1,
-        "ambiguousRole",
-        "角色有多处出现，请明确原文位置。",
-      );
+    selected = starts.length === 1 ? starts :
+      starts.filter(start => start >= evidence.start && start + size <= evidence.end);
+    requireValue(selected.length, "ambiguousRole", "角色有多处出现，请明确原文位置。");
   }
-  return item;
+  return { itemId: randomUUID(), itemText, spans: selected.map(start => spanFromChars(chars, start, start + size)) };
 }
 export function convertItems(task, raw, text, tokens = []) {
   requireValue(
@@ -263,9 +272,10 @@ export function convertItems(task, raw, text, tokens = []) {
     return items;
   }
   requireValue(task !== "keywords" || raw.length <= 10, "tooManyKeywords");
+  const lookup = occurrenceLookup(text);
   const seen = new Set();
   return raw.map((value, index) => {
-    const item = sourceItem(text, value, task);
+    const item = sourceItem(chars, lookup, value, task);
     const identity = JSON.stringify([
       item.itemText,
       item.label,
@@ -279,7 +289,7 @@ export function convertItems(task, raw, text, tokens = []) {
     if (task === "keywords") item.rank = index + 1;
     if (task === "relations") {
       for (const role of ["subject", "object"])
-        item[role] = sourceRole(text, value[role], item.spans[0]);
+        item[role] = sourceRole(chars, lookup, value[role], item.spans[0]);
     }
     if (task === "events") {
       requireValue(
@@ -299,7 +309,7 @@ export function convertItems(task, raw, text, tokens = []) {
           "invalidRole",
         );
         item.roles[role] = entries.map((entry) =>
-          sourceRole(text, entry, item.spans[0]),
+          sourceRole(chars, lookup, entry, item.spans[0]),
         );
       }
     }
@@ -353,12 +363,13 @@ export function validateRequest(request) {
   return { requestedTasks, effectiveTasks };
 }
 export function toRaw(task, items, text, tokens = []) {
+  const lookup = occurrenceLookup(text);
   return items.map((item, index) => {
     if (task === "pos") return { tokenIndex: index, label: item.label };
     const result = { itemText: item.itemText };
     if (item.label) result.label = item.label;
     if (!["keywords", "paragraphs", "segmentation"].includes(task))
-      result.occurrence = positions(text, item.itemText).indexOf(
+      result.occurrence = lookup(item.itemText).indexOf(
         item.spans[0].start,
       );
     if (task === "relations")
@@ -366,7 +377,7 @@ export function toRaw(task, items, text, tokens = []) {
         result[role] = {
           itemText: item[role].itemText,
           occurrences: item[role].spans.map((span) =>
-            positions(text, item[role].itemText).indexOf(span.start),
+            lookup(item[role].itemText).indexOf(span.start),
           ),
         };
     if (task === "events")
@@ -376,7 +387,7 @@ export function toRaw(task, items, text, tokens = []) {
           entries.map((entry) => ({
             itemText: entry.itemText,
             occurrences: entry.spans.map((span) =>
-              positions(text, entry.itemText).indexOf(span.start),
+              lookup(entry.itemText).indexOf(span.start),
             ),
           })),
         ]),

@@ -6,7 +6,8 @@ import SnapshotCover from "./SnapshotCover.vue";
 import AppIcon from "./AppIcon.vue";
 import LibrarySummary from "./LibrarySummary.vue";
 import DocumentHistory from "./DocumentHistory.vue";
-const props = defineProps({ documents: Array, pendingCount: Number, busy: Boolean, archivedBatch: Number, removedRow: Object });
+import { documentStatus } from "../annotationPresentation.js";
+const props = defineProps({ jobs: { type: Array, default: () => [] }, documents: Array, pendingCount: Number, busy: Boolean, archivedBatch: Number, removedRow: Object });
 const emit = defineEmits([
   "open",
   "create",
@@ -111,7 +112,7 @@ const date = (value) =>
               {{
                 pendingCount.toLocaleString()
               }}
-              份待标注
+              份未保存
             </p>
           </div>
           <div class="button-row">
@@ -140,7 +141,7 @@ const date = (value) =>
         <div class="library-filter" aria-label="文本筛选">
           <button
             v-for="[id, label] in [
-              ['todo', '待标注'],
+              ['todo', '未保存'],
               ['all', '全部'],
               ['archived', '回收站'],
             ]"
@@ -202,7 +203,7 @@ const date = (value) =>
                   ><span class="library-row-meta"
                     ><span>{{ date(item.updatedAt) }}</span
                     ><span class="library-state">{{
-                      item.currentSnapshotId ? "已保存" : "待标注"
+                      documentStatus(item, jobs)
                     }}</span></span
                   ></span
                 >
@@ -251,7 +252,7 @@ const date = (value) =>
                     ? "回收站"
                     : selected.currentSnapshotId
                       ? "已保存快照"
-                      : "等待标注"
+                      : documentStatus(selected, jobs)
                 }}</span>
                 <div class="library-work-actions">
                   <button

@@ -99,7 +99,7 @@ function splitByLimit(size, limit) {
   return pieces;
 }
 
-/** 按 2.8.0 的公式由输出预算推导块上限（与 agent.js 一致）。 */
+/** All task combinations reserve the same dense output budget. */
 export function chunkLimitFor(tokenBudget) {
-  return Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / 10)));
+  return Math.min(650, Math.max(32, Math.floor((tokenBudget - 192) / 24)));
 }

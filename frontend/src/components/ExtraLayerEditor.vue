@@ -37,8 +37,10 @@ const roleNames = {
   result: "结果",
 };
 const baseline = ref("");
+const choices = ref({});
 const dirty = computed(() => JSON.stringify(form) !== baseline.value);
 function loadForm(value) {
+  choices.value = {};
   for (const key of Object.keys(form)) form[key] = "";
   form.label = options[props.task]?.[0] || "";
   if (value) {
@@ -77,8 +79,30 @@ function cancel() {
   emit("cancel");
 }
 const matches = computed(() => sourcePositions(props.text, form.itemText));
+const roleFields = computed(() => {
+  const start = matches.value[form.occurrence];
+  if (start === undefined || !["events","relations"].includes(props.task)) return [];
+  const end = start + Array.from(form.itemText).length;
+  const keys = props.task === "events" ? Object.keys(roleNames) : ["subject","object"];
+  return keys.flatMap(role => {
+    const entries = props.task === "events" ? form[role].split("；").filter(Boolean) : [form[role]];
+    return entries.map((word, index) => {
+      const starts = sourcePositions(props.text, word);
+      const size = Array.from(word).length;
+      const key = JSON.stringify([role,index,word,start,end]);
+      const old = props.task === "events" ? props.existing?.roles?.[role]?.[index] : props.existing?.[role];
+      const preserved = old?.itemText === word && old.occurrences?.length &&
+        props.existing.itemText === form.itemText && (props.existing.occurrence ?? 0) === form.occurrence;
+      const needsChoice = !preserved && starts.length > 1 && !starts.some(i => i >= start && i + size <= end);
+      const value = preserved ? old : needsChoice ? { itemText: word, occurrences: [choices.value[key]] } : word;
+      return { role, key, word, starts, needsChoice, value };
+    });
+  });
+});
 const valid = computed(() => form.itemText.trim() &&
-  matches.value[form.occurrence] !== undefined && (props.task === "paragraphs" || form.label));
+  matches.value[form.occurrence] !== undefined && (props.task === "paragraphs" || form.label.trim()) &&
+  roleFields.value.every(field => field.word.trim() && field.starts.length &&
+    (!field.needsChoice || Number.isInteger(choices.value[field.key]))));
 function add() {
   if (!valid.value) return;
   const item = {
@@ -86,34 +110,12 @@ function add() {
     occurrence: form.occurrence,
   };
   if (props.task !== "paragraphs") item.label = form.label;
-  const sameEvidence =
-    props.existing?.itemText === item.itemText &&
-    (props.existing?.occurrence || 0) === item.occurrence;
   if (props.task === "relations")
-    for (const role of ["subject", "object"])
-      item[role] =
-        sameEvidence && props.existing?.[role]?.itemText === form[role]
-          ? props.existing[role]
-          : form[role];
-  if (props.task === "events")
-    item.roles = Object.fromEntries(
-      Object.keys(roleNames).map((role) => {
-        const old = props.existing?.roles?.[role] || [],
-          oldText = old
-            .map((entry) =>
-              typeof entry === "string" ? entry : entry.itemText,
-            )
-            .join("；");
-        return [
-          role,
-          sameEvidence && oldText === form[role]
-            ? old
-            : form[role]
-              ? form[role].split("；").filter(Boolean)
-              : [],
-        ];
-      }),
-    );
+    for (const {role,value} of roleFields.value) item[role] = value;
+  if (props.task === "events") {
+    item.roles = Object.fromEntries(Object.keys(roleNames).map(role => [role, []]));
+    for (const {role,value} of roleFields.value) item.roles[role].push(value);
+  }
   if (props.task === "errors") {
     item.suggestion = form.suggestion;
     item.explanation = form.explanation;
@@ -183,7 +185,18 @@ function add() {
           v-model="form.explanation"
           class="form-control"
           required /></label></template
-    ><button class="btn btn-outline-primary" :disabled="!valid">
+    ><template v-for="field in roleFields" :key="field.key">
+      <small v-if="field.word && !field.starts.length" class="inline-error">{{ roleNames[field.role] }}未在原文中找到</small>
+      <label v-if="field.needsChoice">{{ roleNames[field.role] }}「{{ field.word }}」的位置
+        <select v-model.number="choices[field.key]" class="form-select" required>
+          <option disabled :value="undefined">请选择原文位置</option>
+          <option v-for="(start,index) in field.starts" :key="start" :value="index">
+            第 {{ index + 1 }} 处 · 第 {{ start + 1 }} 字起
+          </option>
+        </select>
+      </label>
+    </template>
+    <button class="btn btn-outline-primary" :disabled="!valid">
       {{ existing ? "更新条目" : "添加条目" }}</button
     ><button
       v-if="existing || dirty"

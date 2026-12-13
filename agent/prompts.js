@@ -1,4 +1,4 @@
-export const promptVersion = "2.8.0";
+export const promptVersion = "2.9.0";
 // 2.8.0：system 文本与任务选择解耦。此前 promptForTasks 会按 tasks 过滤/替换行，
 // 导致同一账号连续任务的前缀不同，供应商前缀缓存无法命中。现在 system 是固定全文，
 // 任务选择只出现在 user 消息末尾；本文件不再生成任何随任务变化的文本。
@@ -29,9 +29,10 @@ errors: [{itemText:原文错误片段,label:GRAMMAR或WORD_CHOICE或TYPO或PUNCT
 条件输出模式（由 user 消息提供的字段决定，不要自行猜测）：
 1) 当 user 消息含 segmentation 数组时，表示分词已固定：必须逐项复用该数组的词面及顺序，只补词性，不得重新分词；tokens 的第一项必须与 segmentation 逐项相同。
 2) 当 tasks 只包含 pos 且 user 已给出 segmentation 时，只返回 posLabels: [UD词性,...]，标签数量与顺序必须逐项对应 segmentation，不重复输出词面，不返回 tokens。UD 取值同上。
-3) 当 user 消息含 sentences 数组时，intent 与 sentiment 改为返回 intentLabels: [标签,...] 与 sentimentLabels: [标签,...]，每个 sentences 元素一个标签，按序且完整覆盖，不再返回句子文本。
-4) 当 user 消息含 semanticSegments 数组时，semantic 改为返回 semanticLabels: [标签,...]，每个 semanticSegments 元素一个标签，按序且完整覆盖，不再返回片段文本。
-5) 当按上述方式返回 *Labels 时，relations 与 events 的 itemText 字段改为 sentenceIndex: 对应 sentences 数组的下标（从0起），并省略 occurrence 字段；关系主客体与事件角色必须逐字存在于所选句子中。
+3) 当 user 消息含 sentences 时，intent 与 sentiment 改为返回 intentLabels: [标签,...] 与 sentimentLabels: [标签,...]，每个 sentences 编号一个标签，从 0 起按数字顺序完整覆盖，不再返回句子文本。
+4) 当 user 消息含 semanticSegments 时，semantic 改为返回 semanticLabels: {"0":"TOPIC","1":"EXPLANATION"} 这样的编号到标签的对象。逐一复制输入的所有片段编号，每个编号恰好一个标签。按分句标注，不按 sentences 数量合并，不能遗漏短片段和重复片段。
+5) 只要有 sentences，relations 与 events 一律用 sentenceIndex 代替 itemText 和 occurrence。直接复制所选句子的数字编号，不能使用 semanticSegments 的编号。只在同句明确提及的实体之间抽取关系，避免将相邻句拼成关系。逐字核对主客体和每个事件角色都在该句中，代词不能换成其他句子的人名。若跨句指代依据不明就不抽取。
+6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。编号只用于选择给定原文单元，不能充当实体 occurrence。唯一实体的 occurrence 必须为 0。已有编号时不要再输出 evidence。
 
 共享证据字典：当本次任务中同时包含 sentiment、intent、semantic、relations、events 中的两项或以上时，可额外返回 evidence: [原文片段]，把反复引用的片段集中存放；sentiment/intent/semantic 元组的第一项、relations/events 的 itemText 可以改用 evidence 中的整数下标（从0起，仅限本块）。禁止改写片段、禁止使用越界下标；不返回 evidence 键时上述字段照常写原文片段。
 
@@ -57,8 +58,8 @@ export function promptForTasks() {
  */
 export function buildUserMessage(text, tasks, context = {}) {
   const payload = { text };
-  if (context.sentences) payload.sentences = context.sentences;
-  if (context.semanticSegments) payload.semanticSegments = context.semanticSegments;
+  if (context.sentences) payload.sentences = { ...context.sentences };
+  if (context.semanticSegments) payload.semanticSegments = { ...context.semanticSegments };
   if (context.segmentation) payload.segmentation = context.segmentation;
   payload.tasks = tasks;
   return JSON.stringify(payload);

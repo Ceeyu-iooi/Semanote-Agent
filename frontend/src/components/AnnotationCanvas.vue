@@ -44,7 +44,7 @@ function selectText() {
 onMounted(() => document.addEventListener("selectionchange", selectText));
 onUnmounted(() => document.removeEventListener("selectionchange", selectText));
 function showTip(segment, event) {
-  if (!segment.matches.length) {
+  if (props.selectable || !segment.matches.length) {
     tip.value = null;
     return;
   }
@@ -125,7 +125,7 @@ function showTip(segment, event) {
       >{{ segment.text }}</span
     >
   </div>
-  <PointerTip :anchor="tip" variant="annotation" :min-height="tipHeight"
+  <PointerTip :anchor="selectable ? null : tip" variant="annotation" :min-height="tipHeight"
     ><strong>{{ tip?.text }}</strong>
     <div v-for="item in tip?.matches" :key="item.itemId" class="popover-row">
       <span><i :class="`tip-dot tip-dot--${item.task}`" aria-hidden="true"></i>{{ taskNames[item.task] }}</span
