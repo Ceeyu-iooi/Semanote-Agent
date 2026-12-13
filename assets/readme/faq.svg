@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="458" viewBox="0 0 1200 458" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif">
+<title>常见问题</title>
+<desc>没有 API Key 能用吗？，可以管理文本、人工标注和本地分段。。在哪看导入进度？，悬停顶部灵动球，点击可固定面板。。模型请求失败怎么办？，查看用量统计，核对接口、模型和密钥后重试。。导出缺少刚才的修改？，先保存快照。完整结果选 JSON，筛选条目选 CSV。</desc>
+<defs><filter id="shadow" x="-10%" y="-10%" width="120%" height="125%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#10141c" flood-opacity=".13"/></filter></defs>
+<rect x="30" y="18" width="1140" height="392" rx="24" fill="#fff" stroke="#dedfe1" filter="url(#shadow)"/>
+<text x="72" y="65" font-size="23" fill="#18191b" font-weight="600">问题</text><text x="490" y="65" font-size="23" fill="#18191b" font-weight="600">处理方式</text>
+<path d="M56 90H1144" stroke="#252628" stroke-width="2"/>
+<text x="72" y="138" font-size="23" fill="#18191b" font-weight="600">没有 API Key 能用吗？</text><text x="490" y="138" font-size="23" fill="#414347" font-weight="400">可以管理文本、人工标注和本地分段。</text>
+<path d="M56 170H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="218" font-size="23" fill="#18191b" font-weight="600">在哪看导入进度？</text><text x="490" y="218" font-size="23" fill="#414347" font-weight="400">悬停顶部灵动球，点击可固定面板。</text>
+<path d="M56 250H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="298" font-size="23" fill="#18191b" font-weight="600">模型请求失败怎么办？</text><text x="490" y="298" font-size="23" fill="#414347" font-weight="400">查看用量统计，核对接口、模型和密钥后重试。</text>
+<path d="M56 330H1144" stroke="#e4e5e7" stroke-width="1"/>
+<text x="72" y="378" font-size="23" fill="#18191b" font-weight="600">导出缺少刚才的修改？</text><text x="490" y="378" font-size="23" fill="#414347" font-weight="400">先保存快照。完整结果选 JSON，筛选条目选 CSV。</text>
+</svg>
