@@ -10,3 +10,39 @@ export function createRequestId(cryptoProvider = globalThis.crypto) {
   ).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** One confirmation dialog owns its request IDs. A lost receipt never triggers another POST. */
+export function createAnnotationSubmitter(send, read, issueId = createRequestId) {
+  const attempts = new Map();
+  return async function submit({ documentId, revisionId, tasks, provider, previousJobId }) {
+    const path = previousJobId ? `/jobs/${previousJobId}/retry` : "/jobs";
+    // JobService compares the exact task array, including order, for a duplicate ID.
+    const input = previousJobId ? {} : { documentId, revisionId, tasks, provider };
+    const key = JSON.stringify([path, documentId, revisionId, input]);
+    if (!attempts.has(key)) attempts.set(key, { id: issueId(), confirmed: false });
+    const attempt = attempts.get(key);
+    // A previous batch pass can have succeeded for only some of its documents.
+    if (attempt.confirmed) return attempt.id;
+    const matches = job => job?.id === attempt.id && job.documentId === documentId &&
+      job.revisionId === revisionId && (previousJobId
+        ? job.previousJobId === previousJobId
+        : !job.previousJobId && job.provider === provider &&
+          JSON.stringify(job.request?.tasks) === JSON.stringify(tasks));
+    try {
+      attempt.confirmed = matches(await send(path, {
+        ...input, requestId: attempt.id, remoteConsent: true,
+      }));
+    } catch (error) {
+      // A definite refusal should keep its own explanation, not look like a lost receipt.
+      if ((error.status >= 400 && error.status < 500) || error.code === "queueFull") throw error;
+    }
+    if (!attempt.confirmed) {
+      try {
+        attempt.confirmed = matches(await read(`/jobs/${attempt.id}`));
+      } catch { /* No receipt yet. Keep the ID for the user's explicit resubmission. */ }
+    }
+    if (!attempt.confirmed)
+      throw Object.assign(new Error("未能确认任务是否已受理。"), { code: "unconfirmedSubmission" });
+    return attempt.id;
+  };
+}

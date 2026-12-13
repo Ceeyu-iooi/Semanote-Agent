@@ -12,8 +12,19 @@ export function orderedLabels(task, payload, units) {
   const value = payload[task];
   let labels = payload[task + "Labels"] ?? payload[task + "_labels"];
   if (labels === undefined) {
-    if (Array.isArray(value) && !value.every(label => typeof label === "string")) return null;
     labels = value;
+    if (Array.isArray(value) && !value.every(label => typeof label === "string")) {
+      // Without a shared evidence dictionary, numeric references are source
+      // unit IDs. Resolve them before equal surfaces lose their identity.
+      if (Array.isArray(payload.evidence) ||
+          !value.every(row => Array.isArray(row) && Number.isSafeInteger(row[0]))) return null;
+      labels = value.map(row => {
+        requireValue(row.length === 2 ||
+          (row.length === 3 && units[row[0]] && indexValue(row[2]) === units[row[0]].occurrence),
+          "invalidEvidenceReference");
+        return row.slice(0, 2);
+      });
+    }
   }
   if (!labels || typeof labels !== "object") return null;
   if (!Array.isArray(labels)) labels = Object.entries(labels);
@@ -111,15 +122,19 @@ export function groundEntities(rows, text, sentences, hints = []) {
         const start = sentenceStarts.get(index);
         indexes = positions(sentence.itemText, itemText).map(offset => starts.indexOf(start + offset));
       }
-      byScope.set(key, { indexes, group: [] });
+      byScope.set(key, { indexes, group: [], pinned: false });
     }
-    byScope.get(key).group.push(mention);
+    const scope = byScope.get(key);
+    // Literal rows pass through unchanged. Resolved IDs carry a verified
+    // zero-based occurrence; never shift them to fix a different row.
+    if (row !== input) scope.pinned = true;
+    scope.group.push(mention);
   }
-  for (const { indexes, group } of byScope.values()) {
+  for (const { indexes, group, pinned } of byScope.values()) {
     // A lone 1 may refer to the second mention. Only a full permutation
     // of 1..N justifies converting from one-based indexes.
     const count = indexes.length;
-    const oneBased = group.length === count && new Set(group.map(m => m.occurrence)).size === count &&
+    const oneBased = !pinned && group.length === count && new Set(group.map(m => m.occurrence)).size === count &&
       group.every(m => Number.isInteger(m.occurrence) && m.occurrence >= 1 && m.occurrence <= count);
     for (const mention of group) {
       const n = mention.occurrence;

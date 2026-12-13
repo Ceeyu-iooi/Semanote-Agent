@@ -427,3 +427,29 @@ test("all rejected references keep local suggestions separate from success and c
   assert.equal(empty.entityReview,undefined);
   assert.deepEqual(empty.layers.ner.result.items,[]);
 });
+
+test("机构候选编号在缓存重用时保持位置，跨层补全不污染独立实体层", async () => {
+  const cfg = { ...config(), maxOutputTokens: 8192 };
+  const text = "🏷️青岚大学出版社办展。青岚大学出版社签约。";
+  const input = request(text, ["ner", "events"]);
+  const localNlp = { engine: "hanlp-portable-1.8.6", rows: [] };
+  const first = await annotate(input, cfg, { localNlp, providerCall: async (_, source, tasks, context) => {
+    assert.deepEqual(context.mentions, [
+      ["青岚大学出版社", "ORGANIZATION", 0, 0],
+      ["青岚大学出版社", "ORGANIZATION", 1, 0],
+    ]);
+    return { payload: { ner: [], events: [[1, "签约", { subject: [1] }]] }, log };
+  } });
+  const cached = { localNlp, providerCall: assert.fail };
+  const warm = await annotate(input, cfg, cached);
+  for (const result of [first, warm]) {
+    validateResponse(input, result);
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.layers.ner.result.items.map(item => item.spans[0].start), [2, 12]);
+    assert.equal(result.layers.events.result.items[0].roles.subject[0].spans[0].start, 12);
+  }
+  assert.equal(warm.execution.networkCalls, 0);
+  const independent = await annotate(request(text, ["ner"]), cfg, cached);
+  assert.equal(independent.execution.networkCalls, 0);
+  assert.deepEqual(independent.layers.ner.result.items, []);
+});

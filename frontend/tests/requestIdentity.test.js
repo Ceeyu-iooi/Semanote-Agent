@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { webcrypto } from "node:crypto";
-import { createRequestId } from "../src/requestIdentity.js";
+import { createRequestId, createAnnotationSubmitter } from "../src/requestIdentity.js";
 
 test("LAN HTTP without randomUUID still produces distinct valid v4 request identities", () => {
   const insecureContextCrypto = {
@@ -23,4 +23,71 @@ test("secure contexts retain the browser native UUID implementation", () => {
     createRequestId({ randomUUID: () => "native-identity" }),
     "native-identity",
   );
+});
+
+const input = { documentId: "doc", revisionId: "rev", tasks: ["ner"], provider: "fixture" };
+const receipt = (id, request = input) => ({
+  id, documentId: request.documentId, revisionId: request.revisionId,
+  previousJobId: request.previousJobId, provider: request.provider, request: { tasks: request.tasks },
+});
+
+test("丢失回包时仅按原编号读回任务，普通标注和失败重试都不自动重发", async () => {
+  for (const previousJobId of [undefined, "previous"]) {
+    const request = { ...input, previousJobId };
+    const calls = [];
+    const submit = createAnnotationSubmitter(async (path, body) => {
+      calls.push([path, body.requestId, body.remoteConsent]);
+      throw new TypeError("offline");
+    }, async path => {
+      calls.push(path);
+      return receipt("same", request);
+    }, () => "same");
+    assert.equal(await submit(request), "same");
+    assert.deepEqual(calls, [
+      [previousJobId ? "/jobs/previous/retry" : "/jobs", "same", true], "/jobs/same",
+    ]);
+  }
+});
+
+test("回执暂时无法确认时，显式重提沿用原编号，批内已受理项不再提交", async () => {
+  const calls = [];
+  let issued = 0;
+  const second = { ...input, documentId: "second" };
+  const submit = createAnnotationSubmitter(async (_, body) => {
+    calls.push(body.requestId);
+    if (calls.length === 2) throw new TypeError("offline");
+    return receipt(body.requestId, body);
+  }, async () => { throw new TypeError("offline"); }, () => String(++issued));
+  assert.equal(await submit(input), "1");
+  await assert.rejects(submit(second), { code: "unconfirmedSubmission" });
+  assert.equal(await submit(input), "1");
+  assert.equal(await submit(second), "2");
+  assert.deepEqual(calls, ["1", "2", "2"]);
+});
+
+test("不同修订、供应商、图层顺序和重试来源分别使用独立请求编号", async () => {
+  const calls = [];
+  let issued = 0;
+  const submit = createAnnotationSubmitter(async (_, body) => {
+    calls.push(body.requestId);
+    return {};
+  }, async () => ({}), () => String(++issued));
+  for (const change of [{}, { revisionId: "r2" }, { provider: "alt" },
+    { tasks: ["ner", "pos"] }, { tasks: ["pos", "ner"] },
+    { previousJobId: "j1" }, { previousJobId: "j2" }, {}])
+    await assert.rejects(submit({ ...input, ...change }), { code: "unconfirmedSubmission" });
+  assert.deepEqual(calls, ["1", "2", "3", "4", "5", "6", "7", "1"]);
+});
+
+test("不采信错误文档、来源任务或层的回执，明确拒绝则保留服务端原错误", async () => {
+  for (const change of [{ documentId: "other" }, { previousJobId: "other" }, { tasks: ["pos"] }]) {
+    const wrong = receipt("id", { ...input, ...change });
+    const submit = createAnnotationSubmitter(async () => wrong, async () => wrong, () => "id");
+    await assert.rejects(submit(input), { code: "unconfirmedSubmission" });
+  }
+  let reads = 0;
+  const error = Object.assign(new Error("旧修订"), { status: 409, code: "staleRevision" });
+  const denied = createAnnotationSubmitter(async () => { throw error; }, () => { reads++; });
+  await assert.rejects(denied(input), error);
+  assert.equal(reads, 0);
 });

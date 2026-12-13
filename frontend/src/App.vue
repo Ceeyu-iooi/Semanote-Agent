@@ -10,7 +10,7 @@ import {
 } from "vue";
 import { selectionMap } from "./selectionRange.js";
 import AnnotationCanvas from "./components/AnnotationCanvas.vue";
-import { rawFromLayers, captureEdit, restoreEdit, parseWords, selectedItem } from "./manualDraft.js";
+import { rawFromLayers, captureEdit, restoreEdit, parseWords, selectedItem, sourceDraftChanged } from "./manualDraft.js";
 import AppIcon from "./components/AppIcon.vue";
 import Hint from "./components/Hint.vue";
 import StatisticsView from "./components/StatisticsView.vue";
@@ -36,13 +36,17 @@ import deepseekLogo from "./assets/deepseek.svg";
 import {
   request,
   send,
+  createJobListPublisher,
   taskNames,
   entityNames,
   stateNames,
   labelNames,
 } from "./api.js";
-import { createRequestId } from "./requestIdentity.js";
+import { createRequestId, createAnnotationSubmitter } from "./requestIdentity.js";
 import {
+  annotationRetryPlan,
+  effectiveAnnotationTasks,
+  sameHistoryView,
   resolveDisplayLayers,
   chooseCandidate,
   executionSummary,
@@ -343,18 +347,23 @@ function timestamp(value) {
 function shortId(value) {
   return value?.slice(0, 8);
 }
+const beginJobRead = createJobListPublisher(rows => { jobs.value = rows; });
 async function refresh() {
   const sequence = ++refreshSequence;
+  const publishJobs = beginJobRead();
   refreshBusy.value = true;
   try {
-    const results = await Promise.all([
+    const [rows, nextJobs, stats, info] = await Promise.all([
       request("/documents?page=1&size=16").then(data => data.rows),
       request("/jobs"),
       request("/statistics"),
       request("/meta"),
     ]);
     if (sequence !== refreshSequence) return;
-    [documents.value, jobs.value, statistics.value, meta.value] = results;
+    publishJobs(nextJobs);
+    documents.value = rows;
+    statistics.value = stats;
+    meta.value = info;
     loadError.value = "";
   } catch (error) {
     if (sequence === refreshSequence) loadError.value = message(error);
@@ -366,10 +375,7 @@ async function refresh() {
   }
 }
 function leaveDraft() {
-  const sourceDirty =
-    sourceEditing.value &&
-    (editor.text !== editor.originalText ||
-      editor.title !== editor.originalTitle);
+  const sourceDirty = sourceEditing.value && sourceDraftChanged(editor);
   return (
     (!editing.value && !sourceDirty) ||
     window.confirm("修改尚未保存，确定放弃本次修改？")
@@ -456,16 +462,8 @@ async function openDocument(id, recover = true, preferredJob = null,destination=
 }
 async function openSubmittedSnapshot(documentId, snapshotId) {
   if (!(await openDocument(documentId, false))) return;
-  const sequence = documentSequence;
-  try {
-    const snapshot = await request(
-      `/documents/${documentId}/snapshots/${snapshotId}`,
-    );
-    if (sequence === documentSequence && current.value?.id === documentId)
-      historicalSnapshot.value = snapshot;
-  } catch (error) {
-    actionError.value = message(error);
-  }
+  // Submitted snapshots and the history panel compete for the same preview.
+  await viewHistory(snapshotId);
 }
 async function openCandidate(id) {
   if (!leaveDraft()) return;
@@ -511,8 +509,7 @@ function openEditor(document = null) {
 function closeEditor() {
   if (editorBusy.value) return;
   if (
-    (editor.title !== editor.originalTitle ||
-      editor.text !== editor.originalText) &&
+    sourceDraftChanged(editor) &&
     !window.confirm("文本尚未保存，确定关闭？")
   )
     return;
@@ -762,6 +759,7 @@ async function archiveDocument(document, archived) {
     actionError.value = message(error);
   } finally { archiveBusy.value = false; }
 }
+let submitAnnotation;
 function showModel(targets, retryJob = null) {
   if (
     current.value &&
@@ -777,6 +775,7 @@ function showModel(targets, retryJob = null) {
     actionError.value = "请先保存或取消人工草稿。";
     return;
   }
+  submitAnnotation = createAnnotationSubmitter(send, request);
   modelTargets.value = targets;
   retryTarget.value = retryJob;
   remoteConsent.value = false;
@@ -798,39 +797,32 @@ async function startModel() {
   modelError.value = "";
   const failures = [],
     submittedIds = [];
+  let unconfirmed = false;
   try {
-    if (retryTarget.value) {
-      const job = await send(`/jobs/${retryTarget.value.id}/retry`, {
-        requestId: createRequestId(),
-        remoteConsent: true,
-      });
-      submittedIds.push(job.id);
-    } else {
-      for (const document of modelTargets.value) {
-        try {
-          const job = await send("/jobs", {
-            requestId: createRequestId(),
-            documentId: document.id,
-            revisionId: document.currentRevisionId,
-            tasks,
-            provider: chosenProvider,
-            remoteConsent: true,
-          });
-          submittedIds.push(job.id);
-        } catch (error) {
-          failures.push(`${document.title}：${message(error)}`);
-        }
+    for (const document of modelTargets.value) {
+      try {
+        submittedIds.push(await submitAnnotation({
+          documentId: document.id, revisionId: document.currentRevisionId,
+          tasks, provider: chosenProvider, previousJobId: retryTarget.value?.id,
+        }));
+      } catch (error) {
+        if (error.code === "unconfirmedSubmission") unconfirmed = true;
+        failures.push(`${document.title}：${message(error)}`);
       }
     }
     await refresh();
+    if (unconfirmed) {
+      modelError.value = `已确认 ${submittedIds.length} 个任务。${failures.join("；")} 请先核对任务队列，或在本窗口保持相同选项再次提交，沿用原请求编号。`;
+      return;
+    }
     if (!submittedIds.length) {
       modelError.value = failures.join("；") || "未提交任务。";
       return;
     }
     modelDialog.value.close();
-    notice.value = `已提交 ${submittedIds.length} 个任务；完成后请审阅并保存候选。${failures.length ? ` ${failures.length} 个未提交：${failures.join("；")}` : ""}`;
     if (submittedIds.length === 1) await openCandidate(submittedIds[0]);
     else page.value = "jobs";
+    notice.value = `已提交 ${submittedIds.length} 个任务；完成后请审阅并保存候选。${failures.length ? ` ${failures.length} 个未提交：${failures.join("；")}` : ""}`;
   } catch (error) {
     modelError.value = message(error);
   } finally {
@@ -1163,30 +1155,28 @@ async function saveAnnotation(automatic = false) {
     savingDocumentIds.delete(id);
   }
 }
+function historyView() {
+  if (page.value !== "workspace" || !current.value || editing.value || sourceEditing.value) return null;
+  return { documentId: current.value.id, documentSequence, editSession, editorSession, historySequence };
+}
 async function viewHistory(snapshotId) {
   if (!leaveDraft()) return;
   editing.value = false;
   sourceEditing.value = false;
   editorSession++;
   extraEditIndex.value = null;
-  const id = current.value.id,
-    sequence = documentSequence,
-    session = editSession,
-    historyRequest = ++historySequence;
+  historySequence++;
+  const owner = historyView();
+  if (!owner) return;
   try {
-    const result = await request(`/documents/${id}/snapshots/${snapshotId}`);
-    if (
-      current.value?.id === id &&
-      documentSequence === sequence &&
-      editSession === session &&
-      historySequence === historyRequest &&
-      !editing.value
-    ) {
-      historicalSnapshot.value = result;
-      candidate.value = null;
-    }
+    const result = await request(`/documents/${owner.documentId}/snapshots/${snapshotId}`);
+    if (!sameHistoryView(owner, historyView())) return;
+    if (result.id !== snapshotId || result.documentId !== owner.documentId)
+      throw new Error("快照与当前文档不匹配，请重新打开。");
+    historicalSnapshot.value = result;
+    candidate.value = null;
   } catch (error) {
-    actionError.value = message(error);
+    if (sameHistoryView(owner, historyView())) actionError.value = message(error);
   }
 }
 async function reloadKeepingDraft() {
@@ -1262,7 +1252,8 @@ async function pollJobs() {
   progressNow.value = Date.now();
   try {
     if (!runningJobs.value.length && !processing.value) return;
-    jobs.value = await request("/jobs");
+    const publishJobs = beginJobRead();
+    publishJobs(await request("/jobs"));
     if (
       candidate.value &&
       ["queued", "running"].includes(candidate.value.state)
@@ -1417,15 +1408,8 @@ const failedLayers = computed(() => Object.entries(candidate.value?.response?.la
       (failureHints[code] || "未通过校验") + " " + count + " 条");
     return { task, reason: counts.join("，") || failureHints[layer.error?.code] || layer.error?.message || "校验失败" };
   }));
-const effectiveTasks = computed(() => {
-  const tasks =
-    candidate.value?.response?.effectiveTasks ||
-    candidate.value?.request?.tasks ||
-    [];
-  return [
-    ...new Set([...tasks, ...(tasks.includes("pos") ? ["segmentation"] : [])]),
-  ];
-});
+const effectiveTasks = computed(() => effectiveAnnotationTasks(candidate.value));
+const retryPlan = computed(() => annotationRetryPlan(retryTarget.value, modelPreferences.value.providers));
 const settledLayers = computed(
   () =>
     effectiveTasks.value.filter((task) =>
@@ -1602,9 +1586,8 @@ function startSourceEditing() {
 function cancelSourceEditing() {
   if (editorBusy.value) return;
   if (
-    (editor.text !== editor.originalText ||
-      editor.title !== editor.originalTitle) &&
-    !window.confirm("放弃尚未保存的原文修改？")
+    sourceDraftChanged(editor) &&
+    !window.confirm("放弃尚未保存的标题或原文修改？")
   )
     return;
   sourceEditing.value = false;
@@ -2286,7 +2269,7 @@ function canExport() {
                   side="right"
                   @activate="activeLayer = $event"
                   :active-task="activeLayer"
-                  :processing="Boolean(processing)"
+                  :job-state="editing ? null : candidate?.state"
                   :selected-tasks="effectiveTasks"
                   :source="currentState"
                   @focus="focusInsight"
@@ -2752,10 +2735,8 @@ function canExport() {
               <strong>{{ modelTargets.length }} 份文本</strong>
               <p>
                 {{
-                  retryTarget
-                    ? retryTarget.response
-                      ? "保留成功层，只重试失败层。"
-                      : "没有完整回执，将重新调用全部所选层，可能重复计费。"
+                  retryPlan
+                    ? retryPlan.summary
                     : `已选 ${selectedTasks.length} 个标注图层` + (selectedTasks.includes("pos") && !selectedTasks.includes("segmentation") ? "，另需分词" : "")
                 }}
               </p>
@@ -2818,7 +2799,7 @@ function canExport() {
             </div>
           </fieldset>
           <div class="consent-panel">
-            <strong>文本将发送到所选模型。</strong
+            <strong>{{ retryPlan?.destination || "文本将发送到所选模型。" }}</strong
             ><label class="checkbox-label caption"
               ><input
                 v-model="remoteConsent" :disabled="modelBusy"

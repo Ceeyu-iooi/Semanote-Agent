@@ -50,6 +50,21 @@ export function buildMentions(chunk, sentences, local) {
   return result;
 }
 
+// Chunk text and retained words may match while document-relative NLP
+// offsets differ. Compare only the usable, capped, chunk-local dictionaries.
+export function mentionGroups(chunk, sentences, local) {
+  if (chunk.starts.length === 1 || !local?.rows?.length)
+    return [{ ...chunk, hints: buildMentions(chunk, sentences, local) }];
+  const groups = new Map();
+  for (const start of chunk.starts) {
+    const hints = buildMentions({ ...chunk, starts: [start] }, sentences, local);
+    const key = JSON.stringify(hints);
+    if (!groups.has(key)) groups.set(key, { ...chunk, starts: [], hints });
+    groups.get(key).starts.push(start);
+  }
+  return [...groups.values()];
+}
+
 // JSON object keys in mentions are strings. Resolve only exact decimal IDs.
 // Four-column literal quotes, including numeric dates, remain source text.
 export function resolveEntity(row, hints, text) {

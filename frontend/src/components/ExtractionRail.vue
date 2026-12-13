@@ -3,13 +3,14 @@ import HoverCard from "./HoverCard.vue";
 const hidden=defineModel("hidden",{default:()=>[]});
 import AppIcon from "./AppIcon.vue";
 import { computed, ref } from "vue";
+import { extractionLayerState } from "../annotationPresentation.js";
 import { taskNames, entityNames, labelNames } from "../api.js";
 const props = defineProps({
   tasks: Array,
   layers: Object,
   side: String,
   activeTask: String,
-  processing: Boolean,
+  jobState: String,
   source: String,
   selectedTasks: Array,
 });
@@ -27,16 +28,16 @@ function toggle(card) {
 }
 const cards = computed(() =>
   props.tasks.map((task, index) => {
-    const layer = props.layers?.[task],
-      items = layer?.status === "success" ? layer.result?.items || [] : [];
+    const layer = props.layers?.[task];
+    const { status, description } = extractionLayerState(layer, props.selectedTasks?.includes(task), props.jobState);
     return {
       task,
       index,
-      layer,
-      items,
-      status: layer?.status || "notRequested",
-      requested: props.selectedTasks?.includes(task),
-      key: layer?.result?.resultId || layer?.status || "empty",
+      items: status === "success" ? layer.result?.items || [] : [],
+      status,
+      description,
+      warning: status === "failed" || status === "unavailable",
+      key: layer?.result?.resultId || status,
     };
   }),
 );
@@ -84,7 +85,7 @@ function choose(card, item = null) {
       :class="[
         {
           selected: opened === card.task,
-          waiting: processing && card.requested && card.status !== 'success',
+          waiting: card.status === 'waiting',
         },
         `extraction-${card.task}`,
       ]"
@@ -95,6 +96,7 @@ function choose(card, item = null) {
           class="extraction-card-heading accordion-button"
           :class="{ collapsed: opened !== card.task }"
           :id="`rail-${side}-${card.task}-heading`"
+          :aria-label="taskNames[card.task] + '，' + card.description"
           :aria-expanded="opened === card.task"
           :aria-controls="`rail-${side}-${card.task}`"
           @click="toggle(card)"
@@ -104,7 +106,7 @@ function choose(card, item = null) {
           ><span class="extraction-count">{{
             card.status === "success"
               ? card.items.length
-              : card.status === "failed"
+              : card.warning
                 ? "!"
                 : "—"
           }}</span>
@@ -151,18 +153,11 @@ function choose(card, item = null) {
                 <span>↗</span>
               </button></template
             >
-            <p v-else-if="card.status === 'failed'" class="extraction-error">
-              该层未通过校验，可查看详情后重试。
-            </p>
-            <div
-              v-else-if="processing && card.requested"
-              class="extraction-waiting"
-            >
-              <span></span><span></span><small>等待真实结果</small>
+            <p v-else-if="card.warning" class="extraction-error">{{ card.description }}</p>
+            <div v-else-if="card.status === 'waiting'" class="extraction-waiting">
+              <span></span><span></span><small>{{ card.description }}</small>
             </div>
-            <p v-else class="extraction-empty">
-              {{ card.requested ? "等待标注" : "尚未选择此层" }}
-            </p>
+            <p v-else class="extraction-empty">{{ card.description }}</p>
           </div></Transition
         >
       </div>

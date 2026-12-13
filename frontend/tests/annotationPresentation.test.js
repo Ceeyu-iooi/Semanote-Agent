@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { frequencyGroups } from "../src/annotationPresentation.js";
 import {
+  extractionLayerState,
   resolveDisplayLayers,
   buildSegments,
   sourcePositions,
@@ -165,4 +166,24 @@ test("semantic segments inside one paragraph are highlighted without adding a br
     highlighted.every((segment) => segment.start > 0 ? !segment.breakBefore : true),
     "语义内部边界不得产生视觉换行",
   );
+});
+
+test("失败或中断且无逐层回执时不继续等待；未选择的层不继承任务失败", () => {
+  for (const state of ["interrupted", "failed", "partialFailure"]) {
+    const missing = extractionLayerState(null, true, state);
+    assert.equal(missing.status, "unavailable");
+    assert.match(missing.description, /未收到该层结果/);
+    assert.equal(extractionLayerState(null, false, state).status, "notRequested");
+  }
+  assert.equal(extractionLayerState(null, true, null).status, "notRequested");
+});
+
+test("索引卡片区分等待、未通过校验和成功但零条的结果", () => {
+  for (const state of ["queued", "running"])
+    assert.equal(extractionLayerState(null, true, state).status, "waiting");
+  const failed = extractionLayerState({ status: "failed" }, true, "running");
+  assert.equal(failed.status, "failed");
+  assert.match(failed.description, /未通过校验/);
+  assert.deepEqual(extractionLayerState({ status: "success", result: { items: [] } }, true, "partialFailure"),
+    { status: "success", description: "0 项" });
 });
