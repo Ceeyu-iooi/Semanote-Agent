@@ -190,7 +190,7 @@ function splitLongParagraph(chars, start, end) {
     pieces.push([cursor, split]);
     cursor = split;
   }
-  pieces.push([cursor, end]);
+  if (cursor < end) pieces.push([cursor, end]);
   return pieces;
 }
 /**

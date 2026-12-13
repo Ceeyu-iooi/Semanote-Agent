@@ -2,6 +2,7 @@ package io.semanote.service;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,7 @@ public class ShortTtlCache {
     private record Entry(Object value, long expiresAt) {}
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final AtomicLong generation = new AtomicLong();
     private final long ttlMillis;
 
     public ShortTtlCache(@Value("${semanote.cache-ttl-ms:10000}") long ttlMillis) {
@@ -37,13 +39,19 @@ public class ShortTtlCache {
         long now = System.currentTimeMillis();
         Entry existing = entries.get(key);
         if (existing != null && existing.expiresAt() > now) return (V) existing.value();
+        long gen = generation.get();
         V value = loader.get();
-        entries.put(key, new Entry(value, now + ttlMillis));
+        if (generation.get() == gen) {
+            entries.put(key, new Entry(value, System.currentTimeMillis() + ttlMillis));
+        }
         // Opportunistic eviction keeps the map bounded without a background thread.
         if (entries.size() > 256) entries.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
         return value;
     }
 
     /** Drops every entry; called after any write that can change statistics. */
-    public void clear() { entries.clear(); }
+    public void clear() {
+        generation.incrementAndGet();
+        entries.clear();
+    }
 }

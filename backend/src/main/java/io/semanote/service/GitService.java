@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.HashMap;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Service;
 /** Read current repository history through fixed Git commands; never accept paths or shell expressions. */
 @Service
 public class GitService {
+    private static final ExecutorService IO_POOL = Executors.newVirtualThreadPerTaskExecutor();
     private final Path root;
     public GitService(@Value("${semanote.project-root}") String root) { this.root = Path.of(root).toAbsolutePath().normalize(); }
 
@@ -38,8 +41,11 @@ public class GitService {
                     }
                     return new GitOutput(buffer.toString(StandardCharsets.UTF_8), truncated);
                 }
-                catch (Exception exception) { throw new IllegalStateException(exception); }
-            });
+                catch (Exception exception) {
+                    active.destroyForcibly();
+                    throw new IllegalStateException(exception);
+                }
+            }, IO_POOL);
             if (!process.waitFor(10, TimeUnit.SECONDS)) throw new IllegalStateException("Git timeout");
             GitOutput result = output.get(2, TimeUnit.SECONDS);
             if (process.exitValue() != 0) throw new IllegalStateException("Git output unavailable");

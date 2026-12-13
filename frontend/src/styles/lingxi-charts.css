@@ -1,7 +1,8 @@
 /* Lingxi chart selectors, CC BY-NC 4.0; source map in docs/design/papilot-port.md */
 .usage-chart-heading{display:flex!important;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .usage-chart-heading h3{order:0;margin:0}
-.usage-chart-tools{margin-left:auto;order:1}
+.usage-chart-tools{margin-left:auto;order:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;overflow:visible}
+.usage-chart-tools .radio-inputs,.usage-pie-heading>.radio-inputs{flex-wrap:nowrap;overflow:visible;min-height:32px;line-height:1.3}
 .usage-pie-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .usage-pie-heading>.radio-inputs{margin-left:auto}
 .usage-trend:focus:not(:focus-visible),.usage-bar:focus:not(:focus-visible){outline:none}

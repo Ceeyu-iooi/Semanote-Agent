@@ -14,8 +14,13 @@ async function check() {
 }
 async function login() {
   if (busy.value) return;
+  const trimmedUsername = username.value.trim();
+  if (!trimmedUsername || !password.value) {
+    error.value = "请输入账号和密码。";
+    return;
+  }
   busy.value = true; error.value = "";
-  try { await send("/auth/login", { username: username.value, password: password.value }); password.value = ""; await check(); }
+  try { await send("/auth/login", { username: trimmedUsername, password: password.value }); password.value = ""; await check(); }
   catch (failure) { error.value = failure.message; }
   finally { busy.value = false; }
 }
@@ -24,7 +29,7 @@ onMounted(check);
 <template>
   <component :is="developerPage ? DeveloperCenter : App" v-if="sessionUser" />
   <main v-else class="session-page">
-    <section v-if="ready" class="session-card"><form class="session-form" @submit.prevent="login">
+    <section v-if="ready" class="session-card"><form class="session-form" novalidate @submit.prevent="login">
       <img :src="logo" width="48" height="48" alt="Semanote" />
       <h1>登录</h1>
       <p>继续处理你的标注任务</p>

@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { annotate, manual } from "./agent.js";
 import { validateResponse, requireValue } from "./contract.js";
 import { parseStrictJson } from "./json.js";
+import { runtimeRoot } from "./provider.js";
 
 try {
   const buffers = [];
@@ -26,7 +28,7 @@ try {
     let config = envelope.providerConfig;
     if (!config) {
       const settings = JSON.parse(
-        await readFile("profile/runtime/model-providers.json", "utf8"),
+        await readFile(resolve(runtimeRoot, "model-providers.json"), "utf8"),
       );
       config = settings.providers.find(
         (item) => item.id === (envelope.provider || settings.provider),

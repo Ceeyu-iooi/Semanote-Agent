@@ -301,6 +301,17 @@ textarea {
   font-size: 14px;
   border-radius: var(--r);
 }
+.form-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.25rem;
+  background-position: right 0.75rem center;
+  white-space: nowrap;
+}
+.settings-empty {
+  margin: 12px 8px;
+  font-size: 13px;
+}
 .text-action {
   color: var(--accent);
 }

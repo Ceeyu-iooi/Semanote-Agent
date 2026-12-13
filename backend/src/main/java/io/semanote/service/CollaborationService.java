@@ -139,7 +139,7 @@ public class CollaborationService {
     }
     public Object events(String id) {
         var assignment=repository.one("SELECT documentId FROM annotationAssignment WHERE id=?",id); requireRead(assignment.get("documentId").toString());
-        return repository.jdbc().queryForList("SELECT e.*,u.username FROM assignmentEvent e JOIN workspaceUser u ON u.id=e.actorId WHERE assignmentId=? ORDER BY createdAt,id",id);
+        return repository.jdbc().queryForList("SELECT e.*,u.username FROM assignmentEvent e JOIN workspaceUser u ON u.id=e.actorId WHERE e.assignmentId=? ORDER BY e.createdAt,e.id",id);
     }
     private static void validatePassword(String value) { if(value.length()<12 || value.length()>256) throw new ApiFailure(400,"weakPassword","密码需为 12–256 个字符。"); }
     private static String derive(String password,byte[] salt) {

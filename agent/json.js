@@ -1,7 +1,7 @@
 import { requireValue } from "./contract.js";
 
 /** Validate duplicate object keys, finite numbers and nesting before the native parser builds data. */
-export function parseStrictJson(source) {
+export function parseStrictJson(source, maxNodes = 500000) {
   let cursor = 0,
     nodes = 0;
   const whitespace = () => {
@@ -20,7 +20,7 @@ export function parseStrictJson(source) {
     requireValue(false, "invalidJson");
   }
   function value(depth) {
-    requireValue(depth <= 64 && ++nodes <= 100000, "jsonLimit");
+    requireValue(depth <= 64 && ++nodes <= maxNodes, "jsonLimit");
     whitespace();
     const char = source[cursor];
     if (char === '"') {

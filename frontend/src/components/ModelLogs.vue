@@ -18,7 +18,8 @@ const filters = reactive({
   size: 20,
 });
 let sequence = 0,
-  timer;
+  timer,
+  resettingPage = false;
 const summary = computed(() => data.value?.summary || {});
 async function load() {
   const current = ++sequence;
@@ -43,12 +44,24 @@ watch(
     filters.sort,
   ],
   () => {
-    filters.page = 1;
+    if (filters.page !== 1) {
+      resettingPage = true;
+      filters.page = 1;
+    }
     clearTimeout(timer);
     timer = setTimeout(load, 180);
   },
 );
-watch(() => filters.page, load);
+watch(
+  () => filters.page,
+  () => {
+    if (resettingPage) {
+      resettingPage = false;
+      return;
+    }
+    load();
+  },
+);
 onMounted(load);
 onUnmounted(() => {
   sequence++;
@@ -279,7 +292,11 @@ const displayTime = (value) =>
       条请求未取得完整用量，{{
         summary.unknownCacheUsage || 0
       }}
-      条未取得缓存用量。未配置服务价格，因此不推算金额。日志不含原文与密钥。
+      条未取得缓存用量。{{
+        summary.equivalentApiValue == null
+          ? "未配置服务价格，因此不推算金额。"
+          : "等效 API 价值按公开阶梯价估算，未计价调用不纳入合计。"
+      }}日志不含原文与密钥。
     </p>
   </section>
 </template>

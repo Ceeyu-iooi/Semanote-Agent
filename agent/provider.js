@@ -1,4 +1,4 @@
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { readFile, mkdir, writeFile, rename, unlink } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -26,8 +26,13 @@ export async function readJson(path, fallback) {
 export async function atomicJson(path, value) {
   await mkdir(resolve(path, ".."), { recursive: true });
   const temporary = path + "." + randomUUID() + ".tmp";
-  await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-  await rename(temporary, path);
+  try {
+    await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+    await rename(temporary, path);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
 }
 export function validateProvider(config) {
   requireValue(
@@ -181,15 +186,18 @@ export async function generate(config, text, tasks, context = {}) {
       signal: AbortSignal.timeout(config.timeoutSeconds * 1000),
       redirect: "error",
     });
-    requireValue(
-      response.ok,
-      response.status === 401
-        ? "providerAuthentication"
-        : response.status === 429
-          ? "providerRateLimited"
-          : "providerHttpError",
-      "模型服务请求失败，请核对配置或稍后显式重试。",
-    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      requireValue(
+        false,
+        response.status === 401
+          ? "providerAuthentication"
+          : response.status === 429
+            ? "providerRateLimited"
+            : "providerHttpError",
+        "模型服务请求失败，请核对配置或稍后显式重试。",
+      );
+    }
     const reader = response.body.getReader(),
       buffers = [];
     let length = 0;
@@ -262,7 +270,11 @@ export async function generate(config, text, tasks, context = {}) {
   } finally {
     log.finishedAt = new Date().toISOString();
     log.durationMs = Math.round(performance.now() - start);
-    await atomicJson(logPath, log);
+    try {
+      await atomicJson(logPath, log);
+    } catch {
+      // Never discard a completed response or mask a structured provider error on log write failure.
+    }
   }
 }
 export async function recordCacheHit(config, tasks, jobId, text) {

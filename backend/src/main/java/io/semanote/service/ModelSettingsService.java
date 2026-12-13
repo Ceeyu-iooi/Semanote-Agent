@@ -35,12 +35,12 @@ public class ModelSettingsService {
             if(!body.path("providers").isArray()||body.path("providers").isEmpty()||body.path("providers").size()>20)invalid();
             var ids=new java.util.HashSet<String>();var next=mapper.createObjectNode();next.put("provider",body.path("provider").asText());var providers=next.putArray("providers");JsonNode previous=stored();
             for(JsonNode value:body.path("providers")){
-                String id=value.path("id").asText(),name=value.path("name").asText(),base=value.path("baseUrl").asText(),model=value.path("model").asText();var url=java.net.URI.create(base);
+                String id=value.path("id").asText(),name=value.path("name").asText(),base=value.path("baseUrl").asText().replaceAll("/+$", ""),model=value.path("model").asText();var url=java.net.URI.create(base);
                 if(!id.matches("[a-z][a-z0-9_]{0,39}")||!ids.add(id)||name.isBlank()||name.length()>80||!"https".equals(url.getScheme())||url.getHost()==null||url.getUserInfo()!=null||url.getQuery()!=null||url.getFragment()!=null||base.length()>500||!model.matches("[A-Za-z0-9_.:/-]{1,120}"))invalid();
                 int timeout=value.path("timeoutSeconds").asInt(),tokens=value.path("maxOutputTokens").asInt();if(timeout<10||timeout>240||tokens<512||tokens>32768)invalid();String key=value.path("apiKey").asText("");
-                if(key.isBlank())for(JsonNode old:previous.path("providers"))if(id.equals(old.path("id").asText())){if(!base.equals(old.path("baseUrl").asText())&&!old.path("apiKey").asText().isBlank())throw new ApiFailure(400,"keyRequiredForNewEndpoint","修改供应商地址时，请重新填写此地址的密钥。");key=old.path("apiKey").asText();}
+                if(key.isBlank())for(JsonNode old:previous.path("providers"))if(id.equals(old.path("id").asText())){if(!base.equals(old.path("baseUrl").asText().replaceAll("/+$", ""))&&!old.path("apiKey").asText().isBlank())throw new ApiFailure(400,"keyRequiredForNewEndpoint","修改供应商地址时，请重新填写此地址的密钥。");key=old.path("apiKey").asText();}
                 if(key.length()>1000||key.matches("(?s).*\\s.*"))invalid();
-                providers.addObject().put("id",id).put("name",name).put("baseUrl",base.replaceAll("/+$", "")).put("model",model).put("apiKey",key).put("timeoutSeconds",timeout).put("maxOutputTokens",tokens).put("jsonMode",value.path("jsonMode").asBoolean(true));
+                providers.addObject().put("id",id).put("name",name).put("baseUrl",base).put("model",model).put("apiKey",key).put("timeoutSeconds",timeout).put("maxOutputTokens",tokens).put("jsonMode",value.path("jsonMode").asBoolean(true));
             }
             if(!ids.contains(next.path("provider").asText()))invalid();Files.createDirectories(file.getParent());Path temporary=file.resolveSibling("model-providers.json.tmp");mapper.writeValue(temporary.toFile(),next);Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);return read();
         }catch(ApiFailure failure){throw failure;}catch(IllegalArgumentException exception){invalid();return null;}catch(Exception exception){throw new ApiFailure(500,"settingsUnavailable","模型设置未保存，请重试。");}
