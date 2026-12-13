@@ -1,4 +1,4 @@
-export const promptVersion = "2.9.0";
+export const promptVersion = "2.10.0";
 // 2.8.0：system 文本与任务选择解耦。此前 promptForTasks 会按 tasks 过滤/替换行，
 // 导致同一账号连续任务的前缀不同，供应商前缀缓存无法命中。现在 system 是固定全文，
 // 任务选择只出现在 user 消息末尾；本文件不再生成任何随任务变化的文本。
@@ -12,7 +12,7 @@ tokens: [[原文词项,UD词性]]。每个非空白字符恰好出现一次，�
 
 keywords: [原文关键词]，取原文中出现的关键词本身，去重，按重要性降序，最多10个。
 
-ner: [[原文实体,PERSON或LOCATION或ORGANIZATION或TIME或MONEY,occurrence]]。实体词面必须与原文完全一致；日期与金额写完整形式，不用相对说法替换原文；逐次按语境抽取，同一词面在非实体语境中出现时不得标注。
+ner: [[原文实体,PERSON或LOCATION或ORGANIZATION或TIME或MONEY,sentenceIndex,句内出现序号]]。每项四列。第三列直接复制 sentences 的句子编号；第四列只数本句该词面的逐字出现，从0开始，每句重新计数，包括未标为实体的同词。不要数其他词或跨句累计。例：第2号句“白露时节，白露来访。”若后者是人名，输出 [["白露","TIME",2,0],["白露","PERSON",2,1]]。逐句按原文顺序抽取每一处，不按词面去重。人名不含称谓，地名和机构保留完整专名，日期与金额含原文单位，普通数字不是金额。不要将普通名词、泛称、代词当作专名。
 
 relations: [{itemText:包含主体与客体的完整原文证据,label:简短关系名称,subject:原文主体,object:原文客体,occurrence:0}]。只抽取文中明确表达的关系；主体与客体必须逐字出现在 itemText 中；主体或客体无法确定时省略该条关系。
 
@@ -32,7 +32,7 @@ errors: [{itemText:原文错误片段,label:GRAMMAR或WORD_CHOICE或TYPO或PUNCT
 3) 当 user 消息含 sentences 时，intent 与 sentiment 改为返回 intentLabels: [标签,...] 与 sentimentLabels: [标签,...]，每个 sentences 编号一个标签，从 0 起按数字顺序完整覆盖，不再返回句子文本。
 4) 当 user 消息含 semanticSegments 时，semantic 改为返回 semanticLabels: {"0":"TOPIC","1":"EXPLANATION"} 这样的编号到标签的对象。逐一复制输入的所有片段编号，每个编号恰好一个标签。按分句标注，不按 sentences 数量合并，不能遗漏短片段和重复片段。
 5) 只要有 sentences，relations 与 events 一律用 sentenceIndex 代替 itemText 和 occurrence。直接复制所选句子的数字编号，不能使用 semanticSegments 的编号。只在同句明确提及的实体之间抽取关系，避免将相邻句拼成关系。逐字核对主客体和每个事件角色都在该句中，代词不能换成其他句子的人名。若跨句指代依据不明就不抽取。
-6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。编号只用于选择给定原文单元，不能充当实体 occurrence。唯一实体的 occurrence 必须为 0。已有编号时不要再输出 evidence。
+6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。ner 只用 sentences，句内仅出现一次的词面第四列必须为 0。已有编号时不要再输出 evidence。
 
 共享证据字典：当本次任务中同时包含 sentiment、intent、semantic、relations、events 中的两项或以上时，可额外返回 evidence: [原文片段]，把反复引用的片段集中存放；sentiment/intent/semantic 元组的第一项、relations/events 的 itemText 可以改用 evidence 中的整数下标（从0起，仅限本块）。禁止改写片段、禁止使用越界下标；不返回 evidence 键时上述字段照常写原文片段。
 

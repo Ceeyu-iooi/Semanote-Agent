@@ -500,6 +500,14 @@ export function validateResponse(request, response) {
           );
     }
   }
+  // Draft-only rows are outside layers so automatic snapshots cannot publish them.
+  if (response.entityReview !== undefined) {
+    const { rows, rejected } = response.entityReview ?? {};
+    requireValue(effectiveTasks.includes("ner") && response.layers.ner.status === "failed" &&
+      Number.isSafeInteger(rejected) && rejected >= 0 && Array.isArray(rows) && rows.length &&
+      rows.every(row => Number.isSafeInteger(row?.occurrence)), "invalidReview");
+    convertItems("ner", rows, request.text);
+  }
   const count = effectiveTasks.filter(
     (task) => response.layers[task].status === "success",
   ).length;

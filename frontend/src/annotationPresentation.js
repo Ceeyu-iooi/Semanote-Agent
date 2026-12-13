@@ -19,13 +19,16 @@ export function executionSummary(run) {
 }
 
 /** Jobs are newest first. Never reapply a candidate across revisions or over its saved result. */
-export function chooseCandidate(doc, jobs) {
+export function chooseCandidate(doc, jobs, preferredId = null) {
   const snapshot = doc.snapshot;
   const savedAt = snapshot && Date.parse(snapshot.createdAt);
   if (snapshot && !Number.isFinite(savedAt)) return null;
   for (const job of jobs) {
     if (job.documentId !== doc.id || job.revisionId !== doc.currentRevisionId) continue;
-    if (!["success", "partialFailure", "queued", "running"].includes(job.state)) continue;
+    // A failed NER-only job can have usable draft rows. Restore it only
+    // when explicitly opened, never in place of a newer usable candidate.
+    const selectedFailure = preferredId && job.id === preferredId && job.state === "failed";
+    if (!selectedFailure && !["success", "partialFailure", "queued", "running"].includes(job.state)) continue;
     if (snapshot && (job.id === snapshot.jobId || !(Date.parse(job.createdAt) > savedAt))) continue;
     return job;
   }
