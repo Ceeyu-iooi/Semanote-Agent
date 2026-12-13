@@ -116,6 +116,10 @@ async function verifyGit(expectGit) {
     images = new Set([
       "assets/readme/workspace.png",
       "assets/readme/insights.png",
+      "assets/readme/layers.svg",
+      "assets/readme/layers-compact.svg",
+      "assets/readme/faq.svg",
+      "assets/readme/faq-compact.svg",
       "assets/readme/architecture.svg",
       "assets/readme/server.svg",
       "assets/readme/server-compact.svg",

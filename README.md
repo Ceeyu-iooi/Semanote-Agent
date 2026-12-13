@@ -1,44 +1,37 @@
 <div align="center">
-  <h1><img src="frontend/src/assets/semanote.svg" width="38" align="absmiddle" alt="Semanote 标识"> Semanote-Agent</h1>
-  <p><strong>中文文本标注工作台</strong></p>
-  <p>在原文中标出人名、时间和事件，把核对过的结果导出为 JSON 或 CSV。</p>
+  <img src="frontend/src/assets/semanote.svg" width="100" height="100" alt="Semanote 标识">
+  <h1>Semanote-Agent</h1>
+  <p>中文文本标注工作台 · 协作标注，核对原文，导出 JSON 或 CSV</p>
   <p>
     <a href="https://semanote.ceeyuiooi.com">打开工作台</a>　<a href="#开始使用">开始使用</a>　<a href="#标注能力">标注能力</a>　<a href="#架构与设计">系统架构</a>　<a href="CHANGELOG.md">更新记录</a>
   </p>
-  <a href="https://github.com/Ceeyu-iooi/Semanote-Agent/releases/latest"><img src="https://img.shields.io/github/v/release/Ceeyu-iooi/Semanote-Agent?style=flat-square&amp;color=087970" alt="最新发布"></a>
+  <a href="https://github.com/Ceeyu-iooi/Semanote-Agent/releases/latest"><img src="https://img.shields.io/badge/release-0.1.3-087970?style=flat-square" alt="发布版本 0.1.3"></a>
   <img src="https://img.shields.io/badge/local-Windows_x64-314761?style=flat-square" alt="本机运行 Windows x64">
   <img src="https://img.shields.io/badge/server-Docker_Compose-3675ad?style=flat-square" alt="服务器部署 Docker Compose">
   <img src="https://img.shields.io/badge/stack-Vue_·_Spring_Boot_·_MySQL-087970?style=flat-square" alt="Vue、Spring Boot 和 MySQL">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4a586c?style=flat-square" alt="MIT 许可证"></a>
 </div>
 
-![工作台首页，查看文本总数、待保存数量和实体分布](assets/readme/dashboard.png)
+![工作台首页，查看文本总数、待保存数量和实体分布](assets/readme/dashboard.png?v=8aef5ae712)
 
 ## 简介
 
-把一篇文章粘进文本库，或从 CSV 批量导入。你可以直接选中文字做标注，也可以先让模型给出候选，再逐项核对。保存快照后，点开「文本统计」就能查看每个条目对应的原文和位置。
+粘贴文本或导入 CSV，直接标注或校对模型候选。保存快照后，在「文本统计」查看每条结果对应的原文。
 
-多人协作时，管理员批量派发文本，标注人提交快照，验收人通过或退回。团队成员都能看到各自还剩多少任务。
+团队可分配任务、提交快照、验收或退回。
 
 ## 标注能力
 
-<table width="100%">
-  <thead><tr><th>图层</th><th>标注结果</th><th>如何查看</th></tr></thead>
-  <tbody>
-    <tr><td>分词、词性</td><td>词语边界和词性</td><td>勾选名词、动词等类别，在正文中核对用法。</td></tr>
-    <tr><td>关键词、命名实体</td><td>关键词、人名、地点、机构、时间和金额</td><td>查看词云，按实体类别定位原文。</td></tr>
-    <tr><td>分段、语义</td><td>段落边界、主题、说明和列举</td><td>在结构化表格里查看片段和区间。</td></tr>
-    <tr><td>关系、事件</td><td>实体关系、事件参与者和时间</td><td>点选关系连线查看证据，沿时间轴浏览事件。</td></tr>
-    <tr><td>情感、意图</td><td>情感倾向和表达意图</td><td>按类别筛选，回到原句核对。</td></tr>
-    <tr><td>错误</td><td>错别字、用词、语法和标点问题</td><td>对照原文决定是否采纳修改建议。</td></tr>
-  </tbody>
-</table>
+<picture>
+  <source media="(max-width: 640px)" srcset="assets/readme/layers-compact.svg">
+  <img width="100%" src="assets/readme/layers.svg" alt="十一层标注包括分词、词性、关键词、命名实体、分段、语义、关系、事件、情感、意图和错误。">
+</picture>
 
-![读书会示例，右侧的时间、人名、地名和机构标签对应正文中的高亮片段](assets/readme/annotation-demo.png)
+![读书会示例，右侧的时间、人名、地名和机构标签对应正文中的高亮片段](assets/readme/annotation-demo.png?v=8b2d787725)
 
 ## 开始使用
 
-已有账号？[登录工作台](https://semanote.ceeyuiooi.com)，从「任务管理 → 团队进度」打开分配给你的文本。
+[登录工作台](https://semanote.ceeyuiooi.com)，在「任务管理 → 团队进度」打开已分配的任务。
 
 <details>
 <summary><picture><source media="(max-width: 640px)" srcset="assets/readme/local-compact.svg"><img src="assets/readme/local.svg" width="94%" align="middle" alt="本机启动 · Windows x64 · 安装与更新"></picture></summary>
@@ -78,13 +71,13 @@ curl -fsS http://127.0.0.1:8090/api/v1/health
 
 </details>
 
-**第一次标注**　打开「文本库 → 新建文本」，选中一个人名，在「人工标注」里添加实体并保存。要生成自动候选，先在「设置 → 模型 API」填写接口地址、模型和 API Key。
+**首次标注**　新建文本，选中人名，添加实体并保存。自动标注需先在「设置 → 模型 API」配置接口、模型和密钥。
 
 ## 架构与设计
 
 [![浏览器经 OpenResty 访问 Spring Boot，服务读写 MySQL，通过队列调用 Node.js 智能体。GitHub Actions 负责部署。](assets/readme/architecture.svg)](docs/diagrams/system-architecture.html)
 
-Spring Boot 管理会话和任务。Node.js 智能体把长文本分块，合并候选，再校验每条标注能否对应到原文。MySQL 保留文本修订和标注快照。
+Spring Boot 调度任务，Node.js 智能体分块处理并校验原文位置，MySQL 保存修订和快照。
 
 [系统架构原图](docs/diagrams/system-architecture.html) · [设计规范](docs/design/README.md) · [标注格式](docs/annotation-contract.md) · [Web 接口](docs/web-contract.md) · [协作规则](docs/collaboration-contract.md)
 
@@ -96,12 +89,10 @@ Spring Boot 管理会话和任务。Node.js 智能体把长文本分块，合并
 
 ## 常见问题
 
-| 问题 | 处理方式 |
-| --- | --- |
-| 没有 API Key 能用吗？ | 可以管理文本、人工标注和本地分段。 |
-| 怎样看导入进度？ | 把鼠标移到顶部灵动球上，点击可固定进度面板。 |
-| 模型请求失败了怎么办？ | 在「统计概览 → 用量统计」查看调用状态，核对接口地址、模型和密钥后重试。 |
-| 导出缺少刚才的修改？ | 先保存快照。完整结果选 JSON，当前筛选的条目选 CSV。 |
+<picture>
+  <source media="(max-width: 640px)" srcset="assets/readme/faq-compact.svg">
+  <img width="100%" src="assets/readme/faq.svg" alt="无密钥可人工标注。悬停灵动球查看导入进度。调用失败请核对模型配置，导出前请保存快照。">
+</picture>
 
 ## Contributors
 

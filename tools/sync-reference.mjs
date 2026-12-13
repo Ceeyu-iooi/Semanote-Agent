@@ -90,6 +90,10 @@ export async function syncReference() {
   for (const name of [
     "workspace.png",
     "insights.png",
+    "layers.svg",
+    "layers-compact.svg",
+    "faq.svg",
+    "faq-compact.svg",
     "architecture.svg",
     "server.svg",
     "server-compact.svg",
