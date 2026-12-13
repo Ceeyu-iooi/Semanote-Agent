@@ -4,7 +4,7 @@ import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
 import App from "../App.vue";
 import DeveloperCenter from "./DeveloperCenter.vue";
-import logo from "../assets/semanote-logo.png";
+import logo from "../assets/semanote.svg";
 const ready = ref(false), username = ref(""), password = ref(""), error = ref(""), busy = ref(false);
 const developerPage = location.pathname.startsWith('/developer');
 async function check() {

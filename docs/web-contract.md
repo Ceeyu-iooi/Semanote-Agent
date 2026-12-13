@@ -86,3 +86,9 @@ Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并
 GET /documents?page=1&size=24 只返回页内摘要，query 按标题和正文子串匹配，pending=true 限未保存，archived=true 限回收站。selection=true 单独返回全部匹配项的 id、rowVersion、currentRevisionId 和 title。GET /documents/pinned?ids= 接受最多 16 个逗号分隔的编号，返回未归档置顶元数据。
 
 POST /documents/archive-selection 接受 1 至 50000 个 {id,rowVersion} 的数组，成功返回 {count}，重复编号返回 400，版本或归档状态冲突返回 409，事务整体回滚。单条恢复沿用原接口。
+
+## 成员资料和调用统计
+
+GET /auth/me 返回 avatar（0 到 7）。POST /auth/avatar 只接受当前用户的头像编号，其他编号返回 400。workspaceAvatar 和 versionAuthor 在启动时增量建表。修订和快照新增时记录会话用户名，旧记录作者留空。
+
+GET /model-logs 支持 dataset（导入批次、manual 或 unknown）及 UTC ISO 时间范围 from（含）和 until（不含）。按筛选后的全部记录聚合 modelTokens 和 setTokens，明细排序后分页。日期选择采用北京时间。

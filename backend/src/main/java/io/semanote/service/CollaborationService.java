@@ -34,12 +34,29 @@ public class CollaborationService {
         this.enabled=enabled; this.bootstrapPassword=bootstrapPassword;
     }
     @PostConstruct public void bootstrap() {
-        if (!enabled) return;
+        if (!enabled) { avatar("local"); return; }
         if (repository.jdbc().queryForObject("SELECT COUNT(*) FROM workspaceUser", Long.class)==0) {
             validatePassword(bootstrapPassword);
             repository.jdbc().update("INSERT INTO workspaceUser(id,username,passwordHash,role,createdAt) VALUES (?,?,?,?,?)",
                     WorkspaceService.identity(), "admin", passwordHash(bootstrapPassword), "admin", WorkspaceService.now());
         }
+        repository.jdbc().update("INSERT IGNORE INTO workspaceAvatar SELECT id,FLOOR(RAND()*8) FROM workspaceUser");
+    }
+    private int avatar(String id) {
+        repository.jdbc().update("INSERT IGNORE INTO workspaceAvatar VALUES (?,?)",id,random.nextInt(8));
+        return repository.jdbc().queryForObject("SELECT avatar FROM workspaceAvatar WHERE userId=?",Integer.class,id);
+    }
+    public Object profile() {
+        var user = new java.util.LinkedHashMap<>(current());
+        user.put("avatar",avatar(user.get("id").toString()));
+        return user;
+    }
+    public Object changeAvatar(JsonNode body) {
+        var value = body.path("avatar");
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt()<0 || value.asInt()>7)
+            throw new ApiFailure(400,"invalidAvatar","请选择素材库中的头像。");
+        repository.jdbc().update("REPLACE INTO workspaceAvatar(userId,avatar) VALUES (?,?)",current().get("id"),value.asInt());
+        return profile();
     }
     public Map<String,Object> current() {
         if (!enabled) return Map.of("id","local","username","本机工作区","role","admin","authEnabled",false);
@@ -77,14 +94,14 @@ public class CollaborationService {
     public void logout(HttpServletRequest request) {
         if(request.getCookies()!=null) for(var cookie:request.getCookies()) if("semanote_session".equals(cookie.getName())) repository.jdbc().update("DELETE FROM workspaceSession WHERE tokenHash=?",digest(cookie.getValue()));
     }
-    public List<Map<String,Object>> users() { requireAdmin(); return repository.jdbc().queryForList("SELECT id,username,role,active,createdAt FROM workspaceUser ORDER BY username"); }
+    public List<Map<String,Object>> users() { requireAdmin(); return repository.jdbc().queryForList("SELECT id,username,role,active,createdAt,avatar FROM workspaceUser LEFT JOIN workspaceAvatar ON userId=id ORDER BY username"); }
     public Object createUser(JsonNode body) {
         requireAdmin(); String username=body.path("username").asText(""); String password=body.path("password").asText(""); String role=body.path("role").asText("");
         if(!username.matches("[A-Za-z0-9_.-]{3,64}") || !Set.of("admin","annotator","reviewer").contains(role)) throw new ApiFailure(400,"invalidUser","账号需为 3–64 位英文、数字或 ._-，请选择有效角色。");
         validatePassword(password); String id=WorkspaceService.identity();
         try { repository.jdbc().update("INSERT INTO workspaceUser(id,username,passwordHash,role,createdAt) VALUES (?,?,?,?,?)",id,username,passwordHash(password),role,WorkspaceService.now()); }
         catch(org.springframework.dao.DuplicateKeyException exception) { throw new ApiFailure(409,"duplicateUser","该账号已存在。"); }
-        return Map.of("id",id,"username",username,"role",role);
+        return Map.of("id",id,"username",username,"role",role,"avatar",avatar(id));
     }
     /** Every authenticated member can use the shared workspace. Dispatch stays admin-only. */
     public String scope(String alias) { current(); return "1=1"; }

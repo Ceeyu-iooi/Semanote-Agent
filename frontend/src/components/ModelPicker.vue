@@ -59,7 +59,7 @@ onUnmounted(() => window.removeEventListener("resize", position));
   <div class="agent-picker">
     <button ref="trigger" class="agent-picker-trigger" type="button" :popovertarget="id"
       :aria-expanded="open" :aria-label="'选择模型，当前' + (current?.model || '未配置')">
-      <img v-if="current?.id === 'deepseek'" :src="deepseek" alt="" width="20"/>
+      <img v-if="/deepseek/i.test(current?.model)" :src="deepseek" alt="" width="20"/>
       <AppIcon v-else name="layers" :size="18"/>
       <small>{{ current?.name }}</small><span>{{ current?.model || '选择模型' }}</span>
       <AppIcon name="down" :size="16"/>
@@ -73,7 +73,7 @@ onUnmounted(() => window.removeEventListener("resize", position));
         <p v-if="!group.items.length">没有匹配的模型</p>
         <button type="button" v-for="item in group.items" :key="item.id" data-option
           :aria-pressed="provider === item.id" @click="choose(item)">
-          <img v-if="item.id === 'deepseek'" :src="deepseek" alt="" width="18"/>
+          <img v-if="/deepseek/i.test(item.model)" :src="deepseek" alt="" width="18"/>
           <AppIcon v-else name="layers" :size="18"/>
           <span>{{ item.model }}</span><small>{{ item.name }}</small>
           <AppIcon v-if="item.id === provider" name="check" :size="16"/>

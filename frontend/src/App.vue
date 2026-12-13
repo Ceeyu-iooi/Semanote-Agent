@@ -20,6 +20,8 @@ import ModelProviders from "./components/ModelProviders.vue";
 import ExtraLayerEditor from "./components/ExtraLayerEditor.vue";
 import TextLibrary from "./components/TextLibrary.vue";
 import ThemeToggle from "./components/ThemeToggle.vue";
+import HoverCard from "./components/HoverCard.vue";
+import AvatarPicker from "./components/AvatarPicker.vue";
 import DocumentHistory from "./components/DocumentHistory.vue";
 import ModelPicker from "./components/ModelPicker.vue";
 import ToastStack from "./components/ToastStack.vue";
@@ -71,9 +73,7 @@ watch(
   },
 );
 const candidate = ref(null),
-  historicalSnapshot = ref(null),
-  history = ref(null),
-  showHistory = ref(false);
+  historicalSnapshot = ref(null);
 const availableJob = computed(() => current.value && chooseCandidate(current.value, jobs.value));
 // Keep only a navigation pointer in this tab. All content is re-authorized and
 // reloaded from the server, including jobs that finished while the tab reloaded.
@@ -250,10 +250,15 @@ const runningJobs = computed(() =>
   jobs.value.filter((job) => ["queued", "running"].includes(job.state)),
 );
 const jobTab = ref("pending");
+const jobOrder = ref("createdAt"), jobDirection = ref(-1);
+function sortJobs(field) {
+  jobDirection.value = jobOrder.value === field ? -jobDirection.value : 1;
+  jobOrder.value = field;
+}
 const visibleJobs = computed(() =>
   jobs.value.filter(
     (job) => (job.state === "success") === (jobTab.value === "completed"),
-  ),
+  ).sort((a,b) => jobDirection.value * String(a[jobOrder.value]).localeCompare(String(b[jobOrder.value]),"zh-CN",{numeric:true})),
 );
 const displayText = computed(
   () =>
@@ -377,9 +382,6 @@ async function openDocument(id, recover = true, preferredJob = null) {
   editing.value = false;
   sourceEditing.value = false;
   editSession++;
-  historySequence++;
-  history.value = null;
-  showHistory.value = false;
   const session = editSession;
   const sequence = ++documentSequence;
   actionError.value = "";
@@ -404,7 +406,6 @@ async function openDocument(id, recover = true, preferredJob = null) {
     current.value = document;
     candidate.value = restored;
     historicalSnapshot.value = null;
-    showHistory.value = false;
     focusedIds.value = [];
     editing.value = false;
     editSession++;
@@ -1120,25 +1121,6 @@ async function saveAnnotation(automatic = false) {
     savingDocumentIds.delete(id);
   }
 }
-async function toggleHistory() {
-  showHistory.value = !showHistory.value;
-  const id = current.value.id,
-    sequence = documentSequence,
-    historyRequest = ++historySequence;
-  if (showHistory.value)
-    try {
-      const result = await request(`/documents/${id}/revisions`);
-      if (
-        current.value?.id === id &&
-        documentSequence === sequence &&
-        historySequence === historyRequest &&
-        showHistory.value
-      )
-        history.value = result;
-    } catch (error) {
-      if (current.value?.id === id) actionError.value = message(error);
-    }
-}
 async function viewHistory(snapshotId) {
   if (!leaveDraft()) return;
   editing.value = false;
@@ -1691,6 +1673,7 @@ function canExport() {
               v-if="page === 'collaboration'"
               @open-document="(id) => openDocument(id)"
               @open-snapshot="openSubmittedSnapshot"
+              @open-queue="navigate('jobs')"
               @manage-documents="navigate('library')"
             />
             <div v-if="loadError" role="alert" class="feedback error-feedback">
@@ -1799,11 +1782,11 @@ function canExport() {
                   </div>
                 </div>
                 <div class="button-row">
-                  <Hint text="查看文本修订和已保存的标注版本"
-                    ><button class="utility-button" @click="toggleHistory">
-                      版本历史
-                    </button></Hint
-                  ><button v-if="!editing && !sourceEditing && canAnnotate && !current.archived"
+                  <HoverCard :key="current.id" label="版本历史">
+                    <h2>更改历史</h2>
+                    <DocumentHistory :document-id="current.id" external-preview @revision="viewRevision" @snapshot="viewHistory" />
+                  </HoverCard>
+                  <button v-if="!editing && !sourceEditing && canAnnotate && !current.archived"
                     class="utility-button studio-manual" :disabled="processing || isHistorical"
                     @click="beginEditing()">人工标注</button>
                   <button
@@ -1827,17 +1810,7 @@ function canExport() {
                   恢复文本
                 </button>
               </div>
-              <section
-                v-if="showHistory && history"
-                class="surface history-panel"
-              >
-                <h2>更改历史</h2>
-                <DocumentHistory
-                  :document-id="current.id"
-                  @revision="viewRevision"
-                  @snapshot="viewHistory"
-                />
-              </section>
+
               <div v-if="isHistorical" class="feedback">
                 <span>正在查看历史修订</span
                 ><button class="text-action" @click="returnCurrent">
@@ -1938,18 +1911,7 @@ function canExport() {
                 class="annotation-workspace immersive-workspace"
                 :class="{ 'source-editing': sourceEditing, 'manual-mode': editing, 'studio-focus': focusReading && !editing && !sourceEditing }"
               >
-                <ExtractionRail
-                  v-if="!sourceEditing"
-                  :tasks="['ner', 'keywords', 'pos', 'errors']"
-                  :layers="insightLayers"
-                  side="left"
-                  @activate="activeLayer = $event"
-                  :active-task="activeLayer"
-                  :processing="Boolean(processing)"
-                  :selected-tasks="effectiveTasks"
-                  :source="currentState"
-                  @focus="focusInsight"
-                />
+
                 <section
                   class="editor-surface card"
                   :class="{
@@ -2300,7 +2262,7 @@ function canExport() {
                 </section>
                 <ExtractionRail
                   v-if="!sourceEditing"
-                  :tasks="['relations', 'events', 'sentiment', 'intent']"
+                  :tasks="['ner', 'pos', 'sentiment', 'intent']"
                   :layers="insightLayers"
                   side="right"
                   @activate="activeLayer = $event"
@@ -2618,10 +2580,9 @@ function canExport() {
                   <table v-else class="compact-table">
                     <thead>
                       <tr>
-                        <th>任务名称</th>
-                        <th>创建时间</th>
-                        <th>供应商</th>
-                        <th>状态</th>
+                        <th v-for="(label,key) in {title:'任务名称',createdAt:'创建时间',provider:'供应商',state:'状态'}" :key="key">
+                          <button class="table-title" @click="sortJobs(key)">{{label}} {{jobOrder===key ? jobDirection>0?'↑':'↓':'↕'}}</button>
+                        </th>
                         <th>操作</th>
                       </tr>
                     </thead>
@@ -2639,7 +2600,7 @@ function canExport() {
                         <td>{{ job.provider }}</td>
                         <td>
                           <span
-                            class="quiet-badge"
+                            class="quiet-badge" :data-state="job.state"
                             :class="{ 'is-saved': job.state === 'success' }"
                             >{{ stateNames[job.state] }}</span
                           >
@@ -2937,6 +2898,7 @@ function canExport() {
                   {{ accountBusy ? "正在退出…" : "切换账户" }}</button
                 ><span v-else class="muted">本机单人模式</span>
               </div>
+              <AvatarPicker/>
               <div class="settings-row">
                 <div>
                   <strong>开发者中心</strong>

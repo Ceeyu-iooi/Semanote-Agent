@@ -7,7 +7,8 @@ import ActionMenu from "./ActionMenu.vue";
 import AppIcon from "./AppIcon.vue";
 import { sessionUser } from "../session.js";
 import { documentStatus } from "../annotationPresentation.js";
-import logo from "../assets/semanote-logo.png";
+import { avatars } from "../avatars.js";
+import logo from "../assets/semanote.svg";
 const props = defineProps({
   providers: Array,
   jobs: { type: Array, default: () => [] },
@@ -101,6 +102,14 @@ onMounted(() =>
     .querySelector(".workspace-app")
     ?.classList.toggle("sidebar-collapsed", collapsed.value),
 );
+const peek = ref(false);
+function previewSidebar(event) {
+  if (collapsed.value && event.pointerType === "mouse" && innerWidth > 760)
+    peek.value = event.clientX <= 10 || (peek.value && event.clientX <= 264);
+}
+onMounted(() => window.addEventListener("pointermove",previewSidebar));
+onUnmounted(() => window.removeEventListener("pointermove",previewSidebar));
+watch(collapsed, () => peek.value = false);
 const expanded = ref(false),
   query = ref("");
 const entries = [
@@ -127,6 +136,7 @@ const recent = computed(() =>
     .slice(0, 16),
 );
 function navigate(id) {
+  peek.value = false;
   emit("navigate", id);
   expanded.value = false;
 }
@@ -135,7 +145,7 @@ function settings() {
   emit("settings");
 }
 function closeDrawer(event) {
-  if (event.key === "Escape") expanded.value = false;
+  if (event.key === "Escape") peek.value = expanded.value = false;
 }
 onMounted(() => window.addEventListener("keydown", closeDrawer));
 onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
@@ -149,21 +159,22 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
   ></button>
   <aside
     class="sidebar"
-    :class="{ 'is-open': expanded, 'is-collapsed': collapsed }"
+    :class="{ 'is-open': expanded, 'is-collapsed': collapsed, 'is-peeking': peek }"
     aria-label="工作区导航"
   >
     <header class="sidebar-header">
       <button class="project-switcher" @click="navigate('dashboard')">
-        <img :src="logo" alt="" width="22"/><span class="project-switcher-name">Semanote</span></button
+        <img :src="logo" alt="" width="32"/><span class="project-switcher-name">Semanote</span></button
       ><button
         class="icon-button collapse-control"
-        aria-label="收起侧栏" aria-expanded="true"
+        :aria-label="collapsed ? '固定侧栏' : '收起侧栏'" :aria-expanded="!collapsed"
         @click="toggleSidebar"
       >
         <AppIcon name="panel" />
       </button>
     </header>
     <nav class="sidebar-actions" aria-label="主导航">
+      <span class="nav-slide" aria-hidden="true" :style="{transform:'translateY('+entries.findIndex(([id])=>id===page)*44+'px)',opacity:entries.some(([id])=>id===page)?1:0}"></span>
       <button
         v-for="[id, label, icon] in entries"
         :key="id"
@@ -233,14 +244,12 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
     </div>
     <footer class="sidebar-footer">
       <button class="brand" @click="settings">
-        <img class="brand-mark" :src="logo" alt="Semanote" /><span
-          >Semanote
-          <small>{{
+        <img class="member-avatar" :src="avatars[sessionUser?.avatar ?? 0]" alt=""/><span><small>{{
             sessionUser?.displayName || sessionUser?.username || "本机用户"
           }}</small></span
         ></button
       ><button class="icon-button" aria-label="设置" @click="settings">
-        <AppIcon name="settings" :size="18" />
+        <AppIcon name="settings" :size="20" />
       </button>
     </footer>
   </aside>

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="frontend/src/assets/semanote-logo.png" alt="Semanote 标识" width="100">
+  <img src="frontend/src/assets/semanote.svg" alt="Semanote 标识" width="100">
   <h1>Semanote-Agent</h1>
   <p><em>在原文旁查看、修正和保存中文标注。</em></p>
   <a href="https://github.com/Ceeyu-iooi/Semanote-Agent/releases/latest"><img src="https://img.shields.io/github/v/release/Ceeyu-iooi/Semanote-Agent?style=flat-square&amp;color=25203f" alt="最新发布"></a>
@@ -17,6 +17,10 @@
 ## 简介
 
 Semanote-Agent 是一个支持本机与服务器部署的中文文本标注工作台。导入文本后，可以生成十一类标注候选，在原文中核对和修正，再保存为快照。已保存的结果可查看词云、关系图和事件时间轴，也可导出为 JSON、TXT 或 Markdown。
+
+在工作台，原文右侧可展开命名实体、词性、情感和意图。悬停“版本历史”可以预览修订和保存人，点击后可固定面板。关系图和事件时间轴在正文下方展开。
+
+管理员在“标注任务”中分配文本，展开成员行可以查看各项任务和剩余数量。进度以验收通过为准。用户可在“设置 → 通用”更换头像。打开“调用日志”可按时间、文本集、供应商和模型查看用量。
 
 ## 标注能力
 
@@ -86,7 +90,7 @@ node tools/setup.mjs
 
 - **数据保存。** 文本、修订和标注快照存入对应运行环境的 MySQL；服务器数据独立持久化。供应商配置、密钥、缓存和备份存放在本地 `profile/`，该目录不纳入 Git。
 - **模型请求。** 导入和人工标注在本机完成。使用远程模型自动标注时，请确认有权外发文本，服务端会把待标注内容发送给所选供应商。
-- **访问范围。** 服务器使用账号登录，并按任务限制成员读取和操作范围。本机默认保留单人模式；公网部署必须启用认证与 HTTPS。
+- **访问范围。** 服务器使用账号登录，登录成员共享工作区。账号管理和派发任务限管理员，提交和验收由指定成员完成。本机默认保留单人模式；公网部署必须启用认证与 HTTPS。
 
 ## 常见问题
 
