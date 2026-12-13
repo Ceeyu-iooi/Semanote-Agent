@@ -1,11 +1,22 @@
-// Server release probe, run from the web container. No external model or database.
+// Synthetic release check, with no external model, database, or production text.
+import {setTimeout as sleep} from "node:timers/promises";
 import {enrichUieHints} from "./uieHints.js";
 
 const text = "📘 周宁于8月17日06时20分支付了35美元。";
-const result = await enrichUieHints({tasks:["ner"],text}, null);
 const chars = Array.from(text);
-const rows = result?.uie?.rows?.map(([start,end,label])=>[chars.slice(start,end).join(""),label]) ?? [];
-const has = (word,label) => rows.some(row=>row[0]===word && row[1]===label);
-if (result?.uie?.state !== "ready" || !has("8月17日06时20分","TIME") || !has("35美元","MONEY")) {
-  process.exitCode=1;
+const rounds = process.argv.includes("--wait") ? 38 : 1;
+for (let i=0; i<rounds; i++) {
+  let detail="none";
+  const result=await enrichUieHints({tasks:["ner"],text}, null, {diagnose:code=>{detail=code;}});
+  const rows=result?.uie?.rows?.map(([start,end,label])=>[chars.slice(start,end).join(""),label]) ?? [];
+  const has=(word,label)=>rows.some(row=>row[0]===word && row[1]===label);
+  const time=has("8月17日06时20分","TIME"), money=has("35美元","MONEY");
+  if (result?.uie?.state==="ready" && time && money) {
+    console.log("UIE synthetic probe passed: exact TIME and MONEY");
+    process.exit(0);
+  }
+  if (i===0 || i===rounds-1 || i%8===7)
+    console.log(`UIE synthetic probe: state=${result?.uie?.state??"disabled"} detail=${detail} rows=${rows.length} time=${time} money=${money}`);
+  if (i+1<rounds) await sleep(3000);
 }
+process.exitCode=1;

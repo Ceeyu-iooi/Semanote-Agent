@@ -58,7 +58,7 @@ function directLoopback(url,{method,headers,body,signal}) {
     const pending=httpRequest({
       hostname:"127.0.0.1",port:8089,path:"/v1/hints",method,agent:false,signal,
       headers:{...headers,"content-length":Buffer.byteLength(body)},
-    },incoming=>resolve({ok:incoming.statusCode===200,body:Readable.toWeb(incoming)}));
+    },incoming=>resolve({status:incoming.statusCode,ok:incoming.statusCode===200,body:Readable.toWeb(incoming)}));
     pending.once("error",reject);
     pending.end(body);
   });
@@ -66,7 +66,7 @@ function directLoopback(url,{method,headers,body,signal}) {
 
 export async function enrichUieHints(request, localNlp, {
   enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, timeoutMs=4500,
-  previousResponse=null,
+  previousResponse=null, diagnose=()=>{},
 } = {}) {
   if (!enabled || !Array.isArray(request?.tasks) || !request.tasks.includes("ner") ||
       previousResponse?.layers?.ner?.status==="success") return localNlp;
@@ -79,18 +79,26 @@ export async function enrichUieHints(request, localNlp, {
       method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text}),
       redirect:"error",signal:AbortSignal.timeout(timeoutMs),
     });
-    if (!reply.ok || !reply.body) { await reply.body?.cancel(); return withState("unavailable"); }
+    if (!reply.ok || !reply.body) {
+      diagnose(Number.isInteger(reply.status) ? `http-${reply.status}` : "http-unavailable");
+      await reply.body?.cancel(); return withState("unavailable");
+    }
     const reader=reply.body.getReader(), chunks=[];
     let bytes=0;
     for (;;) {
       const {done,value}=await reader.read();
       if (done) break;
       bytes+=value.length;
-      if (bytes>maxReply) { await reader.cancel(); return withState("unavailable"); }
+      if (bytes>maxReply) { await reader.cancel(); diagnose("oversized-response"); return withState("unavailable"); }
       chunks.push(value);
     }
     const payload=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
-    if (payload?.schema!==1 || !Array.isArray(payload.rows)) return withState("unavailable");
+    if (payload?.schema!==1 || !Array.isArray(payload.rows)) { diagnose("invalid-schema"); return withState("unavailable"); }
     return withState("ready",validateUieHints(text,payload));
-  } catch { return withState("unavailable"); }
+  } catch (error) {
+    const codes = new Set(["ECONNREFUSED","ECONNRESET","EHOSTUNREACH","EPIPE"]);
+    diagnose(error?.name === "AbortError" || error?.name === "TimeoutError" ? "timeout" :
+      codes.has(error?.code) ? error.code : error instanceof SyntaxError ? "invalid-json" : "unavailable");
+    return withState("unavailable");
+  }
 }
