@@ -14,6 +14,11 @@ export function executionSummary(run) {
       run.cachedTokens >= 0 && run.cachedTokens <= run.promptTokens;
     parts.push(known ? `输入缓存 ${(100 * run.cachedTokens / run.promptTokens).toFixed(1)}%` : "输入缓存未知");
   }
+  if (run.localNlp?.engine === "unavailable") parts.push("HanLP 不可用，已使用原文校验");
+  else if (run.localNlp?.engine === "hanlp-portable-1.8.6") {
+    parts.push("HanLP" + (run.localNlp.hit ? " 本地复用" : " 本地分析") +
+      (run.localNlp.offered ? " · 提供 " + run.localNlp.offered + " 条候选" : ""));
+  }
   if (run.cacheWriteFailures) parts.push(`缓存写入失败 ${run.cacheWriteFailures} 块`);
   return parts.join(" · ");
 }

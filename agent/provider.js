@@ -108,7 +108,7 @@ export function estimateStablePrefixTokens(text) {
 
 /**
  * 组装一次模型请求体（纯函数，便于测试）。字段顺序固定：
- * system 恒定；user 为 text → sentences → semanticSegments → segmentation → tasks。
+ * system 恒定；user 为 text → sentences → semanticSegments → segmentation → mentions → tasks。
  * @param {{id:string,model:string,jsonMode?:boolean,maxOutputTokens?:number}} config 供应商配置
  * @param {string} text 原文块
  * @param {string[]} tasks 任务集合
@@ -296,7 +296,7 @@ export function cacheIdentity(config, text) {
       config.model,
       config.jsonMode,
       config.maxOutputTokens || 8192,
-      "grounding-2.6.0",
+      "grounding-2.7.0",
       hash(systemPrompt),
       hash(text),
     ]),

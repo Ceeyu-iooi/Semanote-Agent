@@ -1,0 +1,77 @@
+package io.semanote.agent;
+
+import com.hankcs.hanlp.HanLP;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Set;
+
+/** Offline hints only. No accepted labels or source strings in the in-memory cache. */
+final class LocalMentions {
+    private static final Set<String> TASKS = Set.of("ner", "relations", "events");
+    private static final LinkedHashMap<String, List<Hint>> CACHE = new LinkedHashMap<>(64, .75f, true);
+    record Hint(int start, int end, String label) {}
+
+    static void enrich(ObjectNode envelope) {
+        if (!"annotate".equals(envelope.path("action").asText()) ||
+                !envelope.path("remoteConsent").asBoolean(false)) return;
+        JsonNode request = envelope.path("request");
+        for (JsonNode task : request.path("tasks")) {
+            if (!TASKS.contains(task.asText()) || "success".equals(envelope.path("previousResponse")
+                    .path("layers").path(task.asText()).path("status").asText())) continue;
+            String text = request.path("text").asText("");
+            if (text.isBlank() || text.codePointCount(0, text.length()) > 10000) return;
+            var local = envelope.putObject("localNlp");
+            try {
+                String key = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                        .digest(text.getBytes(StandardCharsets.UTF_8)));
+                List<Hint> hints;
+                synchronized (CACHE) { hints = CACHE.get(key); }
+                local.put("hit", hints != null);
+                if (hints == null) {
+                    hints = analyze(text);
+                    synchronized (CACHE) {
+                        CACHE.put(key, hints);
+                        if (CACHE.size() > 64) CACHE.remove(CACHE.keySet().iterator().next());
+                    }
+                }
+                var rows = local.putArray("rows");
+                for (Hint h : hints) rows.addArray().add(h.start()).add(h.end()).add(h.label());
+                local.put("engine", "hanlp-portable-1.8.6");
+            } catch (RuntimeException | LinkageError | NoSuchAlgorithmException unavailable) {
+                // Fail open only for optional hints. Normal model validation remains mandatory.
+                local.removeAll();
+                local.put("engine", "unavailable");
+            }
+            return;
+        }
+    }
+
+    private static List<Hint> analyze(String text) {
+        // Library diagnostics may contain user text. Expose only the engine status.
+        com.hankcs.hanlp.utility.Predefine.logger.setLevel(java.util.logging.Level.OFF);
+        var segment = HanLP.newSegment().enableCustomDictionary(false).enableOffset(true)
+                .enableNameRecognize(true).enablePlaceRecognize(true).enableOrganizationRecognize(true);
+        var hints = new ArrayList<Hint>();
+        int previous = 0, offset = 0;
+        for (var term : segment.seg(text)) {
+            int index = term.offset;
+            if (index < previous || !text.startsWith(term.word, index)) continue;
+            String tag = String.valueOf(term.nature);
+            String label = tag.startsWith("nr") ? "PERSON" : tag.startsWith("ns") ? "LOCATION" :
+                    tag.startsWith("nt") ? "ORGANIZATION" : tag.equals("t") ? "TIME" : null;
+            int length = term.word.codePointCount(0, term.word.length());
+            if (label == null || length < 2 || length > 64) continue;
+            offset += text.codePointCount(previous, index);
+            previous = index;
+            hints.add(new Hint(offset, offset + length, label));
+        }
+        return List.copyOf(hints);
+    }
+}
