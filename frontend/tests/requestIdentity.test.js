@@ -91,3 +91,19 @@ test("不采信错误文档、来源任务或层的回执，明确拒绝则保�
   await assert.rejects(denied(input), error);
   assert.equal(reads, 0);
 });
+
+test("自动补跑授权进入请求身份；不能接受没有该授权的回执", async () => {
+  const ids = [], calls = [];
+  let issued = 0;
+  const submit = createAnnotationSubmitter(async (_, body) => {
+    calls.push(body);
+    return { ...receipt(body.requestId, body), request:{tasks:body.tasks,autoRepair:body.autoRepair} };
+  }, assert.fail, () => String(++issued));
+  ids.push(await submit(input), await submit({...input,autoRepair:true}), await submit({...input,autoRepair:true}));
+  assert.deepEqual(ids, ["1","2","2"]);
+  assert.equal(calls[0].autoRepair, undefined);
+  assert.equal(calls[1].autoRepair, true);
+  const without = receipt("same");
+  const reject = createAnnotationSubmitter(async()=>without, async()=>without, () => "same");
+  await assert.rejects(reject({...input,autoRepair:true}), {code:"unconfirmedSubmission"});
+});

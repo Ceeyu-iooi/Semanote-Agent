@@ -8,6 +8,7 @@ export function executionSummary(run) {
     parts.push(run.durationMs < 1000 ? `${run.durationMs} 毫秒` : `${(run.durationMs / 1000).toFixed(1)} 秒`);
   }
   if (Number.isInteger(run.networkCalls)) parts.push(`远程 ${run.networkCalls} 次`);
+  if (run.repairCalls > 0) parts.push(`自动补跑 ${run.repairCalls} 次，恢复 ${run.repairedChunkLayers ?? 0} 个分块层`);
   if (run.requestedLayers > 0 && Number.isInteger(run.reusedLayers)) {
     parts.push(`分块图层复用 ${run.reusedLayers}/${run.requestedLayers}`);
   } else if (run.localCacheHits) parts.push(`本地复用 ${run.localCacheHits} 块`);

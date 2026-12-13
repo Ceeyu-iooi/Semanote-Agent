@@ -453,3 +453,100 @@ test("机构候选编号在缓存重用时保持位置，跨层补全不污染�
   assert.equal(independent.execution.networkCalls, 0);
   assert.deepEqual(independent.layers.ner.result.items, []);
 });
+
+test("one opted-in job repairs only an invalid POS layer and keeps the other ten layers", async () => {
+  const cfg = config(), text = "林岚画花。";
+  const input = request(text, ["segmentation","keywords","pos","ner","paragraphs","relations",
+    "events","sentiment","intent","semantic","errors"]);
+  const payload = {
+    tokens: [["林岚"],["画"],["花"],["。"]],
+    keywords: ["花"], ner: [["林岚","PERSON",0]],
+    relations: [], events: [{sentenceIndex:0,label:"绘画",roles:{subject:["林岚"],object:["花"]}}],
+    sentimentLabels: ["NEUTRAL"], intentLabels: ["INFORM"], semanticLabels: ["TOPIC"], errors: [],
+  };
+  const before = await annotate(input, cfg, {useCache:false, providerCall:async()=>({payload:structuredClone(payload),log})});
+  assert.equal(before.status, "partialFailure");
+  assert.equal(before.layers.pos.status, "failed");
+  const calls = [], phases = [];
+  const after = await annotate(input, cfg, {autoRepair:true, useCache:false,
+    onProgress:e=>phases.push(e.phase),
+    providerCall:async (_, source, tasks, context) => {
+      calls.push(tasks.slice());
+      assert.equal(source, text);
+      assert.equal(context.jobId, input.requestId);
+      if (calls.length === 1) return {payload:structuredClone(payload),log};
+      assert.deepEqual(context.segmentation, ["林岚","画","花","。"]);
+      return {payload:{posLabels:["PROPN","VERB","NOUN","PUNCT"]},log};
+    },
+  });
+  assert.deepEqual(calls[1], ["pos"]);
+  assert.equal(calls.length, 2);
+  assert.ok(phases.includes("repair"));
+  assert.equal(after.status, "success");
+  assert.equal(after.execution.repairCalls, 1);
+  assert.equal(after.execution.repairedChunkLayers, 1);
+  assert.equal(after.execution.promptTokens, log.promptTokens * 2);
+  assert.equal(after.layers.ner.result.items[0].spans[0].surfaceText, "林岚");
+  assert.equal(after.layers.pos.result.dependencyResultId, after.layers.segmentation.result.resultId);
+  validateResponse(input, after);
+});
+
+test("several concurrent failing chunks share ONE repair and keep strict coverage", async () => {
+  const input = request(["甲","乙","丙"].map(block).join(""), ["ner","intent"]);
+  const cfg = config(), calls = [];
+  const result = await annotate(input, cfg, {autoRepair:true, useCache:false, concurrency:3,
+    providerCall:async (_, text, tasks) => {
+      calls.push([text, tasks.slice()]);
+      await delay(2);
+      return { payload: tasks.length === 1 ? {intentLabels:["OTHER"]} : {ner:[], intentLabels:[]}, log };
+    },
+  });
+  assert.equal(calls.length, 4);
+  assert.equal(calls.filter(([,tasks])=>tasks.length===1).length, 1);
+  assert.equal(result.execution.repairCalls, 1);
+  assert.equal(result.status, "partialFailure");
+  assert.equal(result.layers.ner.status, "success");
+  assert.equal(result.layers.intent.status, "failed");
+  validateResponse(input, result);
+});
+
+test("do not replay an ambiguous charge, throttling, auth or a wide truncated envelope", async () => {
+  const input = request("花开了。", ["keywords","ner","intent","sentiment","semantic"]);
+  for (const code of ["providerTimeout","providerUnavailable","providerHttpError","providerAuthentication",
+    "providerRateLimited","providerRefusal","incompleteCompletion","invalidJson"]) {
+    const result = await annotate(input, config(), {autoRepair:true,useCache:false,
+      providerCall:async()=>{ throw Object.assign(new Error(code),{code,log}); },
+    });
+    assert.equal(result.execution.networkCalls, 1, code);
+    assert.equal(result.execution.repairCalls, 0, code);
+    validateResponse(input, result);
+  }
+});
+
+test("small malformed output gets one chance; bad source evidence does not become a success", async () => {
+  const input = request("花开了。", ["ner"]);
+  let calls = 0;
+  const result = await annotate(input, config(), {autoRepair:true,useCache:false,
+    providerCall:async()=> {
+      if (++calls === 1) throw Object.assign(new Error("bad JSON"),{code:"invalidJson",log});
+      return {payload:{ner:[["原文没有这个人","PERSON",0]]},log};
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.execution.repairCalls, 1);
+  assert.equal(result.execution.repairedChunkLayers, 0);
+  assert.equal(result.layers.ner.status, "failed");
+  validateResponse(input, result);
+});
+
+test("explicit retry and local paragraphs never inherit a repair budget", async () => {
+  const cfg = config(), input = request("花开了。", ["ner"]);
+  const providerCall = async()=>({payload:{},log});
+  const prior = await annotate(input,cfg,{providerCall,useCache:false});
+  const retry = await annotate(input,cfg,{previousResponse:prior,autoRepair:true,providerCall,useCache:false});
+  assert.equal(retry.execution.networkCalls, 1);
+  assert.equal(retry.execution.repairCalls, 0);
+  const local = await annotate(request("花开了。",["paragraphs"]),null,{autoRepair:true,providerCall:assert.fail});
+  assert.equal(local.execution.networkCalls, 0);
+  assert.equal(local.status, "success");
+});

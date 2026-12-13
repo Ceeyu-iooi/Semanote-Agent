@@ -397,6 +397,7 @@ export async function annotate(
     providerCall = generate,
     localNlp = null,
     useCache = true,
+    autoRepair = false,
     concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
 ) {
@@ -421,6 +422,8 @@ export async function annotate(
           },
     ]),
   );
+  // One additional request per opted-in job, shared by all concurrent chunks.
+  let repairBudget = autoRepair === true && !previousResponse ? 1 : 0;
   const pending = effectiveTasks.filter(
       (task) => layers[task].status !== "success",
     ),
@@ -430,6 +433,8 @@ export async function annotate(
     failures = {};
   const counters = {
     networkCalls: 0,
+    repairCalls: 0,
+    repairedChunkLayers: 0,
     localCacheHits: 0,
     chunks: 0,
     promptTokens: 0,
@@ -455,7 +460,7 @@ export async function annotate(
   const startedAt = new Date().toISOString(),
     start = performance.now(),
     // Bound dense joint output before a request is made. Truncated calls
-    // remain explicit failures; neither shortening nor retries occur after billing.
+    // remain explicit failures when no safe, affordable repair is available.
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
     // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
@@ -603,169 +608,190 @@ export async function annotate(
           chunk.text,
         );
     }
-    const retainedTokens =
-      previousTokens ?? valid.segmentation?.map((item) => item.itemText);
-    // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
-    const modelTasks = [...missing];
-    if (missing.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
-      modelTasks.unshift("segmentation");
-    let reply = null;
-    if (modelTasks.length && blockedProvider) {
-      for (const task of missing) failures[task] = blockedProvider;
-    } else if (modelTasks.length) {
-      counters.networkCalls++;
-      onProgress({
-        event: "progress",
-        taskType: "joint",
-        status: "running",
-        phase: "inference",
-        layer: null,
-        completedChunks: counters.chunks,
-        totalChunks,
-        networkCalls: counters.networkCalls,
-        localCacheHits: counters.localCacheHits,
-      });
-      try {
-        const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
-        const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
-        if (counters.localNlp) counters.localNlp.offered += mentions.length;
-        const semanticSegments = modelTasks.includes("semantic")
-          ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
-        reply = await providerCall(config, chunk.text, modelTasks, {
-          jobId: request.requestId,
-          ...(mentions.length ? { mentions } : {}),
-          ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
-          ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
-          ...(missing.includes("pos") && retainedTokens?.length
-            ? { segmentation: retainedTokens }
-            : {}),
+    let receivedPayload = false;
+    for (let attempted = missing, repair = false; attempted.length;) {
+      const retainedTokens =
+        previousTokens ?? valid.segmentation?.map((item) => item.itemText);
+      // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
+      const modelTasks = [...attempted];
+      if (attempted.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
+        modelTasks.unshift("segmentation");
+      let reply = null;
+      if (modelTasks.length && blockedProvider) {
+        for (const task of attempted) failures[task] = blockedProvider;
+      } else if (modelTasks.length) {
+        counters.networkCalls++;
+        onProgress({
+          event: "progress",
+          taskType: "joint",
+          status: "running",
+          phase: repair ? "repair" : "inference",
+          layer: null,
+          completedChunks: counters.chunks,
+          totalChunks,
+          networkCalls: counters.networkCalls,
+          localCacheHits: counters.localCacheHits,
         });
-        accountUsage(reply.log);
-        let chunkTokens = [];
-        if (modelTasks.includes("segmentation") || modelTasks.includes("pos")) {
-          try {
-            const labels = reply.payload.posLabels;
-            if (retainedTokens?.length && reply.payload.segmentation !== undefined)
-              requireValue(isDeepStrictEqual(reply.payload.segmentation, retainedTokens), "retainedSegmentationMismatch");
-            if (retainedTokens?.length && Array.isArray(labels)) {
-              requireValue(labels.length === retainedTokens.length, "posCountMismatch");
-              // A matching count alone does not prove the same word boundaries.
-              // Check any echoed words and tags before replacing them with the fixed words.
-              const echoed = reply.payload.tokens;
-              if (echoed !== undefined) {
-                requireValue(Array.isArray(echoed) && echoed.length === retainedTokens.length &&
-                  echoed.every((pair, i) => Array.isArray(pair) && pair[0] === retainedTokens[i]),
-                  "retainedSegmentationMismatch");
-                requireValue(echoed.every(([word, label], i) =>
-                  label === undefined || normalizePos(word, label) === normalizePos(word, labels[i])), "invalidPos");
+        try {
+          const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
+          const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
+          if (counters.localNlp) counters.localNlp.offered += mentions.length;
+          const semanticSegments = modelTasks.includes("semantic")
+            ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
+          reply = await providerCall(config, chunk.text, modelTasks, {
+            jobId: request.requestId,
+            ...(mentions.length ? { mentions } : {}),
+            ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
+            ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
+            ...(attempted.includes("pos") && retainedTokens?.length
+              ? { segmentation: retainedTokens }
+              : {}),
+          });
+          receivedPayload = true;
+          accountUsage(reply.log);
+          let chunkTokens = [];
+          if (modelTasks.includes("segmentation") || modelTasks.includes("pos")) {
+            try {
+              const labels = reply.payload.posLabels;
+              if (retainedTokens?.length && reply.payload.segmentation !== undefined)
+                requireValue(isDeepStrictEqual(reply.payload.segmentation, retainedTokens), "retainedSegmentationMismatch");
+              if (retainedTokens?.length && Array.isArray(labels)) {
+                requireValue(labels.length === retainedTokens.length, "posCountMismatch");
+                // A matching count alone does not prove the same word boundaries.
+                // Check any echoed words and tags before replacing them with the fixed words.
+                const echoed = reply.payload.tokens;
+                if (echoed !== undefined) {
+                  requireValue(Array.isArray(echoed) && echoed.length === retainedTokens.length &&
+                    echoed.every((pair, i) => Array.isArray(pair) && pair[0] === retainedTokens[i]),
+                    "retainedSegmentationMismatch");
+                  requireValue(echoed.every(([word, label], i) =>
+                    label === undefined || normalizePos(word, label) === normalizePos(word, labels[i])), "invalidPos");
+                }
+                reply.payload.tokens = retainedTokens.map((word, index) => [word, labels[index]]);
+              } else {
+                const separateWords = reply.payload.segmentation;
+                const tuples = reply.payload.tokens ?? (Array.isArray(separateWords) && separateWords.every((word) => typeof word === "string")
+                  ? separateWords.map((word, index) => [word, Array.isArray(labels) && labels.length === separateWords.length ? labels[index] : undefined])
+                  : undefined);
+                reply.payload.tokens = groundTokens(tuples, chunk.text);
               }
-              reply.payload.tokens = retainedTokens.map((word, index) => [word, labels[index]]);
-            } else {
-              const separateWords = reply.payload.segmentation;
-              const tuples = reply.payload.tokens ?? (Array.isArray(separateWords) && separateWords.every((word) => typeof word === "string")
-                ? separateWords.map((word, index) => [word, Array.isArray(labels) && labels.length === separateWords.length ? labels[index] : undefined])
-                : undefined);
-              reply.payload.tokens = groundTokens(tuples, chunk.text);
-            }
-            if (missing.includes("pos") && retainedTokens?.length)
-              requireValue(
-                isDeepStrictEqual(
-                  reply.payload.tokens.map((tuple) => tuple[0]),
-                  retainedTokens,
-                ),
-                "retainedSegmentationMismatch",
-              );
-            if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
-              stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
-              chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
-            }
-          } catch (error) {
-            if (missing.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
-            failures.pos = error.code || "dependencyFailed";
-            reply.payload.tokens = [];
-          }
-        }
-        for (const task of modelTasks.sort(
-          (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
-        )) {
-          // A preprocessing failure must not turn into an empty POS cache hit.
-          if (failures[task]) {
-            if (missing.includes(task)) delete stored[task];
-            continue;
-          }
-          try {
-            let raw;
-            if (task === "ner") {
-              const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
-              raw = entities.raw;
-              if (entities.error) {
-                // Preserve only verified rows for explicit manual review.
-                review = {
-                  items: convertItems("ner", raw, chunk.text),
-                  rejected: entities.rejected, issues: entities.issues,
-                  // Local-only suggestions never enter a successful layer or the provider cache.
-                  local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
-                    ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
-                };
-                failures.ner = entities.error;
-                delete stored.ner;
-                continue;
+              if (attempted.includes("pos") && retainedTokens?.length)
+                requireValue(
+                  isDeepStrictEqual(
+                    reply.payload.tokens.map((tuple) => tuple[0]),
+                    retainedTokens,
+                  ),
+                  "retainedSegmentationMismatch",
+                );
+              if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
+                stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
+                chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
               }
-            } else raw = candidate(task, reply.payload, sentences, semanticSegments);
-            if (["sentiment", "intent", "semantic"].includes(task))
-              raw = groundOrdered(raw, chunk.text);
-            if (["relations", "events"].includes(task)) {
-              raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints));
-              const seen = new Set();
-              raw = raw.filter((item) => {
-                const key = JSON.stringify([
-                  item.itemText,
-                  item.label,
-                  item.occurrence,
-                  item.subject,
-                  item.object,
-                  item.roles,
-                ]);
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-              });
+            } catch (error) {
+              if (attempted.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
+              failures.pos = error.code || "dependencyFailed";
+              reply.payload.tokens = [];
             }
-            const { items, raw: validated } = convertAutomatic(task, raw, chunk.text, chunkTokens);
-            if (task === "segmentation") {
-              chunkTokens = items;
-              stored.segmentation = raw;
+          }
+          for (const task of modelTasks.sort(
+            (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
+          )) {
+            // A preprocessing failure must not turn into an empty POS cache hit.
+            if (failures[task]) {
+              if (attempted.includes(task)) delete stored[task];
+              continue;
             }
-            validateCoverage(task, items, chunk.text);
-            valid[task] = items;
-            stored[task] = validated;
-          } catch (error) {
-            failures[task] = error.code || "invalidAnnotation";
-            if (missing.includes(task)) delete stored[task];
+            try {
+              let raw;
+              if (task === "ner") {
+                const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
+                raw = entities.raw;
+                if (entities.error) {
+                  // Preserve only verified rows for explicit manual review.
+                  review = {
+                    items: convertItems("ner", raw, chunk.text),
+                    rejected: entities.rejected, issues: entities.issues,
+                    // Local-only suggestions never enter a successful layer or the provider cache.
+                    local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
+                      ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
+                  };
+                  failures.ner = entities.error;
+                  delete stored.ner;
+                  continue;
+                }
+              } else raw = candidate(task, reply.payload, sentences, semanticSegments);
+              if (["sentiment", "intent", "semantic"].includes(task))
+                raw = groundOrdered(raw, chunk.text);
+              if (["relations", "events"].includes(task)) {
+                raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints));
+                const seen = new Set();
+                raw = raw.filter((item) => {
+                  const key = JSON.stringify([
+                    item.itemText,
+                    item.label,
+                    item.occurrence,
+                    item.subject,
+                    item.object,
+                    item.roles,
+                  ]);
+                  if (seen.has(key)) return false;
+                  seen.add(key);
+                  return true;
+                });
+              }
+              const { items, raw: validated } = convertAutomatic(task, raw, chunk.text, chunkTokens);
+              if (task === "segmentation") {
+                chunkTokens = items;
+                stored.segmentation = raw;
+              }
+              validateCoverage(task, items, chunk.text);
+              valid[task] = items;
+              stored[task] = validated;
+            } catch (error) {
+              failures[task] = error.code || "invalidAnnotation";
+              if (attempted.includes(task)) delete stored[task];
+            }
           }
-        }
-        if (useCache && valid.segmentation && missing.includes("segmentation") && !remoteTasks.includes("pos")) {
-          // tokens already carry UD tags. Cache only a validated companion layer;
-          // do not expose unrequested POS in this response or reuse stale tags.
-          delete stored.pos;
-          try {
-            const tags = candidate("pos", reply.payload);
-            convertItems("pos", tags, chunk.text, valid.segmentation);
-            stored.pos = tags;
-          } catch {
-            // Missing/invalid optional tags must not invalidate correct segmentation.
+          if (useCache && valid.segmentation && attempted.includes("segmentation") && !remoteTasks.includes("pos")) {
+            // tokens already carry UD tags. Cache only a validated companion layer;
+            // do not expose unrequested POS in this response or reuse stale tags.
+            delete stored.pos;
+            try {
+              const tags = candidate("pos", reply.payload);
+              convertItems("pos", tags, chunk.text, valid.segmentation);
+              stored.pos = tags;
+            } catch {
+              // Missing/invalid optional tags must not invalidate correct segmentation.
+            }
           }
+        } catch (error) {
+          if (["providerAuthentication", "providerRateLimited"].includes(error.code))
+            blockedProvider = error.code;
+          for (const task of attempted)
+            failures[task] = error.code || "providerUnavailable";
+          if (!reply) accountUsage(error.log);
         }
-      } catch (error) {
-        if (["providerAuthentication", "providerRateLimited"].includes(error.code))
-          blockedProvider = error.code;
-        for (const task of missing)
-          failures[task] = error.code || "providerUnavailable";
-        if (!reply) accountUsage(error.log);
       }
+      if (repair) {
+        counters.repairedChunkLayers += attempted.filter(task => valid[task] && !failures[task]).length;
+        break;
+      }
+      if (!repairBudget || blockedProvider) break;
+      const failed = attempted.filter(task => failures[task] && !valid[task]);
+      if (!failed.length) break;
+      // Do not replay a transport error, rate limit, refusal or timeout. Entirely
+      // malformed payloads are worth one more try only for a small task pack.
+      const small = modelTasks.length <= 3;
+      const malformed = failed.every(task => ["invalidJson", "emptyCompletion"].includes(failures[task]));
+      if (reply ? !small && failed.length === attempted.length : !small || !malformed) break;
+      repairBudget--;
+      counters.repairCalls++;
+      for (const task of failed) delete failures[task];
+      attempted = failed;
+      repair = true;
     }
     if (valid.ner && pinnedWords.size) stored.nerPinned = 1;
-    if (useCache && (promote || reply)) {
+    if (useCache && (promote || receivedPayload)) {
       try { await atomicJson(cachePath, stored); }
       catch { counters.cacheWriteFailures = (counters.cacheWriteFailures || 0) + 1; }
     }

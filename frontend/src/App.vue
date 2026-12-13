@@ -193,6 +193,7 @@ const editorConflict = ref(false),
   editorLatest = ref(null);
 const modelTargets = ref([]),
   remoteConsent = ref(false),
+  autoRepair = ref(false),
   provider = ref("deepseek"),
   modelBusy = ref(false),
   retryTarget = ref(null);
@@ -779,6 +780,7 @@ function showModel(targets, retryJob = null) {
   modelTargets.value = targets;
   retryTarget.value = retryJob;
   remoteConsent.value = false;
+  autoRepair.value = false;
   modelError.value = "";
   modelDialog.value.showModal();
 }
@@ -804,6 +806,7 @@ async function startModel() {
         submittedIds.push(await submitAnnotation({
           documentId: document.id, revisionId: document.currentRevisionId,
           tasks, provider: chosenProvider, previousJobId: retryTarget.value?.id,
+          autoRepair: !retryTarget.value && autoRepair.value && tasks.some(task => task !== "paragraphs"),
         }));
       } catch (error) {
         if (error.code === "unconfirmedSubmission") unconfirmed = true;
@@ -1290,7 +1293,7 @@ onUnmounted(() => {
   window.removeEventListener("beforeunload", beforeUnload);
 });
 
-watch(provider, () => { remoteConsent.value = false; });
+watch(provider, () => { remoteConsent.value = false; autoRepair.value = false; });
 const sourceEditing = ref(false),
   settingsDialog = ref(null),
   settingsTab = ref("general"),
@@ -1870,7 +1873,7 @@ function canExport() {
                         ? "等待标注"
                         : candidate.progress?.phase === "validating"
                           ? "正在校验标注"
-                          : "正在分析文本"
+                          : candidate.progress?.phase === "repair" ? "正在补跑失败层" : "正在分析文本"
                       : stateNames[candidate.state]
                   }}</span
                   ><strong
@@ -2807,6 +2810,10 @@ function canExport() {
                 class="form-check-input"
               />我确认有权发送这些文本。</label
             >
+            <label v-if="!retryTarget && selectedTasks.some(task => task !== 'paragraphs')" class="checkbox-label caption">
+              <input v-model="autoRepair" :disabled="modelBusy" type="checkbox" class="form-check-input" />
+              结果校验失败时尝试自动补跑。每篇最多额外调用一次同一模型，可能产生费用。
+            </label>
           </div>
           <p v-if="modelError" class="inline-error" role="alert">
             {{ modelError }}
