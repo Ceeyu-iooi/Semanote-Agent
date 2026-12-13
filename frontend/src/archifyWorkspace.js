@@ -5,14 +5,28 @@ const short = (value, limit) => Array.from(value || "").length > limit
   ? Array.from(value).slice(0, limit - 1).join("") + "…" : value || "";
 const clean = value => String(value || "").replace(/[\u0000-\u001f]/g, " ");
 
-function layout(count, timeline) {
-  if (timeline) {
-    return { width: Math.max(800, 80 + count * 238), height: 210,
-      positions: Array.from({ length: count }, (_, i) => [40 + i * 238, 72]) };
-  }
+export function timelineLayout(count, narrow = false) {
+  // Alternate row direction so every turn connects adjacent cards.
+  const columns = Math.ceil(Math.sqrt(narrow ? count / 3.5 : count));
+  const rows = Math.ceil(count / columns);
+  return {
+    width: columns * 256 - 16,
+    height: rows * 128 - 16,
+    positions: Array.from({ length: count }, (_, i) => {
+      const row = Math.floor(i / columns);
+      const column = row % 2 ? columns - 1 - i % columns : i % columns;
+      return [24 + column * 256, 24 + row * 128];
+    }),
+  };
+}
+
+function layout(count, timeline, narrow) {
+  if (timeline && (count > 3 || narrow)) return timelineLayout(count, narrow);
+  if (timeline) return { width: 800, height: 210,
+    positions: Array.from({ length: count }, (_, i) => [304 + (i - (count - 1) / 2) * 256, 72]) };
   if (count <= 2) return { width: 800, height: 240,
     positions: count === 1 ? [[304, 88]] : [[150, 88], [458, 88]] };
-  const width = Math.max(840, count * 72), height = Math.max(340, count * 48);
+  const width = Math.max(840, 290 + count * 82), height = Math.max(340, 144 + count * 36);
   return { width, height, positions: Array.from({ length: count }, (_, i) => {
     const angle = 2 * Math.PI * i / count - Math.PI / 2;
     return [width / 2 - nodeWidth / 2 + (width / 2 - 145) * Math.cos(angle),
@@ -38,7 +52,7 @@ export function workspaceDiagram(template, diagram, theme, reduced) {
   const svg = doc.querySelector(".diagram-container > svg");
   const card = svg?.querySelector('[data-node-id]');
   if (!svg || !card) throw new Error('invalidGraphTemplate');
-  const { width, height, positions } = layout(diagram.nodes.length, diagram.timeline);
+  const { width, height, positions } = layout(diagram.nodes.length, diagram.timeline, diagram.narrow);
   const pointById = new Map(diagram.nodes.map((node, index) => [node.id, positions[index]]));
   const make = (kind, attrs, wording) => {
     const element = doc.createElementNS(ns, kind);
@@ -65,9 +79,18 @@ export function workspaceDiagram(template, diagram, theme, reduced) {
       border:0; box-shadow:none; border-radius:12px;
     }
     html[data-workspace-view] .diagram-container > svg {
-      width:100%; min-width:0; max-width:none; height:100%;
+      width:100% !important; min-width:0 !important; max-width:none; height:100%;
     }
     html[data-workspace-view] .diagram-nav { bottom:12px; right:12px; translate:none; }
+    html[data-workspace-view] .diagram-nav button { white-space:nowrap; }
+    @media (max-width: 510px) {
+      html[data-workspace-view] .diagram-nav {
+        flex-wrap:wrap; justify-content:center; max-width:calc(100% - 16px); right:8px;
+      }
+      html[data-workspace-view] .diagram-nav button:not([data-view="reset"]) {
+        min-width:28px; padding-inline:4px;
+      }
+    }
     body, button, [role=button] { cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='28'%3E%3Cpath d='M3 2L8 23l4-8 8-3z' fill='%232563eb' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E") 3 2, auto !important; }
     [data-workspace-edge] { cursor:inherit; }
     [data-workspace-edge]:focus-visible { outline:2px solid #2563eb; }
@@ -87,7 +110,7 @@ export function workspaceDiagram(template, diagram, theme, reduced) {
       "data-edge-key": index, "data-edge-id": link.id, "data-edge-label": link.label };
     svg.append(make("path", { ...attrs, d: path, class: "a-emphasis",
       "stroke-width": "1.8", "marker-end": "url(#arrowhead-emphasis)" }));
-    if (!link.label) return;
+    if (!link.label || diagram.timeline) return;
     const hit = make("g", { ...attrs, "data-workspace-edge": link.id, tabindex: "0",
       role: "button", "aria-label": link.label });
     hit.append(make("path", { d: path, fill: "none", stroke: "transparent", "stroke-width": "14" }));
