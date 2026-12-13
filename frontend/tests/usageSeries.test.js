@@ -56,3 +56,12 @@ test("cache rate has no denominator for zero or unavailable input usage", () => 
     [50, null, null],
   );
 });
+
+test("60 Beijing calendar days retain partial totals and distinguish zero from unknown", () => {
+  const days = dailyUsageRows([
+    { date: "2026-12-12", knownTokens: 0 },
+    { date: "2026-12-13", knownTokens: 170, completionTokens: null }
+  ], "tokens", 60, new Date("2026-12-12T16:01:00Z"));
+  assert.equal(days.length, 60);
+  assert.deepEqual(days.slice(-3).map(day => day.total), [null, 0, 170]);
+});

@@ -25,6 +25,7 @@ import AvatarPicker from "./components/AvatarPicker.vue";
 import DocumentHistory from "./components/DocumentHistory.vue";
 import ModelPicker from "./components/ModelPicker.vue";
 import ToastStack from "./components/ToastStack.vue";
+import TextInsights from "./components/TextInsights.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
 import FrequencyDetails from "./components/FrequencyDetails.vue";
@@ -364,19 +365,36 @@ function leaveDraft() {
     window.confirm("修改尚未保存，确定放弃本次修改？")
   );
 }
+const preview=ref(null), hiddenTags=ref([]);
+const reportDocument=computed(()=>{
+  const version=historicalSnapshot.value;
+  if(!version)return current.value;
+  return {...current.value,revision:version.revision,currentSnapshotId:version.id,snapshot:version.id?version:null};
+});
+function selectPreview(row){
+  if(page.value!=="library")return;
+  documentSequence++;
+  preview.value=row;
+}
 function navigate(destination) {
+  if(["insights","workspace"].includes(destination) && page.value==="library" && preview.value) {
+    openDocument(preview.value.id,false,null,destination,preview.value);
+    return;
+  }
+
   if (archiveBusy.value || page.value === destination) return;
   if (!leaveDraft()) return;
   documentSequence++;
   editSession++;
   editing.value = false;
   sourceEditing.value = false;
+  preview.value=null;
   page.value = destination;
   actionError.value = "";
   selection.value = null;
   if (destination === "statistics") refresh();
 }
-async function openDocument(id, recover = true, preferredJob = null) {
+async function openDocument(id, recover = true, preferredJob = null,destination="workspace",expected=null) {
   if (archiveBusy.value) return false;
   if (!leaveDraft()) return false;
   editing.value = false;
@@ -389,6 +407,11 @@ async function openDocument(id, recover = true, preferredJob = null) {
   try {
     const document = await request(`/documents/${id}`);
     if (sequence !== documentSequence || session !== editSession) return false;
+    if(expected && (expected.currentSnapshotId!==document.currentSnapshotId ||
+        (expected.currentRevisionId && expected.currentRevisionId!==document.currentRevisionId))){
+      actionError.value="文本已有新版本，请刷新文本库再打开。";
+      return false;
+    }
     let restored = null;
     const latest = recover && !document.archived && chooseCandidate(document, jobs.value);
     const target = recover && !document.archived && preferredJob && jobs.value.find(job => job.id === preferredJob &&
@@ -413,7 +436,8 @@ async function openDocument(id, recover = true, preferredJob = null) {
     conflictReviewed.value = true;
     allowPartial.value = false;
     selection.value = null;
-    page.value = "workspace";
+    hiddenTags.value=[];
+    page.value = destination;
     return true;
   } catch (error) {
     actionError.value = message(error);
@@ -1272,7 +1296,7 @@ const overlayTasks = [
   "paragraphs",
   "errors",
 ];
-const enabledLayers = ref(["keywords", "ner", "paragraphs"]),
+const enabledLayers = ref(["ner","pos","sentiment","intent","paragraphs"]),
   exportFormat = ref("json");
 const defaultPreferences = {
   fontFamily: "system-ui, sans-serif",
@@ -1323,7 +1347,7 @@ watch(
 const combinedItems = computed(() =>
   enabledLayers.value.filter(task => task !== "paragraphs").flatMap((task) =>
     (insightLayers.value[task]?.result?.items || [])
-      .filter((item) => item?.spans?.length)
+      .filter((item) => item?.spans?.length && !hiddenTags.value.includes(task+":"+item.label))
       .map((item) => ({ ...item, task })),
   ),
 );
@@ -1465,6 +1489,8 @@ function focusInsight({ task, itemId, locateSource = false }) {
     revealAnnotation(task, null);
     return;
   }
+  const target=insightLayers.value[task]?.result?.items?.find(item=>item.itemId===itemId);
+  if(target) hiddenTags.value=hiddenTags.value.filter(key=>key!==task+":"+target.label);
   activeLayer.value = task;
   focusedIds.value = itemId ? [itemId] : [];
   revealAnnotation(task, itemId, sourceEvidence.value?.start ?? null);
@@ -1616,6 +1642,14 @@ async function saveSettings() {
     settingsBusy.value = false;
   }
 }
+async function locateSaved(target) {
+  if(page.value==="insights"){
+    candidate.value=null;
+    navigate("workspace");
+    await nextTick();
+    focusInsight(target);
+  }
+}
 function exportUrl() {
   const snapshot = historicalSnapshot.value
     ? historicalSnapshot.value.id
@@ -1657,7 +1691,7 @@ function canExport() {
       @rename="async id => { if (await openDocument(id)) openEditor(current); }"
       :active-count="activeCount"
       :running-count="runningJobs.length"
-      :has-document="Boolean(current)"
+      :has-document="page==='library' ? Boolean(preview) : Boolean(current)" :current-job="candidate" :progress="importProgress" :importing="importBusy"
       @navigate="navigate"
       @settings="openSettings"
       @exit="openExit"
@@ -1670,7 +1704,7 @@ function canExport() {
         <Transition name="page" mode="out-in" appear
           ><div :key="page" class="page-content">
             <CollaborationView
-              v-if="page === 'collaboration'"
+              v-if="page === 'collaboration' || page === 'users'" :manage="page === 'users'"
               @open-document="(id) => openDocument(id)"
               @open-snapshot="openSubmittedSnapshot"
               @open-queue="navigate('jobs')"
@@ -1716,10 +1750,7 @@ function canExport() {
               >
               <span v-else>正在上传和检查文件…</span>
             </div>
-            <div v-if="loading" class="empty-state">
-              <span class="loading-indicator"></span>
-              <h2>正在打开工作空间…</h2><div class="library-loading"><i v-for="i in 3" :key="i"></i></div>
-            </div>
+            <Skeleton v-if="loading"/>
             <div v-else-if="loadError && !meta" class="empty-state">
               <h2>暂时无法读取工作空间</h2>
               <p>请检查服务连接后重试。</p>
@@ -1751,7 +1782,7 @@ function canExport() {
                 aria-label="导入文本文件"
                 @change="selectImportFiles"
               />
-              <TextLibrary
+              <TextLibrary @select="selectPreview"
                 :jobs="jobs"
                 :pending-count="Math.max(0, activeCount - (statistics?.savedCount || 0))"
                 :archived-batch="archivedBatch" :removed-row="removedRow"
@@ -1765,6 +1796,7 @@ function canExport() {
                 @batch="showModel"
               />
             </div>
+            <TextInsights @locate="locateSaved" v-else-if="page==='insights' && current" :doc="reportDocument" @back="navigate('workspace')"/>
             <template v-else-if="page === 'workspace' && current">
               <section class="workspace-heading studio-heading">
                 <div>
@@ -2022,39 +2054,7 @@ function canExport() {
                       </template>
                     </div>
                   </div>
-                  <div
-                    v-if="!sourceEditing"
-                    class="layer-toolbar layer-chips"
-                    role="group"
-                    aria-label="叠加图层"
-                  >
-                    <span class="caption muted">叠加图层</span
-                    ><Hint
-                      v-for="task in overlayTasks"
-                      :key="task"
-                      :text="
-                        {
-                          segmentation: '词语边界与分词底线',
-                          keywords: '重要词语以波浪线表示',
-                          pos: '按词性改变文本颜色',
-                          ner: '按实体类别显示背景色',
-                          paragraphs: '仅增加视觉换行，原文不变',
-                        }[task] || taskNames[task] + '图层'
-                      "
-                      ><button
-                        class="layer-toggle"
-                        :class="[
-                          task,
-                          { enabled: enabledLayers.includes(task) },
-                        ]"
-                        :aria-pressed="enabledLayers.includes(task)"
-                        @click="toggleLayer(task)"
-                      >
-                        <AppIcon :name="task" />{{ taskNames[task]
-                        }}<span v-if="enabledLayers.includes(task)">✓</span>
-                      </button></Hint
-                    >
-                  </div>
+
                   <div v-if="sourceEditing" class="source-edit-area">
                     <input
                       v-model="editor.title"
@@ -2260,7 +2260,7 @@ function canExport() {
                   </footer>
                   </div>
                 </section>
-                <ExtractionRail
+                <ExtractionRail v-model:hidden="hiddenTags"
                   v-if="!sourceEditing"
                   :tasks="['ner', 'pos', 'sentiment', 'intent']"
                   :layers="insightLayers"
@@ -2850,7 +2850,7 @@ function canExport() {
         </header>
         <div class="dialog-body settings-body">
           <nav class="settings-tabs" aria-label="设置导航">
-            <label class="settings-search"
+            <div class="settings-links"><a href="/" target="_blank">Semanote ↗</a><a href="https://github.com/Ceeyu-iooi/Semanote-Agent" target="_blank" rel="noopener">GitHub ↗</a></div><label class="settings-search"
               ><span class="visually-hidden">搜索设置</span
               ><input
                 v-model="settingsSearch"

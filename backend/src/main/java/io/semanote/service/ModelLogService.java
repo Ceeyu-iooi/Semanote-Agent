@@ -78,6 +78,15 @@ public class ModelLogService {
 
     public Object list(String provider,String model,String state,String cache,String query,int page,int size,
                        String sort,String dataset,String from,String until) {
+        final Instant lower, upper;
+        try {
+            lower = from.isEmpty() ? Instant.MIN : Instant.parse(from);
+            upper = until.isEmpty() ? Instant.MAX : Instant.parse(until);
+        } catch (java.time.format.DateTimeParseException invalid) {
+            throw new io.semanote.api.ApiFailure(400, "invalidRange", "请提供带时区的起止时间。");
+        }
+        if (!lower.isBefore(upper))
+            throw new io.semanote.api.ApiFailure(400, "invalidRange", "结束时间须晚于开始时间。");
         var snapshot = readRows();
         Map<String,String> jobSets = new java.util.HashMap<>();
         Map<String,String> sets = new LinkedHashMap<>();
@@ -93,8 +102,14 @@ public class ModelLogService {
         List<JsonNode> all = snapshot.rows();
         List<JsonNode> filtered=all.stream()
                 .filter(row -> dataset.isEmpty() || dataset.equals(group.apply(row)))
-                .filter(row -> from.isEmpty() || row.path("startedAt").asText().compareTo(from)>=0)
-                .filter(row -> until.isEmpty() || row.path("startedAt").asText().compareTo(until)<0)
+                .filter(row -> {
+                    if(from.isEmpty() && until.isEmpty()) return true;
+                    try {
+                        String time=row.path("startedAt").asText();
+                        Instant call=time.length()==10 ? LocalDate.parse(time).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant() : Instant.parse(time);
+                        return !call.isBefore(lower) && call.isBefore(upper);
+                    } catch(java.time.DateTimeException invalid) {return false;}
+                })
                 .filter(row->(provider.isEmpty()||provider.equals(row.path("provider").asText()))&&(model.isEmpty()||model.equals(row.path("model").asText()))&&(state.isEmpty()||state.equals(row.path("state").asText()))&&(cache.isEmpty()||cache.equals(row.path("cache").asText())||("remote".equals(cache)&&!"local".equals(row.path("cache").asText())))&&(query.isEmpty()||(row.path("id").asText()+row.path("jobId").asText()+row.path("model").asText()).contains(query))).sorted(order(sort)).toList();
         Map<String,Long> counts=new LinkedHashMap<>();for(String key:List.of("calls","localHits","failures","promptTokens","completionTokens","cachedTokens","durationMs","unknownUsage","unknownCacheUsage"))counts.put(key,0L);
         for(JsonNode row:filtered){boolean local="local".equals(row.path("cache").asText());counts.merge(local?"localHits":"calls",1L,Long::sum);if("failed".equals(row.path("state").asText()))counts.merge("failures",1L,Long::sum);if(!local&&(!row.path("promptTokens").isNumber()||!row.path("completionTokens").isNumber()))counts.merge("unknownUsage",1L,Long::sum);if(!local&&!row.path("cachedTokens").isNumber())counts.merge("unknownCacheUsage",1L,Long::sum);for(String key:List.of("promptTokens","completionTokens","cachedTokens","durationMs"))counts.merge(key,row.path(key).asLong(0),Long::sum);}
@@ -140,6 +155,10 @@ public class ModelLogService {
                 if (!row.path("cachedTokens").isNumber()) cacheKnown=false; else cached+=row.path("cachedTokens").asLong();
             }
             Map<String,Object> point = new LinkedHashMap<>(); point.put("date",day.getKey());
+            // A missing usage receipt must not erase other measured calls on the same day.
+            long known=day.getValue().stream().filter(r -> !"local".equals(r.path("cache").asText()))
+                .mapToLong(r -> r.path("promptTokens").asLong(0)+r.path("completionTokens").asLong(0)).sum();
+            if(usageKnown || known>0) point.put("knownTokens",known);
             point.put("promptTokens",usageKnown ? prompt : null); point.put("completionTokens",usageKnown ? completion : null);
             point.put("cachedTokens",usageKnown && cacheKnown ? cached : null); point.put("remoteCalls",remote); point.put("localHits",localHits);
             dailySeries.add(point);

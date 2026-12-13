@@ -60,7 +60,7 @@ onUnmounted(() => {
   clearTimeout(timer);
 });
 const displayTime = (value) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString("zh-CN", { hour12: false,timeZone:"Asia/Shanghai" }) : "—";
 const period = ref("全部"), start = ref(""), end = ref("");
 const dateLabel = date => new Date(date+28800000).toISOString().slice(0,10);
 function selectRange(label) {
@@ -72,7 +72,7 @@ function selectRange(label) {
     "24H":now-day,"7D":today-6*day,"30D":today-29*day,"90D":today-89*day};
   filters.from = label==="自定义" ? (start.value ? new Date(start.value+"T00:00:00+08:00").toISOString() : "")
     : label==="全部" ? "" : new Date(dates[label]).toISOString();
-  filters.until = label==="自定义" && end.value ? new Date(Date.parse(end.value+"T00:00:00+08:00")+day).toISOString() : "";
+  filters.until = label==="自定义" && end.value ? new Date(Date.parse(end.value+"T00:00:00+08:00")+day).toISOString() : label==="全部" || label==="自定义" ? "" : new Date(label==="24H"?now:today+day).toISOString();
 }
 function groups(values, names={}) {
   return Object.entries(values || {}).filter(([,total])=>total>0)
@@ -84,18 +84,18 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
   <section class="model-logs">
     <div class="panel-toolbar">
       <div>
-        <h1>模型调用日志</h1>
-        <p class="caption muted">按供应商、模型或调用状态筛选记录</p>
+        <h1>用量统计</h1>
+
       </div>
       <button class="btn btn-outline-primary" :disabled="busy" @click="load">
         {{ busy ? "刷新中…" : "刷新记录" }}
       </button>
     </div>
     <p v-if="error" class="feedback error-feedback" role="alert">{{ error }}</p>
-    <div class="period-buttons">
+    <Skeleton v-if="busy && !data"/><div class="period-buttons"><div class="segments" v-slide>
       <button v-for="label in ['今天','本周','本月','24H','7D','30D','90D','全部','自定义']" :key="label"
         :aria-pressed="label===period" @click="selectRange(label)">{{label}}</button>
-      <template v-if="period==='自定义'">
+      </div><template v-if="period==='自定义'">
         <input aria-label="开始日期" type="date" v-model="start" :max="end" @change="selectRange(period)"/>
         <input aria-label="结束日期" type="date" v-model="end" :min="start" @change="selectRange(period)"/>
       </template>
@@ -130,9 +130,9 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
     <div v-if="data" class="reuse-summary">
       <span>本地复用 <b>{{ summary.localHits }}</b> 次</span>
       <span>远程请求 <b>{{ summary.calls }}</b> 次</span>
-      <span class="muted">本地按块复用，缺失图层另行请求。缓存率只计算远程输入。</span>
+
     </div>
-    <UsageCharts v-if="data" :series="data.dailySeries || []" />
+    <UsageCharts :until="filters.until" v-if="data" :series="data.dailySeries || []" />
     <div v-if="data" class="usage-shares">
       <section v-for="(rows,title) in {'模型用量占比':groups(data.modelTokens),'文本集用量占比':groups(data.setTokens,data.datasets)}" :key="title">
         <h2>{{title}}</h2>

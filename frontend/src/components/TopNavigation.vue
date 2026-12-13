@@ -2,6 +2,7 @@
 // Vue port of Papilot src/web/main.tsx sidebar and task rows (MIT).
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
 import { request } from "../api.js";
+import ActivityOrb from "./ActivityOrb.vue";
 import ModelPicker from "./ModelPicker.vue";
 import ActionMenu from "./ActionMenu.vue";
 import AppIcon from "./AppIcon.vue";
@@ -12,7 +13,7 @@ import logo from "../assets/semanote.svg";
 const props = defineProps({
   providers: Array,
   jobs: { type: Array, default: () => [] },
-  page: String,
+  page: String, currentJob:Object, progress:Object, importing:Boolean,
   activeCount: Number,
   runningCount: Number,
   hasDocument: Boolean,
@@ -115,11 +116,23 @@ const expanded = ref(false),
 const entries = [
   ["dashboard", "总览", "overview"],
   ["statistics", "统计概览", "chart"],
-  ["collaboration", "标注任务", "jobs"],
+  ["collaboration", "任务管理", "jobs"],
   ["library", "文本库", "library"],
 ];
-const tabs = [entries[0], entries[3], ["workspace", "标注工作台", "pen"],
-  entries[2], entries[1], ["logs", "调用日志", "jobs"]];
+const origin=ref("library");
+const section=computed(()=>({
+  workspace:origin.value, insights:origin.value, logs:"statistics",
+  jobs:"collaboration", users:"collaboration",
+}[props.page] || props.page));
+watch(section,value=>{ if(entries.some(([id])=>id===value)) origin.value=value; },{immediate:true});
+const tabs=computed(()=>{
+  if(["workspace","insights"].includes(props.page) || section.value==="library")
+    return [entries[3],["workspace","标注工作区","pen"],["insights","文本统计","chart"]];
+  if(section.value==="statistics") return [["statistics","标注统计","chart"],["logs","用量统计","jobs"]];
+  if(section.value==="collaboration") return [["collaboration","团队进度","overview"],["jobs","任务队列","jobs"],
+    ...(sessionUser.value?.role==="admin" && sessionUser.value.authEnabled ? [["users","用户管理","settings"]] : [])];
+  return [entries[0],entries[3],entries[2],entries[1]];
+});
 const recent = computed(() =>
   [...props.documents, ...extra.value]
     .filter(
@@ -173,14 +186,13 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
         <AppIcon name="panel" />
       </button>
     </header>
-    <nav class="sidebar-actions" aria-label="主导航">
-      <span class="nav-slide" aria-hidden="true" :style="{transform:'translateY('+entries.findIndex(([id])=>id===page)*44+'px)',opacity:entries.some(([id])=>id===page)?1:0}"></span>
+    <nav class="sidebar-actions" v-slide aria-label="主导航">
       <button
         v-for="[id, label, icon] in entries"
         :key="id"
         class="nav-link"
-        :class="{ active: page === id }"
-        :aria-current="page === id ? 'page' : undefined"
+        :class="{ active: section === id }"
+        :aria-current="section === id ? 'page' : undefined"
         @click="navigate(id)"
       >
         <AppIcon :name="icon" :size="18" /><span class="nav-label">{{
@@ -261,19 +273,13 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       @click="toggleNavigation"
     >
       <AppIcon name="panel" /></button>
-    <nav ref="tabBar" class="glass-tabs" aria-label="工作区页面">
-      <button v-for="[id,label,icon] in tabs" :key="id" :disabled="id === 'workspace' && !hasDocument"
+    <nav ref="tabBar" v-slide class="glass-tabs" aria-label="工作区页面">
+      <button v-for="[id,label,icon] in tabs" :key="id" :disabled="['workspace','insights'].includes(id) && !hasDocument"
         :aria-current="page === id ? 'page' : undefined" @click="navigate(id)">
         <AppIcon :name="icon" :size="16"/>{{ label }}
       </button>
     </nav>
+    <ActivityOrb :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
     <ModelPicker v-model="provider" :providers="providers" @configure="emit('configure')"/>
-    <button
-      v-if="runningCount"
-      class="queue-indicator"
-      @click="navigate('jobs')"
-    >
-      {{ runningCount }} 项正在处理
-    </button>
   </header>
 </template>
