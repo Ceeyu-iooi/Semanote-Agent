@@ -137,3 +137,12 @@ CREATE TABLE IF NOT EXISTS snapshotKeywordCount (
   CONSTRAINT keywordsDocument FOREIGN KEY (documentId) REFERENCES textDocument(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 INSERT IGNORE INTO schemaVersion(versionNumber) VALUES (3);
+
+CREATE TABLE IF NOT EXISTS workspaceAvatar (
+  userId VARCHAR(36) PRIMARY KEY,
+  avatar TINYINT UNSIGNED NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS versionAuthor (
+  versionId CHAR(36) PRIMARY KEY,
+  username VARCHAR(64) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

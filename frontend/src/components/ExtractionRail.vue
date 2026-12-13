@@ -46,7 +46,7 @@ function clusters(card) {
   }
   return [...grouped].map(([name,entries])=>({name,entries:[...entries.values()].sort((a,b)=>b.count-a.count)}));
 }
-const titles = { left: "词项与证据", right: "语义与上下文" };
+const titles = { left: "词项与证据", right: "标注索引" };
 function label(item) {
   return entityNames[item.label] || labelNames[item.label] || item.label || "";
 }

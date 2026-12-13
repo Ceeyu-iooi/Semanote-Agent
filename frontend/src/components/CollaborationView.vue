@@ -2,8 +2,30 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
+import { avatars } from "../avatars.js";
+const sort = ref("username"), direction = ref(1), taskSort = ref("title"), taskDirection = ref(1);
+function order(key, field, sign) {
+  sign.value = field.value === key ? -sign.value : 1;
+  field.value = key;
+}
+const orderMembers = key => order(key,sort,direction);
+const orderTasks = key => order(key,taskSort,taskDirection);
+const orderedTasks = computed(() => [...assignments.value].sort((a,b) =>
+  taskDirection.value * a[taskSort.value].localeCompare(b[taskSort.value],"zh-CN",{numeric:true})));
+const members = computed(() => {
+  const byUser = new Map(users.value.map(user => [user.id,{...user,tasks:[]}]));
+  for (const task of orderedTasks.value) {
+    byUser.get(task.assigneeId)?.tasks.push(task);
+    byUser.get(task.reviewerId)?.tasks.push(task);
+  }
+  return [...byUser.values()].map(user => {
+    const total = user.tasks.length;
+    const done = user.tasks.filter(task => task.state === "accepted").length;
+    return {...user,total,done,left:total-done,percent:total ? Math.round(done/total*100) : 0};
+  }).sort((a,b) => direction.value * String(a[sort.value]).localeCompare(String(b[sort.value]),"zh-CN",{numeric:true}));
+});
 const catalogue = ref([]), titleQuery = ref("");
-const emit = defineEmits(["open-document", "open-snapshot", "manage-documents"]);
+const emit = defineEmits(["open-document", "open-snapshot", "manage-documents", "open-queue"]);
 const assignments = ref([]), users = ref([]), error = ref(""), notice = ref(""), loading = ref(true), busy = ref(false), events = ref([]), selected = ref(null);
 const account = reactive({ username: "", password: "", role: "annotator" });
 const allocation = reactive({ documentId: "", assigneeId: "", reviewerId: "" });
@@ -52,14 +74,19 @@ onMounted(load);
 </script>
 <template>
   <section class="collaboration-view">
-    <header class="section-header"><div><h1>协作任务</h1><p>{{ sessionUser.username }} · {{ roles[sessionUser.role] }}</p></div><button class="btn btn-outline-secondary" :disabled="loading || busy" @click="load">刷新</button></header>
+    <header class="section-header"><div><h1>协作任务</h1><p>{{ sessionUser.username }} · {{ roles[sessionUser.role] }}</p></div>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-secondary" @click="emit('open-queue')">自动标注队列</button>
+        <button class="btn btn-outline-secondary" :disabled="loading || busy" @click="load">刷新</button>
+      </div>
+    </header>
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
     <p v-if="notice" role="status" class="feedback">{{ notice }}</p>
-    <div v-if="admin" class="task-actions">
+    <div v-if="admin && sessionUser.authEnabled" class="task-actions">
       <button class="btn btn-primary" :aria-expanded="management === 'assign'" @click="toggleAllocation">分配文本</button>
       <button class="btn btn-outline-secondary" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>
     </div>
-    <div v-if="admin" class="collaboration-forms">
+    <div v-if="admin && sessionUser.authEnabled && management" class="collaboration-forms">
       <form v-if="management === 'assign'" @submit.prevent="allocate"><h2>分配文本</h2>
         <label>按标题或编号查找（显示前 100 份）<input v-model="titleQuery" class="form-control" type="search" @input="allocation.documentId = ''" /></label>
         <p v-if="!availableDocuments.length">没有匹配的可分配文本。<button type="button" class="text-action" @click="emit('manage-documents')">前往文本库新建或导入</button></p>
@@ -77,10 +104,35 @@ onMounted(load);
         <button class="btn btn-outline-secondary" :disabled="busy">创建成员</button>
       </form>
     </div>
+    <p v-if="!sessionUser.authEnabled">本机单人模式下无法派发任务。</p>
+    <div class="team-counts">
+      <article v-for="(label,key) in states" :key="key" :data-state="key">
+        <span>{{label}}</span><strong>{{ assignments.filter(row=>row.state===key).length }}</strong>
+      </article>
+    </div>
+    <section v-if="admin && users.length" class="member-table">
+      <h2>成员进度</h2>
+      <div class="member-columns">
+        <button v-for="(label,key) in {username:'成员',total:'参与',done:'已通过',left:'剩余',percent:'验收进度'}" :key="key"
+          @click="orderMembers(key)">{{label}} {{sort===key ? direction>0?'↑':'↓':'↕'}}</button>
+      </div>
+      <details v-for="member in members" :key="member.id">
+        <summary class="member-columns">
+          <span><img class="member-avatar" :src="avatars[member.avatar]" alt=""/> {{member.username}}</span>
+          <span>{{member.total}}</span><span>{{member.done}}</span><span>{{member.left}}</span>
+          <span><progress :max="100" :value="member.percent"></progress>{{member.total ? member.percent+'%' : '—'}}</span>
+        </summary>
+        <p v-if="!member.total">还没有分配任务</p>
+        <button class="member-task" v-for="task in member.tasks" :key="task.id" @click="emit('open-document',task.documentId)">
+          <span>{{task.title}}</span><span>{{task.assigneeId===member.id?'标注':'验收'}}</span>
+          <span :data-state="task.state">{{states[task.state]}}</span>
+        </button>
+      </details>
+    </section>
     <p v-if="loading" role="status">正在载入任务…</p>
-    <p v-else-if="!assignments.length">{{ admin ? '暂无协作任务，先添加成员并分配文本' : '暂无分配给你的任务' }}</p>
-    <div v-else class="table-responsive"><table class="table align-middle"><thead><tr><th>文本</th><th>标注员</th><th>验收员</th><th>状态</th><th>处理</th></tr></thead><tbody>
-      <tr v-for="task in assignments" :key="task.id"><td><button class="text-action" @click="emit('open-document', task.documentId)">{{ task.title }}</button><p v-if="task.reviewNote" class="task-review-note">{{ task.reviewNote }}</p></td><td>{{ task.assigneeName }}</td><td>{{ task.reviewerName }}</td><td>{{ states[task.state] }}</td><td><div class="task-actions">
+    <p v-else-if="!assignments.length">{{ admin ? '暂无协作任务' : '暂无分配给你的任务' }}</p>
+    <div v-else class="table-responsive"><table class="table align-middle"><thead><tr><th v-for="(label,key) in {title:'文本',assigneeName:'标注员',reviewerName:'验收员',state:'状态'}" :key="key"><button @click="orderTasks(key)">{{label}} {{taskSort===key ? taskDirection>0?'↑':'↓':'↕'}}</button></th><th>处理</th></tr></thead><tbody>
+      <tr v-for="task in orderedTasks" :key="task.id"><td><button class="text-action" @click="emit('open-document', task.documentId)">{{ task.title }}</button><p v-if="task.reviewNote" class="task-review-note">{{ task.reviewNote }}</p></td><td>{{ task.assigneeName }}</td><td>{{ task.reviewerName }}</td><td><span :data-state="task.state">{{ states[task.state] }}</span></td><td><div class="task-actions">
         <button v-if="task.assigneeId === sessionUser.id && ['assigned','returned'].includes(task.state)" class="btn btn-primary" :disabled="busy" @click="transition(task,'submit')">提交验收</button>
         <template v-if="task.reviewerId === sessionUser.id && task.state === 'submitted'">
           <button class="btn btn-outline-secondary" @click="emit('open-snapshot', task.documentId, task.snapshotId)">查看提交快照</button>

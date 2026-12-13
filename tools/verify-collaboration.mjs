@@ -24,8 +24,13 @@ const a=(await call(admin,"/users",{username:"annotator_a",password:secret,role:
 const b=(await call(admin,"/users",{username:"annotator_b",password:secret,role:"annotator"})).payload;
 const r=(await call(admin,"/users",{username:"reviewer",password:secret,role:"reviewer"})).payload;
 const userA=await login(a.username,secret),userB=await login(b.username,secret),reviewer=await login(r.username,secret);
+check("new account has a library avatar", Number.isInteger(a.avatar) && a.avatar >= 0 && a.avatar < 8);
+await call(userA,"/auth/avatar",{avatar:7});
+check("avatar persists for this account", (await call(userA,"/auth/me")).payload.avatar === 7);
+await call(userA,"/auth/avatar",{avatar:8},"POST",400);
 const text="2026年12月10日，林青在星桥图书馆组织读书会。\n成员一起阅读，并记录讨论要点。📚";
 const document=(await call(admin,"/documents",{title:"原创合成协作验证",text},"POST",201)).payload;
+check("revision records the original actor", (await call(userA,"/documents/"+document.id+"/revisions")).payload.revisions[0].username === "admin");
 const other=(await call(admin,"/documents",{title:"另一任务",text:"沈雨在新港公园整理观察笔记。"},"POST",201)).payload;
 // Verify that selection is independent of pagination and never silently widens on write.
 const firstPage = (await call(userA, "/documents?page=1&size=1&pending=true")).payload;

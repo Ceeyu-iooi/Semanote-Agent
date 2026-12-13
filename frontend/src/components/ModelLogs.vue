@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { request, taskNames } from "../api.js";
+import LingxiChart from "./charts/LingxiChart.vue";
 import UsageCharts from "./UsageCharts.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
 const data = ref(null),
@@ -8,7 +9,7 @@ const data = ref(null),
   error = ref(""),
   expanded = ref(null);
 const filters = reactive({
-  provider: "",
+  provider: "", dataset:"", from:"", until:"",
   model: "",
   state: "",
   cache: "",
@@ -19,6 +20,7 @@ const filters = reactive({
 });
 let sequence = 0,
   timer;
+const options = ref({});
 const summary = computed(() => data.value?.summary || {});
 async function load() {
   const current = ++sequence;
@@ -26,16 +28,16 @@ async function load() {
   error.value = "";
   try {
     const result = await request("/model-logs?" + new URLSearchParams(filters));
-    if (current === sequence) data.value = result;
+    if (current === sequence) { data.value = result; options.value = {datasets:result.datasets,models:result.models,providers:result.providers}; }
   } catch (e) {
-    if (current === sequence) error.value = e.message;
+    if (current === sequence) { data.value = null; error.value = e.message; }
   } finally {
     if (current === sequence) busy.value = false;
   }
 }
 watch(
   () => [
-    filters.provider,
+    filters.provider, filters.dataset, filters.from, filters.until,
     filters.model,
     filters.state,
     filters.cache,
@@ -43,12 +45,15 @@ watch(
     filters.sort,
   ],
   () => {
+    sequence++;
+    busy.value = true;
+    expanded.value = null;
     filters.page = 1;
     clearTimeout(timer);
     timer = setTimeout(load, 180);
   },
 );
-watch(() => filters.page, load);
+watch(() => filters.page, () => {clearTimeout(timer); load();});
 onMounted(load);
 onUnmounted(() => {
   sequence++;
@@ -56,6 +61,24 @@ onUnmounted(() => {
 });
 const displayTime = (value) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+const period = ref("全部"), start = ref(""), end = ref("");
+const dateLabel = date => new Date(date+28800000).toISOString().slice(0,10);
+function selectRange(label) {
+  period.value = label;
+  const now = Date.now(), day = 86400000;
+  const today = Date.parse(dateLabel(now)+"T00:00:00+08:00");
+  const monday = (new Date(today+28800000).getUTCDay()+6)%7;
+  const dates = {"今天":today,"本周":today-monday*day,"本月":today-(Number(dateLabel(now).slice(-2))-1)*day,
+    "24H":now-day,"7D":today-6*day,"30D":today-29*day,"90D":today-89*day};
+  filters.from = label==="自定义" ? (start.value ? new Date(start.value+"T00:00:00+08:00").toISOString() : "")
+    : label==="全部" ? "" : new Date(dates[label]).toISOString();
+  filters.until = label==="自定义" && end.value ? new Date(Date.parse(end.value+"T00:00:00+08:00")+day).toISOString() : "";
+}
+function groups(values, names={}) {
+  return Object.entries(values || {}).filter(([,total])=>total>0)
+    .map(([key,total])=>({model:names[key] || key,total})).sort((a,b)=>b.total-a.total);
+}
+function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
 </script>
 <template>
   <section class="model-logs">
@@ -69,6 +92,16 @@ const displayTime = (value) =>
       </button>
     </div>
     <p v-if="error" class="feedback error-feedback" role="alert">{{ error }}</p>
+    <div class="period-buttons">
+      <button v-for="label in ['今天','本周','本月','24H','7D','30D','90D','全部','自定义']" :key="label"
+        :aria-pressed="label===period" @click="selectRange(label)">{{label}}</button>
+      <template v-if="period==='自定义'">
+        <input aria-label="开始日期" type="date" v-model="start" :max="end" @change="selectRange(period)"/>
+        <input aria-label="结束日期" type="date" v-model="end" :min="start" @change="selectRange(period)"/>
+      </template>
+      <label>文本集<select v-model="filters.dataset" class="form-select"><option value="">全部</option>
+        <option v-for="(label,id) in options.datasets" :key="id" :value="id">{{label}}</option></select></label>
+    </div>
     <div v-if="data" class="log-summary">
       <article>
         <span>总 Token（已知）</span><strong><AnimatedNumber :value="summary.promptTokens + summary.completionTokens" /></strong>
@@ -100,19 +133,26 @@ const displayTime = (value) =>
       <span class="muted">本地按块复用，缺失图层另行请求。缓存率只计算远程输入。</span>
     </div>
     <UsageCharts v-if="data" :series="data.dailySeries || []" />
+    <div v-if="data" class="usage-shares">
+      <section v-for="(rows,title) in {'模型用量占比':groups(data.modelTokens),'文本集用量占比':groups(data.setTokens,data.datasets)}" :key="title">
+        <h2>{{title}}</h2>
+        <LingxiChart v-if="rows.length" :groups="rows" type="donut" unit="Token" :title="title"/>
+        <p v-else>没有可统计的 Token</p>
+      </section>
+    </div>
     <section class="surface">
       <div class="log-filters">
         <label
           >供应商<select v-model="filters.provider" class="form-select">
             <option value="">全部</option>
-            <option v-for="provider in data?.providers" :key="provider">
+            <option v-for="provider in options.providers" :key="provider">
               {{ provider }}
             </option>
           </select></label
         ><label
           >模型<select v-model="filters.model" class="form-select">
             <option value="">全部</option>
-            <option v-for="model in data?.models" :key="model">
+            <option v-for="model in options.models" :key="model">
               {{ model }}
             </option>
           </select></label
@@ -133,11 +173,6 @@ const displayTime = (value) =>
             <option value="local">本地缓存</option>
           </select></label
         ><label
-          >排序<select v-model="filters.sort" class="form-select">
-            <option value="time">最近优先</option>
-            <option value="duration">耗时优先</option>
-          </select></label
-        ><label
           >查询<input
             v-model="filters.query"
             type="search"
@@ -152,12 +187,9 @@ const displayTime = (value) =>
         <table class="log-table">
           <thead>
             <tr>
-              <th>时间 / 供应商</th>
-              <th>模型 / 任务</th>
-              <th>状态</th>
-              <th>耗时</th>
-              <th>输入 / 输出</th>
-              <th>缓存</th>
+              <th v-for="(label,key) in {time:'时间 / 供应商',model:'模型 / 任务',state:'状态',duration:'耗时',input:'输入 / 输出',cache:'缓存'}" :key="key">
+                <button @click="order(key)">{{label}} {{filters.sort===key?'↓':filters.sort==='-'+key?'↑':'↕'}}</button>
+              </th>
               <th>详情</th>
             </tr>
           </thead>
@@ -273,13 +305,13 @@ const displayTime = (value) =>
       </div>
     </section>
     <p class="caption muted mt-3">
-      token 以供应商 usage 为准；{{
+      Token 以供应商返回的用量为准。{{
         summary.unknownUsage || 0
       }}
       条请求未取得完整用量，{{
         summary.unknownCacheUsage || 0
       }}
-      条未取得缓存用量。未配置服务价格，因此不推算金额。日志不含原文与密钥。
+      条未取得缓存用量。等效价值仅计入可估价的请求。日志不含原文与密钥。
     </p>
   </section>
 </template>

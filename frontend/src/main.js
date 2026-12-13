@@ -23,6 +23,7 @@ import "./styles/papilot-workspace.css";
 import "./styles/papilot-refinement.css";
 import "./styles/paper.css";
 import "./styles/studio.css";
+import "./styles/team.css";
 
 try {
   const followsSystem = localStorage.getItem('semanote.themeMode') === 'system';

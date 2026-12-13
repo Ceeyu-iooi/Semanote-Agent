@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-13",
   "sources": [
     {
       "repository": "PapilotAI/papilot",
@@ -55,11 +55,11 @@
     },
     {
       "path": "frontend/src/styles/evidence-charts.css",
-      "sha256": "0f58330bf3298efd1a3b974e1cd6c847e7180501629dd3e31ff5916311a40a16"
+      "sha256": "276bb8402b16d9a95184d4d75bfd2fd43e9577a68e24ff22e89d0ba9ebb07fbe"
     },
     {
       "path": "frontend/src/components/ModelPicker.vue",
-      "sha256": "9aeb1107e64d43c9741311aed75f7499c049cd60766d97429aa495d0425733b1"
+      "sha256": "64292891ca03b4bb682843eb55b2028503a178c88d3ef229dc873dcd38524200"
     },
     {
       "path": "frontend/src/components/ToastStack.vue",
@@ -67,11 +67,11 @@
     },
     {
       "path": "frontend/src/components/SnapshotCover.vue",
-      "sha256": "a71ad9969a3b9a2f845bad17d38405915c81736823338da47aa334875a112346"
+      "sha256": "5b319d3613a6f474e1682b78617ee55e4d0c15918ca5ec396ddd84c089f9faf5"
     },
     {
       "path": "frontend/src/styles/paper.css",
-      "sha256": "c7b73c06f59956bbf0128e3dfd6d53d3f2069ad195ae1a28d98d40423d6f4e00"
+      "sha256": "4eb6b5cf7263af4895e5b8701ba50de8859d1126b69f0e66d9a1a0568e8f442e"
     }
   ]
 }
