@@ -542,3 +542,42 @@
 .archify-evidence header:active {
   cursor: grabbing;
 }
+
+dialog.archify-workspace {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  color: inherit;
+}
+dialog.archify-workspace:modal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 12px;
+  border: none;
+  border-radius: 0;
+}
+body:has(.archify-workspace:modal) { overflow: hidden; }
+.archify-workspace:modal .workspace-graph-stage { flex: 1; min-height: 0; }
+.archify-workspace .panel-toolbar { flex-direction: row; gap: 8px; }
+.archify-workspace h3 { margin-right: auto; }
+.graph-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-pill);
+  background: var(--color-page);
+  color: var(--color-primary);
+  font-size: 13px;
+}
+.graph-expand:is(:hover, :focus-visible) { background: var(--color-primary-soft); }
+@media (max-width: 640px) {
+  .archify-workspace .graph-tabs { order: 1; width: 100%; justify-content: center; }
+  .archify-workspace .panel-toolbar { padding: 8px 0; }
+}
