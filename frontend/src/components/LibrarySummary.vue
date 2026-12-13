@@ -40,7 +40,7 @@ const rows = computed(() =>
 </script>
 <template>
   <section>
-    <p v-if="busy" role="status">正在读取保存快照…</p>
+    <Skeleton v-if="busy"/>
     <p v-else-if="error" role="alert">
       {{ error }} <button class="text-action" @click="load">重试</button>
     </p>

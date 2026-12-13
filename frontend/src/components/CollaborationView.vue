@@ -3,6 +3,17 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
 import { avatars } from "../avatars.js";
+defineProps({ manage:Boolean });
+const draft=ref(null), picked=ref([]), limit=ref(25);
+const mine=computed(()=>orderedTasks.value.filter(t=>[t.assigneeId,t.reviewerId].includes(sessionUser.value.id)));
+function updateMember(remove=false){
+  const target=draft.value;
+  if(remove && !confirm('删除账号 '+target.username+'？该账号将无法登录，任务历史保留。')) return;
+  return act(async()=>{
+    await send('/users/'+target.id,remove?{remove:true}:target);
+    draft.value=null;
+  },remove?'已删除账号':'已保存，成员需重新登录');
+}
 const sort = ref("username"), direction = ref(1), taskSort = ref("title"), taskDirection = ref(1);
 function order(key, field, sign) {
   sign.value = field.value === key ? -sign.value : 1;
@@ -27,7 +38,7 @@ const members = computed(() => {
 const catalogue = ref([]), titleQuery = ref("");
 const emit = defineEmits(["open-document", "open-snapshot", "manage-documents", "open-queue"]);
 const assignments = ref([]), users = ref([]), error = ref(""), notice = ref(""), loading = ref(true), busy = ref(false), events = ref([]), selected = ref(null);
-const account = reactive({ username: "", password: "", role: "annotator" });
+const account = reactive({ username: "", password: "", role: "member" });
 const allocation = reactive({ documentId: "", assigneeId: "", reviewerId: "" });
 const notes = reactive({});
 const management = ref('');
@@ -35,7 +46,7 @@ const admin = computed(() => sessionUser.value?.role === "admin");
 const availableDocuments = computed(() => {
   const taken = new Set(assignments.value.map(task => task.documentId));
   return catalogue.value.filter(row => !taken.has(row.id) &&
-    [row.title, row.id].join(" ").toLowerCase().includes(titleQuery.value.trim().toLowerCase())).slice(0, 100);
+    [row.title, row.id].join(" ").toLowerCase().includes(titleQuery.value.trim().toLowerCase()));
 });
 async function toggleAllocation() {
   if (management.value === "assign") { management.value = ""; return; }
@@ -47,11 +58,11 @@ async function toggleAllocation() {
   finally { busy.value = false; }
 }
 const states = { assigned: "待标注", submitted: "待验收", returned: "已退回", accepted: "已通过" };
-const roles = { admin: "管理员", annotator: "标注员", reviewer: "验收员" };
+const roles = { admin: "管理员", member:"普通成员" };
 async function load() {
   loading.value = true;
   try {
-    const [tasks, members] = await Promise.all([request("/assignments"), admin.value ? request("/users") : Promise.resolve([])]);
+    const [tasks, members] = await Promise.all([request("/assignments"), request(admin.value ? "/users" : "/team")]);
     assignments.value = tasks; users.value = members; error.value = "";
   } catch (failure) { error.value = failure.message; }
   finally { loading.value = false; }
@@ -63,7 +74,7 @@ async function act(operation, success) {
   finally { busy.value = false; }
 }
 async function createAccount() { await act(async () => { await send("/users", account); account.username = ""; account.password = ""; }, "成员已创建"); }
-async function allocate() { await act(async () => { await send("/assignments", allocation); allocation.documentId = ""; }, "任务已分配"); }
+async function allocate() { await act(async () => { await send("/assignments/batch", {...allocation,documentIds:picked.value}); picked.value=[]; }, "任务已分配"); }
 async function transition(task, action) {
   await act(() => send(`/assignments/${task.id}/transition`, { action, rowVersion: task.rowVersion, note: notes[task.id] || "" }), action === "submit" ? "已提交验收" : action === "accept" ? "验收已通过" : "已退回修改");
 }
@@ -74,7 +85,7 @@ onMounted(load);
 </script>
 <template>
   <section class="collaboration-view">
-    <header class="section-header"><div><h1>协作任务</h1><p>{{ sessionUser.username }} · {{ roles[sessionUser.role] }}</p></div>
+    <header class="section-header"><div><h1>{{manage?'用户管理':'团队进度'}}</h1><p>{{ sessionUser.username }} · {{ roles[sessionUser.role] }}</p></div>
       <div class="d-flex flex-wrap gap-2">
         <button class="btn btn-outline-secondary" @click="emit('open-queue')">自动标注队列</button>
         <button class="btn btn-outline-secondary" :disabled="loading || busy" @click="load">刷新</button>
@@ -82,35 +93,56 @@ onMounted(load);
     </header>
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
     <p v-if="notice" role="status" class="feedback">{{ notice }}</p>
-    <div v-if="admin && sessionUser.authEnabled" class="task-actions">
+    <div v-if="manage && admin && sessionUser.authEnabled" class="task-actions">
       <button class="btn btn-primary" :aria-expanded="management === 'assign'" @click="toggleAllocation">分配文本</button>
       <button class="btn btn-outline-secondary" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>
     </div>
-    <div v-if="admin && sessionUser.authEnabled && management" class="collaboration-forms">
+    <div v-if="manage && admin && sessionUser.authEnabled && management" class="collaboration-forms">
       <form v-if="management === 'assign'" @submit.prevent="allocate"><h2>分配文本</h2>
-        <label>按标题或编号查找（显示前 100 份）<input v-model="titleQuery" class="form-control" type="search" @input="allocation.documentId = ''" /></label>
+        <label>按标题或编号查找（每批最多 100 份）<input v-model="titleQuery" class="form-control" type="search" @input="limit=25" /></label>
         <p v-if="!availableDocuments.length">没有匹配的可分配文本。<button type="button" class="text-action" @click="emit('manage-documents')">前往文本库新建或导入</button></p>
-        <label>文本<select v-model="allocation.documentId" required class="form-select" :disabled="!availableDocuments.length"><option value="" disabled>选择文本</option><option v-for="item in availableDocuments" :key="item.id" :value="item.id">{{ item.title }} · {{ item.id }}</option></select></label>
-        <label>标注员<select v-model="allocation.assigneeId" required class="form-select"><option value="" disabled>选择标注员</option><option v-for="user in users.filter(u => ['admin','annotator'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
-        <label>验收员<select v-model="allocation.reviewerId" required class="form-select"><option value="" disabled>选择验收员</option><option v-for="user in users.filter(u => ['admin','reviewer'].includes(u.role))" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
-        <button class="btn btn-primary" :disabled="busy || !availableDocuments.length || !allocation.documentId || !allocation.assigneeId || !allocation.reviewerId">分配任务</button>
+        <div class="batch-catalog">
+          <table class="table"><thead><tr><th>已选 {{picked.length}}</th><th>文本</th><th>状态</th></tr></thead>
+          <tbody><tr v-for="item in availableDocuments.slice(0,limit)" :key="item.id">
+          <td><input type="checkbox" v-model="picked" :aria-label="item.title" :value="item.id" :disabled="busy || (picked.length>=100&&!picked.includes(item.id))"/></td>
+          <td>{{item.title}}</td><td><span data-state="assigned">待分配</span></td></tr></tbody></table>
+          <button type="button" class="text-action" v-if="limit<availableDocuments.length" @click="limit+=25">显示更多</button>
+          <button type="button" class="text-action" @click="picked=[]">清空选择</button>
+        </div>
+        <label>标注员<select v-model="allocation.assigneeId" required class="form-select"><option value="" disabled>选择标注员</option><option v-for="user in users" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
+        <label>验收员<select v-model="allocation.reviewerId" required class="form-select"><option value="" disabled>选择验收员</option><option v-for="user in users" :key="user.id" :value="user.id">{{ user.username }}</option></select></label>
+        <button class="btn btn-primary" :disabled="busy || !picked.length || !allocation.assigneeId || !allocation.reviewerId">分配任务</button>
       </form>
       <form v-if="management === 'member'" @submit.prevent="createAccount"><h2>添加成员</h2>
         <label>账号<input v-model="account.username" required minlength="3" maxlength="64" class="form-control" autocomplete="off" aria-describedby="account-rule" /></label>
         <p id="account-rule" class="muted">3–64 位英文、数字或 ._-</p>
         <label>初始密码<input v-model="account.password" type="password" required minlength="12" maxlength="256" class="form-control" autocomplete="new-password" aria-describedby="password-rule" /></label>
         <p id="password-rule" class="muted">至少 12 个字符</p>
-        <label>角色<select v-model="account.role" class="form-select"><option value="annotator">标注员</option><option value="reviewer">验收员</option><option value="admin">管理员</option></select></label>
+        <label>角色<select v-model="account.role" class="form-select"><option value="member">普通成员</option><option value="admin">管理员</option></select></label>
         <button class="btn btn-outline-secondary" :disabled="busy">创建成员</button>
       </form>
     </div>
     <p v-if="!sessionUser.authEnabled">本机单人模式下无法派发任务。</p>
+    <section v-if="manage && admin" class="member-table">
+      <div class="person-row" v-for="u in users" :key="u.id">
+        <img class="member-avatar" :src="avatars[u.avatar]" alt=""><strong>{{u.username}}</strong><span>{{roles[u.role]}}</span>
+        <button v-if="u.id!==sessionUser.id" class="btn btn-outline-secondary" @click="draft={id:u.id,username:u.username,role:u.role,password:''}">编辑账号</button>
+        <form v-if="draft?.id===u.id" class="person-row w-100" @submit.prevent="updateMember()">
+          <label>账号<input class="form-control" required v-model="draft.username"></label>
+          <label>角色<select v-model="draft.role"><option value="admin">管理员</option><option value="member">普通成员</option></select></label>
+          <label>重置密码<input type="password" class="form-control" autocomplete="new-password" minlength="12" placeholder="留空保留原密码" v-model="draft.password"></label>
+          <button :disabled="busy" class="btn btn-primary">保存</button><button type="button" @click="draft=null" class="text-action">取消</button>
+          <button type="button" :disabled="busy" @click="updateMember(true)" class="text-danger text-action">删除账号</button>
+        </form>
+      </div>
+    </section>
+    <template v-else>
     <div class="team-counts">
       <article v-for="(label,key) in states" :key="key" :data-state="key">
         <span>{{label}}</span><strong>{{ assignments.filter(row=>row.state===key).length }}</strong>
       </article>
     </div>
-    <section v-if="admin && users.length" class="member-table">
+    <section v-if="users.length" class="member-table">
       <h2>成员进度</h2>
       <div class="member-columns">
         <button v-for="(label,key) in {username:'成员',total:'参与',done:'已通过',left:'剩余',percent:'验收进度'}" :key="key"
@@ -129,10 +161,10 @@ onMounted(load);
         </button>
       </details>
     </section>
-    <p v-if="loading" role="status">正在载入任务…</p>
-    <p v-else-if="!assignments.length">{{ admin ? '暂无协作任务' : '暂无分配给你的任务' }}</p>
+    <h2>我的任务 · {{mine.length}}</h2><Skeleton v-if="loading"/>
+    <p v-else-if="!mine.length">{{ admin ? '暂无协作任务' : '暂无分配给你的任务' }}</p>
     <div v-else class="table-responsive"><table class="table align-middle"><thead><tr><th v-for="(label,key) in {title:'文本',assigneeName:'标注员',reviewerName:'验收员',state:'状态'}" :key="key"><button @click="orderTasks(key)">{{label}} {{taskSort===key ? taskDirection>0?'↑':'↓':'↕'}}</button></th><th>处理</th></tr></thead><tbody>
-      <tr v-for="task in orderedTasks" :key="task.id"><td><button class="text-action" @click="emit('open-document', task.documentId)">{{ task.title }}</button><p v-if="task.reviewNote" class="task-review-note">{{ task.reviewNote }}</p></td><td>{{ task.assigneeName }}</td><td>{{ task.reviewerName }}</td><td><span :data-state="task.state">{{ states[task.state] }}</span></td><td><div class="task-actions">
+      <tr v-for="task in mine" :key="task.id"><td><button class="text-action" @click="emit('open-document', task.documentId)">{{ task.title }}</button><p v-if="task.reviewNote" class="task-review-note">{{ task.reviewNote }}</p></td><td>{{ task.assigneeName }}</td><td>{{ task.reviewerName }}</td><td><span :data-state="task.state">{{ states[task.state] }}</span></td><td><div class="task-actions">
         <button v-if="task.assigneeId === sessionUser.id && ['assigned','returned'].includes(task.state)" class="btn btn-primary" :disabled="busy" @click="transition(task,'submit')">提交验收</button>
         <template v-if="task.reviewerId === sessionUser.id && task.state === 'submitted'">
           <button class="btn btn-outline-secondary" @click="emit('open-snapshot', task.documentId, task.snapshotId)">查看提交快照</button>
@@ -143,5 +175,5 @@ onMounted(load);
       </div></td></tr>
     </tbody></table></div>
     <section v-if="selected" class="task-history"><h2>{{ selected.title }} · 流转记录</h2><button class="text-action" @click="selected = null">关闭记录</button><p v-if="!events.length">尚无提交或验收记录</p><ol><li v-for="event in events" :key="event.id">{{ event.username }} · {{ states[event.toState] }} · {{ new Date(event.createdAt).toLocaleString() }}<p v-if="event.note">{{ event.note }}</p></li></ol></section>
-  </section>
+  </template></section>
 </template>

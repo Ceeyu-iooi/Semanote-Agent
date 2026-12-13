@@ -40,3 +40,12 @@ body{letter-spacing:0;font-size:14px;background:var(--canvas)}h1{font-size:48px}
 .tile.dark a, .demo-card.dark .text-link { color: #91cdff; }
 .annotation-layer-options button[aria-pressed=true] { color: var(--text); }
 section { scroll-margin-top: 12px; }
+
+.spec-topnav{max-width:100%;overflow-x:auto;scrollbar-width:thin;border-radius:24px;box-shadow:0 4px 18px #19284612}
+.spec-topnav a{white-space:nowrap}
+@supports(animation-timeline:view()){
+ @media(prefers-reduced-motion:no-preference){
+  html:not([data-motion=reduced]) .scroll-reveal{animation:spec-enter linear both;animation-timeline:view();animation-range:entry 0% entry 32%}
+  @keyframes spec-enter{from{opacity:.25;transform:translateY(16px)}to{opacity:1;transform:none}}
+ }
+}

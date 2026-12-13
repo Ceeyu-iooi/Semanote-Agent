@@ -24,6 +24,9 @@ public class CollaborationController {
     }
     @PostMapping("/auth/logout") public Object logout(HttpServletRequest request) { collaboration.logout(request);return ResponseEntity.ok().header("Set-Cookie",cookie("",0)).body(java.util.Map.of("signedOut",true)); }
     private String cookie(String value,long seconds) { return ResponseCookie.from("semanote_session",value).httpOnly(true).secure(secure).sameSite("Strict").path("/").maxAge(seconds).build().toString(); }
+    @GetMapping("/team") public Object team(){return collaboration.team();}
+    @PostMapping("/users/{id}") public Object update(@PathVariable String id,@RequestBody JsonNode body){return collaboration.updateUser(id,body);}
+    @PostMapping("/assignments/batch") public Object batch(@RequestBody JsonNode body){return collaboration.batch(body);}
     @GetMapping("/users") public Object users(){return collaboration.users();}
     @PostMapping("/users") public Object createUser(@RequestBody JsonNode body){return collaboration.createUser(body);}
     @GetMapping("/assignments") public Object assignments(){return collaboration.assignments();}

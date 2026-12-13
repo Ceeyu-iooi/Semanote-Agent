@@ -9,7 +9,7 @@ import DocumentHistory from "./DocumentHistory.vue";
 import { documentStatus } from "../annotationPresentation.js";
 const props = defineProps({ jobs: { type: Array, default: () => [] }, documents: Array, pendingCount: Number, busy: Boolean, archivedBatch: Number, removedRow: Object });
 const emit = defineEmits([
-  "open",
+  "select", "open",
   "create",
   "import",
   "archive",
@@ -43,6 +43,7 @@ watch(scope, () => {
 });
 watch(() => props.archivedBatch, () => selection.value.clear());
 watch(() => props.removedRow, row => selection.value.delete(row.id));
+watch(selected,row=>emit("select",row));
 watch([selectedId, () => selected.value?.currentSnapshotId], () => snapshot.value = null);
 let generation = 0;
 watch([scope, page, () => props.documents, reload], ([criteria, number], old, cleanup) => {
@@ -156,9 +157,7 @@ const date = (value) =>
         <div v-if="failure" class="feedback error-feedback" role="alert">
           {{ failure }} <button class="text-action" @click="reload++">重试</button>
         </div>
-        <div v-else-if="fetching" class="library-loading" role="status">
-          正在读取第 {{ page }} 页…<i v-for="i in 4" :key="i"></i>
-        </div>
+        <Skeleton v-else-if="fetching"/>
         <fieldset v-else-if="filter !== 'archived' && shown.length" class="batch-tools"
           :disabled="busy || selecting">
           <label><input type="checkbox" :checked="checked === shown.length"

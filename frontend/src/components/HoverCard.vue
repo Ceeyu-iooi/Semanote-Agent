@@ -55,8 +55,8 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <button ref="trigger" class="utility-button" :aria-expanded="open" :aria-controls="id"
-    @pointerenter="preview" @pointerleave="leave" @click="pinned ? close() : show(true)">{{label}}</button>
+  <button ref="trigger" :aria-label="label" class="utility-button" :aria-expanded="open" :aria-controls="id"
+    @pointerenter="preview" @pointerleave="leave" @click="pinned ? close() : show(true)"><slot name="trigger">{{label}}</slot></button>
   <div :id="id" ref="panel" popover="manual" class="history-flyout" @pointerenter="cancel" @pointerleave="leave" @focusin="pinned=true">
     <slot v-if="open" :close="close"/>
   </div>

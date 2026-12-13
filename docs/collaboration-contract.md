@@ -21,3 +21,9 @@
 转换请求包含 `rowVersion`、`action` 与可选 `note`；提交并发通过行锁和版本检查，只允许一个请求成功。快照保存也在同一数据库事务内锁定任务，使并发提交与保存按确定顺序固定快照；提交后仍能共享保存新版本，但不能修改任务已固定的旧快照。事件记录包括操作人、前后状态、快照、意见与时间。
 
 数据库增加 `workspaceUser`、`workspaceSession`、`annotationAssignment`、`assignmentEvent`，仅加表，不改写原有修订与快照。密码为独立盐值的 PBKDF2-HMAC-SHA256 摘要，数据库只保存会话令牌摘要。首次服务器启动的管理员密码由 `SEMANOTE_BOOTSTRAP_PASSWORD` 提供，不使用公开默认密码。
+
+## 2026-12-13 成员管理
+
+启用认证时将旧 annotator、reviewer 账户归为 member。admin 与 member 均可通过 GET /api/v1/team 查看在用成员。标注和验收是每项任务的分工，两人必须不同。
+
+管理员通过 POST /api/v1/users/{id} 更新其他成员的 username、role 和可选 password。remove 为 true 时停用账号，保留历史及账号名，有未完成任务时拒绝停用。变更后该成员原会话失效。POST /api/v1/assignments/batch 接受 documentIds、assigneeId、reviewerId，每批 1 至 100 份，任一冲突整批回滚。
