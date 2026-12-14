@@ -73,32 +73,59 @@ export async function enrichUieHints(request, localNlp, {
   const withState = (state,rows=[]) => ({ ...localNlp, engine:localNlp?.engine??"unavailable", uie:{state,rows} });
   const text=request?.text;
   if (typeof text!=="string" || !text.isWellFormed() || !text.trim() ||
-      text.length>maxSource*2 || Array.from(text).length>maxSource) return withState("skippedSize");
+      text.length>2560) return withState("skippedSize");
+  const chars=Array.from(text);
+  if (chars.length>1280) return withState("skippedSize");
   try {
-    const reply=await fetcher(uieEndpoint,{
-      method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text}),
-      redirect:"error",signal:AbortSignal.timeout(timeoutMs),
-    });
-    if (!reply.ok || !reply.body) {
-      diagnose(Number.isInteger(reply.status) ? `http-${reply.status}` : "http-unavailable");
-      await reply.body?.cancel(); return withState("unavailable");
+    // One deadline and at most three sequential calls. Overlap keeps the
+    // worker's 48-code-point candidates intact even at a hard boundary.
+    const signal=AbortSignal.timeout(timeoutMs), unique=new Map();
+    for(let start=0;start<chars.length;start+=maxSource-50) {
+      const fragment=chars.slice(start,start+maxSource).join("");
+      if (fragment.trim()) {
+        const payload=await fetchWindow(fragment,fetcher,signal,diagnose);
+        if (!payload) return withState("unavailable");
+        if (payload.rows.length>96) return withState("unavailable");
+        const rows=[];
+        for(const row of payload.rows) {
+          if(!row || !Number.isInteger(row.start) || !Number.isInteger(row.end) ||
+            row.start<0 || row.end>maxSource || (row.start===0 && start>0) ||
+            (row.end===maxSource && start+maxSource<chars.length)) continue;
+          rows.push({...row,start:start+row.start,end:start+row.end});
+        }
+        // Validate against full context so a window cannot cut a numeric prefix.
+        for (const row of validateUieHints(text,{schema:1,rows})) unique.set(row.join(":"),row);
+      }
+      if (start+maxSource>=chars.length) break;
     }
-    const reader=reply.body.getReader(), chunks=[];
-    let bytes=0;
-    for (;;) {
-      const {done,value}=await reader.read();
-      if (done) break;
-      bytes+=value.length;
-      if (bytes>maxReply) { await reader.cancel(); diagnose("oversized-response"); return withState("unavailable"); }
-      chunks.push(value);
-    }
-    const payload=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
-    if (payload?.schema!==1 || !Array.isArray(payload.rows)) { diagnose("invalid-schema"); return withState("unavailable"); }
-    return withState("ready",validateUieHints(text,payload));
+    return withState("ready",[...unique.values()].sort((a,b)=>a[0]-b[0] || b[1]-a[1]).slice(0,maxRows));
   } catch (error) {
     const codes = new Set(["ECONNREFUSED","ECONNRESET","EHOSTUNREACH","EPIPE"]);
     diagnose(error?.name === "AbortError" || error?.name === "TimeoutError" ? "timeout" :
       codes.has(error?.code) ? error.code : error instanceof SyntaxError ? "invalid-json" : "unavailable");
     return withState("unavailable");
   }
+}
+
+async function fetchWindow(text,fetcher,signal,diagnose) {
+  const reply=await fetcher(uieEndpoint,{
+    method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text}),
+    redirect:"error",signal,
+  });
+  if (!reply.ok || !reply.body) {
+    diagnose(Number.isInteger(reply.status) ? `http-${reply.status}` : "http-unavailable");
+    await reply.body?.cancel(); return null;
+  }
+  const reader=reply.body.getReader(), chunks=[];
+  let bytes=0;
+  for (;;) {
+    const {done,value}=await reader.read();
+    if (done) break;
+    bytes+=value.length;
+    if (bytes>maxReply) { await reader.cancel(); diagnose("oversized-response"); return null; }
+    chunks.push(value);
+  }
+  const payload=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
+  if (payload?.schema!==1 || !Array.isArray(payload.rows)) { diagnose("invalid-schema"); return null; }
+  return payload;
 }

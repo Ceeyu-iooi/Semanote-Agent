@@ -33,7 +33,7 @@ test("bridge-side UIE is default-off, local-only, NER-only, and bounded",async()
   assert.equal(await enrichUieHints({tasks:["ner"],text},local,{enabled:false,fetcher:assert.fail}),local);
   assert.equal(await enrichUieHints({tasks:["events"],text},local,{enabled:true,fetcher:assert.fail}),local);
   assert.equal(await enrichUieHints({tasks:["ner"],text},local,{enabled:true,fetcher:assert.fail,previousResponse:{layers:{ner:{status:"success"}}}}),local);
-  const skip=await enrichUieHints({tasks:["ner"],text:"汉".repeat(481)},local,{enabled:true,fetcher:assert.fail});
+  const skip=await enrichUieHints({tasks:["ner"],text:"汉".repeat(1281)},local,{enabled:true,fetcher:assert.fail});
   assert.equal(skip.uie.state,"skippedSize");
   const good=await enrichUieHints({tasks:["ner"],text},local,{enabled:true,fetcher:async(url,options)=>{
     assert.equal(url,uieEndpoint);assert.equal(options.redirect,"error");
@@ -65,4 +65,27 @@ test("original candidate IDs and successful event output are preserved; UIE cann
   assert.equal(output.layers.events.result.items.length,0);
   assert.equal(output.execution.localNlp.uie.offered,2);
   validateResponse(input,output);
+});
+
+test("长文在同一超时预算内按码点分窗，重叠候选只留一次", async()=>{
+  const source="😀".repeat(446)+"35美元"+"甲".repeat(492)+"35美元";
+  const signals=[];
+  const result=await enrichUieHints({text:source,tasks:["ner"]},null,{enabled:true,fetcher:async(url,opts)=>{
+    signals.push(opts.signal);
+    const part=JSON.parse(opts.body).text;
+    assert.ok(Array.from(part).length<=480);
+    return Response.json({schema:1,rows:[row("35美元","MONEY",0.99,part)]});
+  }});
+  assert.equal(signals.length,3);
+  assert.equal(new Set(signals).size,1);
+  assert.deepEqual(result.uie.rows,[[446,450,"MONEY"],[942,946,"MONEY"]]);
+});
+
+test("窗口中途失败不使用残缺候选，也不影响 HanLP",async()=>{
+  const local={engine:"hanlp-portable-1.8.6",rows:[[0,2,"PERSON"]]};
+  let calls=0;
+  const result=await enrichUieHints({text:text+"甲".repeat(1000),tasks:["ner"]},local,{enabled:true,
+    fetcher:async()=>++calls===1?Response.json(raw):new Response(null,{status:503})});
+  assert.equal(calls,2);
+  assert.deepEqual(result,{...local,uie:{state:"unavailable",rows:[]}});
 });

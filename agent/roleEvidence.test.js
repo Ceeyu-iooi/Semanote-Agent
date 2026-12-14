@@ -549,3 +549,25 @@ test("角色与原动作同在唯一目标句时仍可恢复错句编号", async
     assert.equal(item.spans[0].start, 6);
   }
 });
+
+test("相同角色在不同分句出现，唯一完整主谓宾可消歧", async () => {
+  const r = await check("乔楚拜访白露，白露送别乔楚。", {
+    relations: [[0,"拜访","乔楚","白露"]],
+    events: [[0,"送别",{subject:["白露"],object:["乔楚"]}]],
+    keywords: ["  白露 "],
+  });
+  assert.equal(r.status,"success");
+  assert.equal(r.layers.relations.result.items[0].subject.spans[0].start,0);
+  assert.equal(r.layers.events.result.items[0].roles.subject[0].spans[0].start,7);
+  assert.equal(r.layers.keywords.result.items[0].itemText,"白露");
+  const absent = await check("乔楚拜访白露。",{keywords:["拜会"]});
+  assert.equal(absent.layers.keywords.error.code,"sourceMismatch");
+});
+
+test("带编号当事人不被模型返回的截断人名阻挡", async () => {
+  const r=await check("原告秦某12，秦某12到庭。秦某未到。",{
+    ner:[["秦某","PERSON",0,0],["秦某1","PERSON",0,1],["秦某","PERSON",1,0]],
+  });
+  assert.equal(r.status,"success");
+  assert.deepEqual(r.layers.ner.result.items.map(i=>i.itemText),["秦某12","秦某12","秦某"]);
+});

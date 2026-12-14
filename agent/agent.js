@@ -42,7 +42,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.9.1";
+export const adapterVersion = "2.9.2";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -271,7 +271,7 @@ function groundKeywords(rows, text, matchCanonical) {
   const grounded = [];
   for (const { itemText } of rows) {
     requireValue(typeof itemText === "string" && itemText.isWellFormed() && itemText.trim(), "invalidItem");
-    let word = itemText;
+    let word = text.includes(itemText) ? itemText : itemText.trim();
     if (!text.includes(word)) {
       const spellings = new Set(matchCanonical(text, word).map(hit => hit.word));
       requireValue(spellings.size === 1, "sourceMismatch");
@@ -299,7 +299,21 @@ function uniqueEvidence(item, text) {
 }
 
 function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher()) {
-  const { sentenceIndex, ...entry } = item;
+  const { sentenceIndex, ...original } = item;
+  const placeActors = evidence => {
+    const roles = evidence.roles;
+    const subject = roles ? roles.subject?.length===1 && roles.subject[0] : evidence.subject;
+    const object = roles ? roles.object?.length===1 && roles.object[0] : evidence.object;
+    const pair = clauseActors(evidence,subject,object,text);
+    if (!pair) return evidence;
+    return roles ? {...evidence,roles:{...roles,subject:[pair[0]],object:[pair[1]]}} :
+      {...evidence,subject:pair[0],object:pair[1]};
+  };
+
+  // Before resolving ambiguous literals individually, use both arguments
+  // and the verb together. Multiple matching clauses remain ambiguous.
+  if (original.roles) original.roles = normalizeEventRoles(original.roles);
+  const entry = sentenceIndex === undefined ? original : placeActors(original);
   const resolveRole = value => {
     const role = roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
     // A quoted role can use an equivalent Unicode spelling returned by the
@@ -317,25 +331,15 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
     return {itemText:word, occurrences:[occurrence]};
   };
   if (entry.roles) {
-    entry.roles = Object.fromEntries(Object.entries(normalizeEventRoles(entry.roles)).map(([name, values]) => {
+    entry.roles = Object.fromEntries(Object.entries(entry.roles).map(([name, values]) => {
       return [name, values.map(resolveRole)];
     }));
   } else {
     entry.subject = resolveRole(entry.subject);
     entry.object = resolveRole(entry.object);
   }
-  const placeActors = unplaced => {
-    const evidence=placeBorrowRoles(unplaced,text);
-    const roles = evidence.roles;
-    const subject = roles ? roles.subject?.length===1 && roles.subject[0] : evidence.subject;
-    const object = roles ? roles.object?.length===1 && roles.object[0] : evidence.object;
-    const pair = clauseActors(evidence,subject,object,text);
-    if (!pair) return evidence;
-    return roles ? {...evidence,roles:{...roles,subject:[pair[0]],object:[pair[1]]}} :
-      {...evidence,subject:pair[0],object:pair[1]};
-  };
   if (sentenceIndex === undefined)
-    return placeActors(sentenceEvidence([uniqueEvidence(entry, text)], text)[0]);
+    return placeActors(placeBorrowRoles(sentenceEvidence([uniqueEvidence(entry, text)], text)[0], text));
   const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
   const words = [...new Set(roles.filter(role => typeof role === "string" && role.trim()))];
   // An explicit cross-sentence role carries its own occurrences. For plain
@@ -351,10 +355,10 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
       // literal predicate in the cited sentence keep the existing fallback.
       requireValue(!/^[\p{Script=Han}]{2,12}$/u.test(action) ||
         !entry.itemText.includes(action) || target.itemText.includes(action), "conflictingSentenceAction");
-      return placeActors({ ...entry, ...target });
+      return placeActors(placeBorrowRoles({ ...entry, ...target }, text));
     }
   }
-  return placeActors(entry);
+  return placeActors(placeBorrowRoles(entry, text));
 }
 // Apply the same checks to automatic candidates and cached rows. Literal
 // roles cannot select multiple occurrences; explicit spans remain authoritative.
