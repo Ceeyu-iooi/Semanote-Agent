@@ -40,6 +40,28 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
+// Assertion grounding is lossy: after normalization, old rows cannot tell us
+// which role came from an explicit reference and which was previously guessed.
+// Keep versioned slots inside each source cache file, not in the source key,
+// so correct independent layers remain reusable during rule migrations.
+const assertionCacheSlots = Object.freeze({
+  relations: "relationsGroundingV1",
+  events: "eventsGroundingV1",
+});
+function readCachedLayer(entry, task, mentionKey) {
+  const slot = assertionCacheSlots[task];
+  if (!slot) return entry[task];
+  const record = entry[slot];
+  // Bind each versioned record to its own hints. An older worker can still
+  // write its unversioned slots or entry.mentionKey during a rolling update.
+  return record?.mentionKey === mentionKey ? record?.rows : undefined;
+}
+function storeCachedLayer(entry, task, rows, mentionKey) {
+  const slot = assertionCacheSlots[task];
+  if (slot) entry[slot] = { rows, mentionKey };
+  else entry[task] = rows;
+}
+
 export const adapterVersion = "2.8.1";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
@@ -320,27 +342,93 @@ function assertionSignature(item) {
     : [item.subject.spans,item.object.spans];
   return JSON.stringify([item.label,item.spans,roles]);
 }
-/** Diagnose losing the complete layer without exposing its text, publishing a
- * partial result, or making each rejected row an unbounded extra work item. */
-function assertionDiagnostics(task, payload, text, sentences, hints) {
+// A repair can replace a known bad row only when its literal action has a
+// unique witness in a simple source clause. Complex predicates, punctuation
+// and coreference remain for review instead of being guessed during repair.
+function assertionRepairSlot(label, itemText, start) {
+  if (!Number.isInteger(start) || start < 0 || typeof label !== "string" || !/^[\p{Script=Han}]{2,12}$/u.test(label) ||
+      typeof itemText !== "string" || /[，,；;]/u.test(itemText) || positions(itemText, label).length !== 1) return;
+  return JSON.stringify([label, start, start + Array.from(itemText).length]);
+}
+function groundedRepairSlot(item) {
+  const [evidence] = item.spans;
+  const roles = item.roles ? Object.values(item.roles).flat() : [item.subject, item.object];
+  if (!roles.length || roles.some(role => role.spans.length !== 1 ||
+      role.spans[0].start < evidence.start || role.spans[0].end > evidence.end)) return;
+  return assertionRepairSlot(item.label, item.itemText, evidence.start);
+}
+function assertionRoleEntries(item) {
+  return Object.entries(item.roles ?? {subject:[item.subject],object:[item.object]});
+}
+// Preserve the parts of a rejected row that could already be bound uniquely
+// to its cited source. A repaired object cannot silently replace the subject.
+function groundedWitnesses(row,text,start) {
+  return assertionRoleEntries(row).flatMap(([role,entries]) => entries.flatMap(entry => {
+    const word = typeof entry === "string" ? entry : entry?.itemText;
+    if (typeof word !== "string" || !word) return [];
+    const local = positions(row.itemText,word);
+    const offset = Array.isArray(entry?.occurrences)
+      ? entry.occurrences.length === 1 && positions(text,word)[entry.occurrences[0]]
+      : local.length === 1 && start + local[0];
+    if (!Number.isInteger(offset) || !local.includes(offset-start)) return [];
+    return [[role,offset,offset+Array.from(word).length]];
+  }));
+}
+/** Bound per-row diagnostics. Rows with verified offsets are kept only as
+ * review candidates until the repair has matched the concrete rejected rows. */
+function assertionDiagnostics(task, payload, text, sentences, hints, matchCanonical) {
   const supplied=payload?.[task];
   if(!Array.isArray(supplied) || !supplied.length) return;
-  const good=new Set(), issues={};
-  let rejected=0;
+  const rows=new Map(), issues={}, rejectedSlots=[];
   for(const row of supplied.slice(0,assertionDiagnosticLimit)){
+    let candidateRow, grounded;
     try{
-      const [raw]=candidate(task,{...payload,[task]:[row]},sentences,[]);
-      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints)],text,[]).items;
-      good.add(assertionSignature(item));
+      [candidateRow]=candidate(task,{...payload,[task]:[row]},sentences,[]);
+      grounded=groundRelation(candidateRow,text,sentences,hints,matchCanonical);
+      const {items:[item],raw:[raw]}=convertAutomatic(task,[grounded],text,[]);
+      rows.set(assertionSignature(item), {item,raw});
     }catch(error){
       const code=typeof error.code==="string" && /^[a-z][a-zA-Z0-9]{0,60}$/u.test(error.code)
         ? error.code : "invalidAnnotation";
       issues[code]=(Object.hasOwn(issues,code)?issues[code]:0)+1;
-      rejected++;
+      // A malformed/ambiguous assertion must not become a different fact just
+      // because a follow-up response happened to produce valid JSON.
+      const start = grounded && positions(text, grounded.itemText)[grounded.occurrence ?? 0];
+      const slot = code === "sourceMismatch" && grounded && candidateRow.itemText === grounded.itemText &&
+        candidateRow.occurrence === grounded.occurrence && Number.isInteger(candidateRow.sentenceIndex) &&
+        assertionRepairSlot(grounded.label,grounded.itemText,start);
+      rejectedSlots.push(slot ? {slot,witnesses:groundedWitnesses(grounded,text,start)} : null);
     }
   }
-  if(!rejected && supplied.length<=assertionDiagnosticLimit) return;
-  return {verified:good.size,rejected,uninspected:Math.max(0,supplied.length-assertionDiagnosticLimit),issues};
+  const uninspected=Math.max(0,supplied.length-assertionDiagnosticLimit);
+  return {verified:rows.size,rejected:rejectedSlots.length,uninspected,issues,rows,rejectedSlots};
+}
+function retainAssertionRepair(converted, first) {
+  requireValue(converted.items.length > 0, "emptyAssertionRepair");
+  const before = new Set(first?.rows.keys());
+  const merged = new Map(first?.rows);
+  const bySlot = new Map();
+  for (const [i, item] of converted.items.entries())
+    merged.set(assertionSignature(item), {item,raw:converted.raw[i]});
+  for (const [key, row] of merged) {
+    const slot = groundedRepairSlot(row.item);
+    requireValue(slot && (!bySlot.has(slot) || bySlot.get(slot) === key), "conflictingAssertionRepair");
+    bySlot.set(slot,key);
+  }
+  // Match all rejects one-to-one to new assertions, not merely a repeated
+  // copy of the first good row. Uninspected or unbound rejects stay unresolved.
+  const rejects = first?.rejectedSlots ?? [];
+  const matched = new Set();
+  requireValue(!first?.uninspected && rejects.every(entry => {
+    const key = bySlot.get(entry?.slot);
+    if (!key || before.has(key) || matched.has(key)) return false;
+    matched.add(key);
+    const roles = new Map(assertionRoleEntries(merged.get(key).item));
+    return entry.witnesses.every(([name,start,end]) => roles.get(name)?.some(role =>
+      role.spans.some(span=>span.start===start && span.end===end)));
+  }), "unresolvedAssertionRepair");
+  const rows = [...merged.values()].sort((a,b) => a.item.spans[0].start - b.item.spans[0].start);
+  return {...converted,items:rows.map(row=>row.item),raw:rows.map(row=>row.raw)};
 }
 /** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
 export const paragraphSoftLimit = 800;
@@ -739,8 +827,9 @@ export async function annotate(
     for (const task of remoteTasks) {
       for (const path of cachePaths) {
         const entry = await readEntry(path);
-        if (!Array.isArray(entry[task])) continue;
-        if (usesMentions(task) && entry.mentionKey !== mentionKey) continue;
+        const cachedRows = readCachedLayer(entry, task, mentionKey);
+        if (!Array.isArray(cachedRows)) continue;
+        if (usesMentions(task) && !assertionCacheSlots[task] && entry.mentionKey !== mentionKey) continue;
         if (task === "ner" && pinnedWords.size && entry.nerPinned !== 1 &&
             entry.ner.some(row => pinnedWords.has(row?.itemText))) continue;
         try {
@@ -750,7 +839,7 @@ export async function annotate(
             const expected = previousTokens ?? valid.segmentation?.map(item => item.itemText);
             if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
           }
-          let { items, raw } = convertAutomatic(task, entry[task], chunk.text, tokens);
+          let { items, raw } = convertAutomatic(task, cachedRows, chunk.text, tokens);
           validateCoverage(task, items, chunk.text);
           if (task === "semantic") {
             const intact = preserveSemanticNumbers(items, semanticView.numeric, chunk.text);
@@ -774,7 +863,7 @@ export async function annotate(
               }
             }
           }
-          stored[task] = raw;
+          storeCachedLayer(stored, task, raw, mentionKey);
           if (task === "pos") stored.segmentation = entry.segmentation;
           break;
         } catch { /* Revalidate the next exact source variant before a remote call. */ }
@@ -885,7 +974,7 @@ export async function annotate(
           )) {
             // A preprocessing failure must not turn into an empty POS cache hit.
             if (failures[task]) {
-              if (attempted.includes(task)) delete stored[task];
+              if (attempted.includes(task)) delete stored[assertionCacheSlots[task] ?? task];
               continue;
             }
             try {
@@ -931,7 +1020,10 @@ export async function annotate(
                   return true;
                 });
               }
-              let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
+              let converted = convertAutomatic(task, raw, chunk.text, chunkTokens);
+              if (repair && assertionTasks.has(task))
+                converted = retainAssertionRepair(converted, assertionChecks[task]);
+              let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = converted;
               counters.discardedNegatedAssertions += excluded;
               counters.discardedConditionalAssertions += hypothetical;
               counters.discardedDocumentAssertions += documentary;
@@ -945,14 +1037,12 @@ export async function annotate(
                 if (intact !== items) { items = intact; validated = toRaw(task, items, chunk.text); }
               }
               valid[task] = items;
-              stored[task] = validated;
+              storeCachedLayer(stored, task, validated, mentionKey);
             } catch (error) {
               failures[task] = error.code || "invalidAnnotation";
-              if(assertionTasks.has(task)) {
-                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints);
-                if(notes) assertionChecks[task]=notes;
-              }
-              if (attempted.includes(task)) delete stored[task];
+              if (assertionTasks.has(task) && !assertionChecks[task])
+                assertionChecks[task] = assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints,matchCanonical);
+              if (attempted.includes(task)) delete stored[assertionCacheSlots[task] ?? task];
             }
           }
           if (useCache && valid.segmentation && attempted.includes("segmentation") && !remoteTasks.includes("pos")) {
@@ -989,7 +1079,7 @@ export async function annotate(
       if (reply ? !small && failed.length === attempted.length : !small || !malformed) break;
       repairBudget--;
       counters.repairCalls++;
-      for (const task of failed) { delete failures[task]; delete assertionChecks[task]; }
+      for (const task of failed) delete failures[task];
       attempted = failed;
       repair = true;
     }
@@ -1019,7 +1109,7 @@ export async function annotate(
     });
     return { valid, failures, starts: chunk.starts, review, assertionChecks };
   }
-  const localParts = [], entityIssues = {}, assertionIssues = {};
+  const localParts = [], entityIssues = {}, assertionIssues = {}, assertionReviewParts = {}, assertionReview = {};
   let rejectedEntities = 0, entityReview;
   for (const result of completed) {
     for (const task of remoteTasks) {
@@ -1028,6 +1118,11 @@ export async function annotate(
         const notes=result.assertionChecks?.[task];
         if(notes){
           const copies=result.starts.length;
+          if (notes.rows.size) {
+            const items = [...notes.rows.values()].map(row => row.item);
+            const reviewParts = assertionReviewParts[task] ??= [];
+            for (const start of result.starts) reviewParts.push({start,items});
+          }
           const totals=(counters.assertionDiagnostics??={})[task]??={verified:0,rejected:0,uninspected:0};
           for(const key of ["verified","rejected","uninspected"]) totals[key]+=notes[key]*copies;
           const reasonCounts=assertionIssues[task]??={};
@@ -1122,6 +1217,24 @@ export async function annotate(
           entityReview = { rows: local, rejected: rejectedEntities, source: "local" };
         }
       }
+      if (assertionTasks.has(task)) {
+        // Include good chunks too, but never promote them into a failed layer's
+        // savable items. Bound the API draft separately from diagnostic counts.
+        const all = [...parts[task], ...(assertionReviewParts[task] ?? [])].sort((a,b)=>a.start-b.start);
+        const total = all.reduce((n,part)=>n+part.items.length,0);
+        let remaining = assertionDiagnosticLimit;
+        const limited = [];
+        for (const part of all) {
+          if (!remaining) break;
+          const items = part.items.slice(0,remaining);
+          limited.push({start:part.start,items});
+          remaining -= items.length;
+        }
+        if (total) assertionReview[task] = {
+          rows:toRaw(task,mergeItems(task,limited,request.text),request.text),
+          omitted:Math.max(0,total-assertionDiagnosticLimit),
+        };
+      }
       layers[task].error = {
         code: error.code || "invalidAnnotation",
         ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
@@ -1171,6 +1284,7 @@ export async function annotate(
           : "failed",
     layers,
     ...(entityReview && { entityReview }),
+    ...(Object.keys(assertionReview).length && { assertionReview }),
     execution: {
       ...counters,
       promptTokens: counters.usageKnown ? counters.promptTokens : null,

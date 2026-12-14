@@ -74,22 +74,23 @@ test("同句同词面但指向不同出现的角色仍然分开，显式多处�
     [[1], [12], [1, 12]]);
 });
 
-test("旧缓存等价角色直接合并，不额外调用模型", async () => {
+test("当前版本缓存的等价角色直接合并，不额外调用模型", async () => {
   const base = { itemText: text, occurrence: 0, label: "拜访" };
   const result = await check(text, { relations: [], events: [] }, { cache: {
-    relations: [{ ...base, subject: "乔楚", object: "白露" },
-      { ...base, subject: ref("乔楚", 0), object: ref("白露", 0) }],
-    events: [{ ...base, roles: { subject: ["乔楚"] } }, { ...base, roles: { subject: [ref("乔楚", 0)] } }],
+    relationsGroundingV1: { rows: [{ ...base, subject: "乔楚", object: "白露" },
+      { ...base, subject: ref("乔楚", 0), object: ref("白露", 0) }] },
+    eventsGroundingV1: { rows: [{ ...base, roles: { subject: ["乔楚"] } },
+      { ...base, roles: { subject: [ref("乔楚", 0)] } }] },
   } });
   assert.equal(result.execution.networkCalls, 0);
   for (const task of ["relations", "events"]) assert.equal(result.layers[task].result.items.length, 1);
 });
 
-test("旧缓存模糊角色仅所属层未命中，其他层可继续复用", async () => {
+test("当前版本缓存里的模糊角色仅所属层未命中，其他层可继续复用", async () => {
   const result = await check(paired, {
     events: [[0, "送别", { subject: [ref("白露", 1)] }]], keywords: [],
   }, { cache: {
-    events: [{ itemText: paired, occurrence: 0, label: "送别", roles: { subject: ["白露"] } }],
+    eventsGroundingV1: { rows: [{ itemText: paired, occurrence: 0, label: "送别", roles: { subject: ["白露"] } }] },
     keywords: [{ itemText: "白露" }],
   } });
   assert.equal(result.execution.networkCalls, 1);
@@ -140,11 +141,11 @@ test("显式未发生的事件不能只凭同词面的证据被记为成功", as
   assert.equal(multi.layers.events.status,"success");
 });
 
-test("不复用旧缓存中的证据句外裸角色或明确否定事件", async () => {
+test("当前版本也不复用缓存中的证据句外裸角色或明确否定事件", async () => {
   const source="周宁还没有签约。顾清发来资料。";
   const output=await check(source,{relations:[],events:[],keywords:[]},{cache:{
-    relations:[{itemText:"顾清发来资料。",label:"发送",subject:"周宁",object:"资料"}],
-    events:[{itemText:"周宁还没有签约。",label:"签约",roles:{subject:["周宁"]}}],
+    relationsGroundingV1: { rows: [{itemText:"顾清发来资料。",label:"发送",subject:"周宁",object:"资料"}] },
+    eventsGroundingV1: { rows: [{itemText:"周宁还没有签约。",label:"签约",roles:{subject:["周宁"]}}] },
     keywords:[{itemText:"资料"}],
   }});
   assert.equal(output.execution.networkCalls,1);

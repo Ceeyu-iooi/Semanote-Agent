@@ -508,6 +508,16 @@ export function validateResponse(request, response) {
       rows.every(row => Number.isSafeInteger(row?.occurrence)), "invalidReview");
     convertItems("ner", rows, request.text);
   }
+  if (response.assertionReview !== undefined) {
+    requireValue(response.assertionReview && typeof response.assertionReview === "object" &&
+      !Array.isArray(response.assertionReview), "invalidReview");
+    for (const [task, review] of Object.entries(response.assertionReview)) {
+      requireValue(["relations", "events"].includes(task) && effectiveTasks.includes(task) &&
+        response.layers[task].status === "failed" && Number.isSafeInteger(review?.omitted) && review.omitted >= 0 &&
+        Array.isArray(review?.rows) && review.rows.length > 0 && review.rows.length <= 128, "invalidReview");
+      convertItems(task, review.rows, request.text);
+    }
+  }
   const count = effectiveTasks.filter(
     (task) => response.layers[task].status === "success",
   ).length;
