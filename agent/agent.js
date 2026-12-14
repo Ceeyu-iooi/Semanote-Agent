@@ -1,4 +1,6 @@
-import { reconcileEntities } from "./entityEvidence.js";
+import { timeEvidence } from "./timeEvidence.js";
+import { moneyEvidence } from "./moneyEvidence.js";
+import { maskedPeople, organizationHints, reconcileEntities } from "./entityEvidence.js";
 import { canonicalEntityMatcher } from "./unicodeEvidence.js";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -40,7 +42,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.9.0";
+export const adapterVersion = "2.9.1";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -78,14 +80,66 @@ function chunkBreakStrength(chars) {
   return strength;
 }
 
+// Compute evidence before partitioning. Only use text-derived signals so
+// changing the task list or losing an optional worker cannot move boundaries.
+function evidenceRanges(text) {
+  const ranges = [...organizationHints(text), ...maskedPeople(text), ...moneyEvidence(text)]
+    .map(({ start, end }) => [start, end]);
+  for (const { start, word } of timeEvidence(text))
+    ranges.push([start, start + Array.from(word).length]);
+  // Keep numeric identifiers, decimal amounts and dates together even when
+  // the surrounding context is insufficient to classify them.
+  let offset = 0, cp = 0;
+  for (const match of text.matchAll(/[0-9]+(?:[./,:：，年月日时分-][0-9]+)*(?:[年月日号时分秒]|(?:万|亿)?元)?/gu)) {
+    cp += Array.from(text.slice(offset, match.index)).length;
+    offset = match.index;
+    ranges.push([cp, cp + match[0].length]);
+  }
+  return ranges;
+}
+
+// A long periodic list is a copying trap for token generation. Find its
+// shortest exact period using a prefix table, then let planChunks infer
+// identical units once. Ordinary prose, quotes and repeated sentences stay
+// on the normal sentence path. Never cross an indivisible source range.
+function periodicList(chars, start, ceiling, preferred) {
+  if (ceiling - start < 128) return null;
+  const prefix = new Uint32Array(ceiling - start);
+  let period = 0, covered = 0, separator = false;
+  for (let i = 0; i < prefix.length; i++) {
+    const c = chars[start + i];
+    if (c === "、" || c === "，") separator = true;
+    else if (!/[\p{L}\p{N} ]/u.test(c)) break;
+    if (!i) continue;
+    let k = prefix[i - 1];
+    while (k && c !== chars[start + k]) k = prefix[k - 1];
+    if (c === chars[start + k]) k++;
+    prefix[i] = k;
+    const size = i + 1 - k;
+    if (separator && i + 1 >= 128 && size >= 8 && i + 1 >= 4 * size && (i + 1) % size === 0) {
+      period = size;
+      covered = i + 1;
+    }
+  }
+  if (!period) return null;
+  const stride = Math.ceil(32 / period) * period;
+  let end = start + Math.floor(covered / stride) * stride;
+  // Do not strand closing marks or a separator in a new request.
+  if (end < chars.length && /[\p{P}\s]/u.test(chars[end])) end -= stride;
+  if (end - start < 2 * stride) return null;
+  for (let i = start + stride; i <= end; i += stride)
+    if (!preferred[i]) return null;
+  return { stride, end };
+}
+
 /** Bounded, lossless chunks. Boundaries may not split graphemes (such as
  * emoji sequences or CRLF) or previously validated tokens. A single indivisible
  * unit larger than the nominal budget is kept whole so the loop still advances. */
-export function chunks(text, limit = 650, retained = []) {
+export function chunks(text, limit = 650, retained = [], protectedRanges) {
   requireValue(Number.isSafeInteger(limit) && limit >= 1, "invalidChunkLimit");
   const chars = Array.from(text);
   if (chars.length === 0) return [];
-  if (chars.length <= limit) return [{ text, start: 0 }];
+  if (chars.length <= limit && chars.length < 128) return [{ text, start: 0 }];
   const legal = new Uint8Array(chars.length + 1);
   legal[0] = 1;
   let pos = 0;
@@ -94,16 +148,31 @@ export function chunks(text, limit = 650, retained = []) {
     legal[pos] = 1;
   }
   for (const { spans: [span] } of retained) legal.fill(0, span.start + 1, span.end);
+  // Preferred boundaries are soft constraints. Overlapping or overlong
+  // evidence must never force an oversized request or split a retained token.
+  const preferred = legal.slice();
+  for (const [from, to] of protectedRanges ?? evidenceRanges(text)) {
+    if (from >= 0 && to <= chars.length && to - from <= limit)
+      preferred.fill(0, from + 1, to);
+  }
   const breakStrength = chunkBreakStrength(chars);
   const result = [];
   let start = 0;
   while (start < chars.length) {
     const ceiling = Math.min(chars.length, start + limit);
+    const list = periodicList(chars, start, ceiling, preferred);
+    if (list) {
+      while (start < list.end) {
+        result.push({ text: chars.slice(start, start + list.stride).join(""), start });
+        start += list.stride;
+      }
+      continue;
+    }
     let end = ceiling;
     if (end < chars.length) {
       let soft = 0;
       for (let i = end; i > start + Math.floor(limit / 2); i--) {
-        if (!legal[i]) continue;
+        if (!preferred[i]) continue;
         if (breakStrength[i] === 2) {
           end = i;
           soft = 0;
@@ -112,7 +181,22 @@ export function chunks(text, limit = 650, retained = []) {
         if (!soft && breakStrength[i] === 1) soft = i;
       }
       if (soft) end = soft;
-      while (end > start && !legal[end]) end--;
+      // If a forced cut bisects evidence, keep nearby predicates and
+      // negation with it when a short clause boundary is available.
+      if (end === ceiling && legal[end] && !preferred[end]) {
+        const floor = start + Math.floor(limit / 2);
+        for (let i = end - 1; i > floor; i--) {
+          if (preferred[i] && /[：、]/u.test(chars[i - 1])) {
+            end = i;
+            break;
+          }
+        }
+      }
+      while (end > start && !preferred[end]) end--;
+      if (end === start) {
+        end = ceiling;
+        while (end > start && !legal[end]) end--;
+      }
       if (end === start) {
         end = ceiling + 1;
         while (!legal[end]) end++;
