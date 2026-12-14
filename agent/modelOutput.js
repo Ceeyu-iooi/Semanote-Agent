@@ -1,3 +1,5 @@
+import { canonicalEntityMatcher } from "./unicodeEvidence.js";
+import { contradictedBareMoney } from "./moneyEvidence.js";
 import { resolveEntity } from "./hybrid.js";
 import { entityLabels, positions, requireValue } from "./contract.js";
 
@@ -17,12 +19,19 @@ export function orderedLabels(task, payload, units) {
       // Without a shared evidence dictionary, numeric references are source
       // unit IDs. Resolve them before equal surfaces lose their identity.
       if (Array.isArray(payload.evidence) ||
-          !value.every(row => Array.isArray(row) && Number.isSafeInteger(row[0]))) return null;
+          !value.every(row => Array.isArray(row) && Number.isSafeInteger(indexValue(row[0])))) return null;
+      // Providers sometimes quote IDs. A literal digit present in the source
+      // keeps its legacy evidence meaning; never reinterpret it as an ID.
+      if (value.some(row => typeof row[0] === "string")) {
+        const source = units.map(unit => unit.itemText).join("\n");
+        if (value.some(row => typeof row[0] === "string" && source.includes(row[0]))) return null;
+      }
       labels = value.map(row => {
+        const index = indexValue(row[0]);
         requireValue(row.length === 2 ||
-          (row.length === 3 && units[row[0]] && indexValue(row[2]) === units[row[0]].occurrence),
+          (row.length === 3 && units[index] && indexValue(row[2]) === units[index].occurrence),
           "invalidEvidenceReference");
-        return row.slice(0, 2);
+        return [index, row[1]];
       });
     }
   }
@@ -62,6 +71,7 @@ export function groundEntities(rows, text, sentences, hints = []) {
   requireValue(Array.isArray(rows), "missingLayer");
   const byScope = new Map(), globalStarts = new Map(), sentenceStarts = new Map();
   const errors = [], mentions = [], accepted = new Set();
+  let contradictedNumber, canonicalMatches, omittedBareMoney=0;
   const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"], ["ORGANISATION", "ORGANIZATION"]]);
   for (const input of rows) {
     let row;
@@ -87,9 +97,32 @@ export function groundEntities(rows, text, sentences, hints = []) {
       errors.push("invalidLabel");
       continue;
     }
-    if (typeof itemText !== "string" || !itemText.trim()) {
+    if (typeof itemText !== "string" || !itemText.trim() || !itemText.isWellFormed()) {
       errors.push("invalidItem");
       continue;
+    }
+    if (label==="MONEY" && /^[0-9]{1,24}$/u.test(itemText)) {
+      contradictedNumber??=contradictedBareMoney(text);
+      if(contradictedNumber(itemText)){omittedBareMoney++;continue;}
+    }
+    const index = indexValue(tuple ? (row.length === 4 ? row[2] : undefined) : row.sentenceIndex);
+    const sentence=Number.isSafeInteger(index) && sentences[index];
+    // A canonically equivalent quote may be literal elsewhere. Honor the
+    // supplied sentence first, but only when this nonliteral match is unique.
+    if(row===input && sentence && !sentence.itemText.includes(itemText)){
+      canonicalMatches??=canonicalEntityMatcher();
+      const matches=canonicalMatches(sentence.itemText,itemText);
+      if(matches.length>1){errors.push("ambiguousCanonicalEntity");continue;}
+      if(matches.length===1){
+        const {word,start}=matches[0];
+        if(!sentenceStarts.has(index))
+          sentenceStarts.set(index,positions(text,sentence.itemText)[sentence.occurrence]);
+        if(!globalStarts.has(word)) globalStarts.set(word,positions(text,word));
+        const occurrence=globalStarts.get(word).indexOf(sentenceStarts.get(index)+start);
+        if(occurrence<0){errors.push("sourceMismatch");continue;}
+        mentions.push({itemText:word,label,occurrence});
+        continue;
+      }
     }
     if (!globalStarts.has(itemText)) globalStarts.set(itemText, positions(text, itemText));
     const starts = globalStarts.get(itemText);
@@ -97,7 +130,6 @@ export function groundEntities(rows, text, sentences, hints = []) {
       errors.push("sourceMismatch");
       continue;
     }
-    const index = indexValue(tuple ? (row.length === 4 ? row[2] : undefined) : row.sentenceIndex);
     const occurrence = indexValue(tuple ? row[row.length === 4 ? 3 : 2] : row.occurrence);
     const mention = { itemText, label, occurrence };
     mentions.push(mention);
@@ -153,6 +185,7 @@ export function groundEntities(rows, text, sentences, hints = []) {
     seen.add(key);
     return true;
   });
+  if(!raw.length) while(omittedBareMoney-- > 0) errors.push("invalidBareMoney");
   const issues = {};
   for (const code of errors) issues[code] = (issues[code] ?? 0) + 1;
   return { raw, error: errors[0], rejected: errors.length, issues };

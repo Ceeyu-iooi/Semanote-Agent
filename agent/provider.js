@@ -10,7 +10,7 @@ import {
   promptForTasks,
   buildUserMessage,
 } from "./prompts.js";
-import { parseStrictJson } from "./json.js";
+import { readAnnotationCompletion, readProviderEnvelope } from "./providerCompletion.js";
 
 export const runtimeRoot = resolve(
   process.env.SEMANOTE_RUNTIME_ROOT || "profile/runtime",
@@ -211,11 +211,7 @@ export async function generate(config, text, tasks, context = {}) {
       }
       buffers.push(value);
     }
-    const data = parseStrictJson(
-        new TextDecoder("utf-8", { fatal: true }).decode(
-          Buffer.concat(buffers),
-        ),
-      ),
+    const data = readProviderEnvelope(Buffer.concat(buffers)),
       usage = data.usage || {};
     const count = (value) =>
       Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -235,27 +231,7 @@ export async function generate(config, text, tasks, context = {}) {
       typeof data.id === "string" ? data.id.slice(0, 200) : null;
     log.resolvedModel =
       typeof data.model === "string" ? data.model.slice(0, 120) : null;
-    requireValue(
-      data.choices?.[0]?.finish_reason === "stop",
-      "incompleteCompletion",
-      "模型未完整生成，未自动重发。",
-    );
-    requireValue(!data.choices[0].message?.refusal, "providerRefusal", "模型明确拒绝返回标注。");
-    const content = data.choices[0].message?.content;
-    requireValue(
-      typeof content === "string" && content.length,
-      "emptyCompletion",
-    );
-    let payload;
-    try {
-      payload = parseStrictJson(content);
-    } catch {
-      requireValue(false, "invalidJson", "模型结果不是完整 JSON。");
-    }
-    requireValue(
-      payload && typeof payload === "object" && !Array.isArray(payload),
-      "invalidJson",
-    );
+    const payload = readAnnotationCompletion(data.choices[0], log);
     log.state = "success";
     return { payload, log };
   } catch (error) {

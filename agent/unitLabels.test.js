@@ -80,3 +80,46 @@ test("数字编号三列式只有出现序号与原文相符才可按编号复�
   const bad = await check(request(), payload);
   assert.equal(bad.result.layers.semantic.error.code, "invalidEvidenceReference");
 });
+
+test("数字字符串可作为完整的单元编号，但仍按实际编号而不是回包顺序定位", async () => {
+  const payload = indexed([2,0,1]);
+  for (const task of tasks) for (const row of payload[task]) row[0] = String(row[0]);
+  const { result } = await check(request(), payload);
+  assert.equal(result.status, "success");
+  for (const task of tasks) {
+    assert.deepEqual(result.layers[task].result.items.map(i => [i.label, i.spans[0].start]),
+      labels[task].map((label, i) => [label, i * 4]));
+  }
+});
+
+test("原文中的纯数字证据和显式共享字典不被重新解释为编号", async () => {
+  const req = request("1\r\n0");
+  const payload = Object.fromEntries(tasks.map(task =>
+    [task, [["1", labels[task][0], 0], ["0", labels[task][1], 0]]]));
+  payload.evidence = ["不可使用"];
+  for (const withDictionary of [true, false]) {
+    if (!withDictionary) delete payload.evidence;
+    // Use two-column literal tuples in the ambiguous case so either numbering
+    // scheme looks structurally valid. Preserving the source still wins.
+    if (!withDictionary) for (const task of tasks) payload[task] = payload[task].map(row => row.slice(0, 2));
+    const { result } = await check(req, payload);
+    assert.equal(result.status, "success");
+    for (const task of tasks) assert.deepEqual(result.layers[task].result.items.map(i => [i.itemText, i.label]),
+      [["1", labels[task][0]], ["0", labels[task][1]]]);
+  }
+});
+
+test("字符串编号不能绕过重复、缺漏、非规范格式和出现序号约束", async () => {
+  for (const overrides of [
+    [["0", "TOPIC"], ["0", "OTHER"], ["2", "CONCLUSION"]],
+    [["2", "TOPIC"], ["0", "OTHER"]],
+    [["00", "TOPIC"], ["1", "OTHER"], ["2", "CONCLUSION"]],
+    [["0", "TOPIC", 1], ["1", "OTHER", 1], ["2", "CONCLUSION", 2]],
+  ]) {
+    const { result } = await check(request(), { ...indexed([0,1,2]), semantic: overrides });
+    assert.equal(result.status, "partialFailure");
+    assert.equal(result.layers.semantic.result, null);
+    assert.equal(result.layers.sentiment.status, "success");
+    assert.equal(result.layers.intent.status, "success");
+  }
+});
