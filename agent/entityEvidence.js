@@ -1,3 +1,5 @@
+import { timeEvidence } from "./timeEvidence.js";
+import { reconcileMoney } from "./moneyEvidence.js";
 import { convertItems, positions, toRaw } from "./contract.js";
 
 // Try fixed compound endings before their shorter prefixes. A general
@@ -39,11 +41,13 @@ const weeklySchedule = /^每(?:周|星期)[一二三四五六日天](?:[、和�
 // Reconcile after shifting all chunks to document coordinates. Cache entries
 // remain independent, and a retry never edits a previously successful layer.
 export function reconcileEntities(text, items, relations, events) {
+  items=reconcileMoney(text,items);
   const roles = new Set();
   const proposals = new Map();
   const evidencedOrganizations = new Set();
   const key = (start, word) => start + ":" + word;
   const add = (start, word, label) => proposals.set(key(start, word), { start, word, label });
+  for (const { start, word } of timeEvidence(text)) add(start, word, "TIME");
   for (const role of [
     ...relations.flatMap(r => [r.subject, r.object]),
     ...events.flatMap(e => ["subject", "object", "location"].flatMap(k => e.roles[k] || [])),

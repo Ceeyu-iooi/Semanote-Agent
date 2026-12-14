@@ -566,3 +566,86 @@ test("numeric operating hours and weekday lists supply exact deterministic ancho
     }});
   assert.deepEqual(found,["7-9时","17-19时","每周六、日"]);
 });
+
+test("an empty-evidence NER repair cannot erase grounded review rows or cache a failed layer", async () => {
+  const cfg = config(), input = request("🙂林舟到站，阿禾接车。", ["ner", "keywords"]);
+  const calls = [];
+  const result = await annotate(input, cfg, { autoRepair: true, providerCall: async (_, source, tasks) => {
+    calls.push([...tasks]);
+    const badRow = ["不存在的人名", "PERSON", 0];
+    const ner = calls.length === 1 ? [["林舟", "PERSON", 0], ["阿禾", "PERSON", 0], badRow] : [badRow];
+    return { payload: { ner, keywords: ["接车"] }, log };
+  } });
+  validateResponse(input, result);
+  assert.deepEqual(calls, [["keywords", "ner"], ["ner"]]);
+  assert.equal(result.status, "partialFailure");
+  assert.equal(result.layers.ner.result, null);
+  assert.equal(result.execution.repairedChunkLayers, 0);
+  assert.equal(result.layers.keywords.status, "success");
+  assert.deepEqual(result.entityReview, { rejected: 1, rows: [
+    { itemText: "林舟", label: "PERSON", occurrence: 0 },
+    { itemText: "阿禾", label: "PERSON", occurrence: 0 },
+  ] });
+  const fixed = await annotate(input, cfg, { previousResponse: result, providerCall: async (_, source, tasks) => {
+    assert.deepEqual(tasks, ["ner"]);
+    return { payload: { ner: [["林舟", "PERSON", 0], ["阿禾", "PERSON", 0]] }, log };
+  } });
+  validateResponse(input, fixed);
+  assert.equal(fixed.status, "success");
+  assert.equal(fixed.execution.networkCalls, 1);
+  assert.equal(fixed.entityReview, undefined);
+  assert.deepEqual(fixed.layers.ner.result.items.map(item => item.spans[0].start), [1, 6]);
+});
+
+test("a later grounded but incomplete response replaces the old review without mixing attempts", async () => {
+  const input = request("林舟到站，阿禾接车。", ["ner"]);
+  let calls = 0;
+  const result = await annotate(input, config(), { autoRepair: true, useCache: false,
+    providerCall: async () => ({ payload: { ner: [
+      [++calls === 1 ? "林舟" : "阿禾", "PERSON", 0], ["不存在的人名", "PERSON", 0],
+    ] }, log }),
+  });
+  validateResponse(input, result);
+  assert.equal(calls, 2);
+  assert.equal(result.layers.ner.result, null);
+  assert.deepEqual(result.entityReview, { rejected: 1, rows: [
+    { itemText: "阿禾", label: "PERSON", occurrence: 0 },
+  ] });
+});
+
+test("等价字形与重复关键词映射到同一词面，首次排名和原文位置可缓存复用", async () => {
+  const cfg = config(), text = "🧭 Cafe\u0301建档。\r\nCafe\u0301复核。";
+  const req = request(text, ["keywords", "ner"]);
+  const first = await annotate(req, cfg, { providerCall: async () => ({
+    payload: { keywords: ["Café", "Cafe\u0301", "复核", "复核"], ner: [] }, log,
+  }) });
+  const verify = result => {
+    validateResponse(req, result);
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.layers.keywords.result.items.map(i=>[i.itemText,i.rank,i.spans.map(s=>s.start)]),
+      [["Cafe\u0301",1,[2,12]],["复核",2,[17]]]);
+  };
+  verify(first);
+  assert.equal(first.execution.networkCalls, 1);
+  const warm = await annotate(req, cfg, { providerCall: assert.fail });
+  verify(warm);
+  assert.equal(warm.execution.networkCalls, 0);
+});
+
+test("关键词保留确切字形；缺失、歧义字形和超量词条不报成功", async () => {
+  const cases = [
+    ["Café建档。Cafe\u0301复核。", ["Café"], [[0]]],
+    ["Ａ区开展演练。", ["A区"], null],
+    ["a\u0301\u0323建档。a\u0323\u0301复核。", ["ạ\u0301"], null],
+    ["青竹入库。", [...Array(10).fill("青竹"), "不存在"], null],
+  ];
+  for (const [text, keywords, expected] of cases) {
+    const req = request(text, ["keywords","ner"]);
+    const result = await annotate(req, config(), { useCache:false, providerCall:async()=>({payload:{keywords,ner:[]},log}) });
+    validateResponse(req,result);
+    const layer = result.layers.keywords;
+    if (expected) assert.deepEqual(layer.result.items.map(i=>i.spans.map(s=>s.start)),expected);
+    else assert.equal(layer.result,null);
+    assert.equal(result.layers.ner.status,"success");
+  }
+});
