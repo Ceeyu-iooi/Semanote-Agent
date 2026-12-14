@@ -119,7 +119,12 @@ def main():
                 return self.reply(503,{"error":"unavailable"})
             finally:
                 gate.release()
-            return self.reply(200,result)
+            # The interactive client may already have proceeded with the Java fallback.
+            # A completed inference remains available for a later request.
+            try:
+                return self.reply(200,result)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
     with ThreadingHTTPServer(("127.0.0.1",8089),Handler) as server:
         print("Local NLP loopback worker ready",flush=True)

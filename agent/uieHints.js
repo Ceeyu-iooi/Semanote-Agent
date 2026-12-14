@@ -78,7 +78,7 @@ function directLoopback(url,{method,headers,body,signal}) {
 }
 
 export async function enrichUieHints(request, localNlp, {
-  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, dual=process.env.SEMANOTE_DUAL_NLP==="1", timeoutMs=dual?1800:4500,
+  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, dual=process.env.SEMANOTE_DUAL_NLP==="1", timeoutMs=dual?500:4500,
   previousResponse=null, diagnose=()=>{},
 } = {}) {
   const tasks=dual?["ner","events","relations"]:["ner"];
