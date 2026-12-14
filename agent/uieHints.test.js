@@ -89,3 +89,18 @@ test("窗口中途失败不使用残缺候选，也不影响 HanLP",async()=>{
   assert.equal(calls,2);
   assert.deepEqual(result,{...local,uie:{state:"unavailable",rows:[]}});
 });
+
+test("dual worker validates names and makes repeated organizations available to events",async()=>{
+  const text="📘星海公司签约。星海公司付款。";
+  const org={...row("星海公司","ORGANIZATION",0.98,text),engine:"uie-base"};
+  const second={...org,start:8,end:12,engine:"hanlp2",score:null};
+  const payload={schema:1,rows:[org,second,{...org,engine:"hanlp2"}, {...second,end:13},
+    {...org,engine:"unknown",label:"LOCATION"},{...org,label:"PERSON"}]};
+  const result=await enrichUieHints({tasks:["events"],text},null,{
+    dual:true,enabled:true,fetcher:async()=>Response.json(payload),
+  });
+  assert.deepEqual(result.uie.rows,[[1,5,"ORGANIZATION"],[8,12,"ORGANIZATION"]]);
+  const {buildMentions}=await import("./hybrid.js");
+  const hints=buildMentions({text,starts:[0]},[{itemText:text,occurrence:0}],result);
+  assert.deepEqual(hints.map(h=>h.row),[["星海公司","ORGANIZATION",0,0],["星海公司","ORGANIZATION",0,1]]);
+});

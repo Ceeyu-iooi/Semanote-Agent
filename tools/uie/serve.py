@@ -34,6 +34,8 @@ def local_model(model_dir):
 
 
 def candidates(model,text):
+    if hasattr(model, "propose"):
+        return {"schema": 1, "rows": model.propose(text)}
     result = model.extract(text)
     rows=[]
     for prompt,label in (("时间","TIME"),("金额","MONEY")):
@@ -73,7 +75,11 @@ def main():
         print(json.dumps(candidates(local_model(args.model_dir.resolve(strict=True)),text),ensure_ascii=False))
         return
 
-    model=local_model(args.model_dir.resolve(strict=True))
+    if os.getenv("SEMANOTE_DUAL_NLP") == "1":
+        from dual import Dual
+        model = Dual(args.model_dir.resolve(strict=True))
+    else:
+        model=local_model(args.model_dir.resolve(strict=True))
     candidates(model,"9月3日的安排。")
     gate=Lock()
 
@@ -116,7 +122,7 @@ def main():
             return self.reply(200,result)
 
     with ThreadingHTTPServer(("127.0.0.1",8089),Handler) as server:
-        print("UIE Mini loopback worker ready",flush=True)
+        print("Local NLP loopback worker ready",flush=True)
         server.serve_forever()
 
 

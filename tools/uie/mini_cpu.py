@@ -25,7 +25,7 @@ class MiniCPU:
     """Use runtime-dispatched BLAS instead of a Paddle wheel requiring AVX."""
 
     def __init__(self, checkpoint, vocab, config):
-        self.weights = _Weights(io.BytesIO(checkpoint)).load()
+        self.weights = _Weights(io.BytesIO(checkpoint) if isinstance(checkpoint, bytes) else checkpoint).load()
         self.config = config
         tokens = vocab.decode("utf-8").splitlines()
         self.tokenizer = BertWordPieceTokenizer({word: i for i, word in enumerate(tokens)}, lowercase=True)
