@@ -1,7 +1,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const root = resolve("profile/verification/pinned-mentions");
@@ -11,7 +11,7 @@ process.env.SEMANOTE_RUNTIME_ROOT = dir;
 after(() => rm(dir, { recursive: true }));
 const { annotate } = await import("./agent.js");
 const { cacheIdentity } = await import("./provider.js");
-const { hash, validateResponse } = await import("./contract.js");
+const { validateResponse } = await import("./contract.js");
 
 const text = "🌾寒露时节，寒露采风。";
 const localNlp = { engine: "hanlp-portable-1.8.6", rows: [[6, 8, "PERSON"]] };
@@ -48,13 +48,16 @@ test("同句重复候选仅更新旧实体缓存，关键词和关系继续复�
   const req = input(["ner", "relations", "keywords"]), cfg = config();
   const path = resolve(dir, "annotation-cache");
   await mkdir(path, { recursive: true });
-  const hints = [{ row: ["寒露", "PERSON", 0, 1], occurrence: 1 }];
-  const legacy = {
-    mentionKey: hash(JSON.stringify([localNlp.engine, hints])),
+  const seeded = await annotate(input(["relations"]), cfg, { localNlp,
+    providerCall: async () => ({ payload: { relations: [] }, log: {} }) });
+  assert.equal(seeded.status, "success");
+  const cacheFile = resolve(path, cacheIdentity({ ...cfg, jsonMode: true }, text) + ".json");
+  const current = JSON.parse(await readFile(cacheFile, "utf8"));
+  await writeFile(cacheFile, JSON.stringify({
+    ...current,
     ner: [{ itemText: "寒露", label: "PERSON", occurrence: 0 }, { itemText: "寒露", label: "TIME", occurrence: 1 }],
-    relations: [], keywords: [{ itemText: "采风" }],
-  };
-  await writeFile(resolve(path, cacheIdentity(cfg, text) + ".json"), JSON.stringify(legacy));
+    keywords: [{ itemText: "采风" }],
+  }));
   const calls = [];
   const first = await annotate(req, cfg, { localNlp, providerCall: async (_, __, tasks) => {
     calls.push(tasks);

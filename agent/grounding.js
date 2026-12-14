@@ -112,10 +112,49 @@ export function clearlyNegatedAssertion(item) {
   return true;
 }
 
+// A few labels can denote the same transfer, but do not infer aliases for
+// arbitrary actions or for 把 clauses with no explicit transfer predicate.
+const transferAssertion = /^(?:交给|递给|交接|(?:转交|移交|递交|交付|送交)(?:给)?)$/u;
+const disposalAfterModal = /^把(?<theme>《[^《》\r\n]{1,28}》|[\p{L}\p{M}\p{N}]{1,24}?)(?:转交给|移交给|递交给|交付给|送交给|交给|递给)(?:了)?(?<recipient>(?:(?![的和与或及])\p{Script=Han}){1,12})[”’」』]?$/du;
+function conditionalDisposal(item, source, remaining, consequent, modal, action) {
+  const match = disposalAfterModal.exec(action);
+  if (!match) return false;
+  const start = positions(source, item.itemText)[item.occurrence ?? 0];
+  if (!Number.isInteger(start)) return false;
+  const clauseOffset = item.itemText.length - remaining.length;
+  const absolute = index => start + Array.from(item.itemText.slice(0, index)).length;
+  const from = absolute(clauseOffset), to = absolute(clauseOffset + consequent.length);
+  const end = absolute(item.itemText.length);
+  const actionOffset = clauseOffset + modal.length + (consequent.slice(modal.length).length - action.length);
+  const slots = new Map(Object.entries(match.groups).map(([key, word]) =>
+    [word, absolute(actionOffset + match.indices.groups[key][0])]));
+  const anchors = role => {
+    if (typeof role !== "string") {
+      const starts = positions(source, role?.itemText);
+      return Array.isArray(role?.occurrences)
+        ? role.occurrences.map(i => starts[i]).filter(Number.isInteger) : [];
+    }
+    const starts = positions(item.itemText, role);
+    return starts.length === 1 ? [start + starts[0]] : [];
+  };
+  const subjects = item.roles ? item.roles.subject ?? [] : [item.subject];
+  const objects = item.roles ? item.roles.object ?? [] : [item.object];
+  const primary = [...subjects, ...objects].flatMap(anchors);
+  const contextual = [...(item.roles?.time ?? []), ...(item.roles?.location ?? [])].flatMap(anchors);
+  // A reference to a later source clause may describe a genuine later fact.
+  if ([...primary, ...contextual].some(at => at >= to && at < end)) return false;
+  if (!primary.some(at => from <= at && at < to)) return false;
+  if (!/(?:交给|递给|交付|交接|递交|移交|转交|送交)/u.test(remaining.slice(consequent.length))) return true;
+  // With competing transfers, require a grounded theme or recipient rather
+  // than guessing that a shared actor refers to this clause.
+  return objects.some(role =>
+    anchors(role).includes(slots.get(typeof role === "string" ? role : role?.itemText)));
+}
+
 /** Only an explicit if/then structure counts, not a general future
- * prediction. A consequent must have a modal immediately before its exact
- * predicate; later comma/semicolon clauses and repeated predicates stay open. */
-export function clearlyConditionalAssertion(item) {
+ * prediction. Match exact predicates after the modal, or an unambiguous
+ * transfer within a tightly scoped 把 construction. */
+export function clearlyConditionalAssertion(item, source = item.itemText) {
   const label=item.label?.trim();
   if (!label || !/^[\p{Script=Han}]{2,12}$/u.test(label)) return false;
   const text=item.itemText.trimStart();
@@ -129,9 +168,11 @@ export function clearlyConditionalAssertion(item) {
   const consequent=remaining.split(/[，,；;。！？!?\r\n]/u,1)[0];
   const modal=consequent.match(/^(?:那么|则)?[\p{Script=Han}]{0,12}?(?:才会|将会|就会|则会|才能|便会|即可|就能|才可|方可)/u);
   if(!modal) return false;
+  const modeledAction=consequent.slice(modal[0].length).trimStart();
+  if (transferAssertion.test(label) && conditionalDisposal(item, source, remaining, consequent, modal[0], modeledAction))
+    return true;
   if(antecedent.includes(label) && !remaining.includes(label)) return true;
   if(antecedent.includes(label) || positions(text,label).length!==1) return false;
-  const modeledAction=consequent.slice(modal[0].length).trimStart();
   return modeledAction.startsWith(label);
 }
 
@@ -260,6 +301,59 @@ export function placeBorrowRoles(entry,text) {
     match.who.length<=4 && match.other.length<=4 && positions(part.text,match.book).length===1;
   return {...entry,roles:Object.fromEntries(Object.entries(roles).map(([key,ws])=>
     [key,(key==="object" && correctObject?[match.book]:ws).map(ref)]))};
+}
+
+// This covers a single explicit 把-disposal clause only. In this frame the
+// NP between 把 and the transfer predicate is the thing delivered; the
+// NP governed by 给 is the recipient, not the event's object.
+const explicitTransfer = /^[\p{S}\p{M}\u200d\t \u3000]*(?<actor>\p{Script=Han}{1,12})把(?<theme>《[^《》\r\n]{1,28}》|[\p{L}\p{M}\p{N}]{1,24}?)(?<trigger>转交给|移交给|递交给|交付给|交给|递给)(?<recipient>\p{Script=Han}{1,12})(?:。)?$/du;
+const transferPredicates = /转交给|移交给|递交给|交付给|交给|递给/gu;
+// Labels do not prove a transfer. Only admit these equivalent readings after
+// the literal single-clause syntax matches; keep the label supplied by the model.
+function matchesTransferLabel(label, trigger) {
+  return label === trigger || label === "交接" ||
+    (["转交","移交","递交","交付"].includes(label) && (trigger === label+"给" || trigger === "交给"));
+}
+// A model may cite a bare name after one known occupational title. This
+// does not generalize to arbitrary prefixes, relative clauses, or honorific guesswork.
+const transferActorTitle = /^(?:(?:评审|值班|巡检|审核|保管|质检|检验|收发|登记|记录|工作|调度|接待|操作|仓管)员|管理员|负责人|组长|班长|队长|医生|护士|老师)$/u;
+const openTransferActor = /^(?:如果|假如|假设|倘若|只要|一旦|万一|除非|要是|即使|据说|据称|请)|(?:并未|尚未|没有|不会|不能|如果|假如|倘若|将会|将要|就会|打算|请|务必|不要|据说|据称|声称|表示|认为|说过|和|与|或|及|未|已|须)$/u;
+const openTransferTheme = /(?:[的或和与及]|并且|分别|然后|同时|(?:写好|写完|整理好|打印好|打包好|整理完|包装好)(?:后|再)?$|(?:后再|随后|再|准备|已经|尚未|并未|没有|不要|未|已|不|没|要|将)$)/u;
+const openTransferRecipient = /(?:以及|或者|还有|还是|并|和|与|或|及|以后|之后|之前|才行|就好|好了|后|了|吗|吧|呢|么)/u;
+export function placeExplicitTransferObject(entry, text) {
+  const {roles,itemText} = entry;
+  if (!roles || !roles.subject || !roles.object || roles.subject.length !== 1 ||
+      roles.object.length !== 1 || Object.keys(roles).some(key => !["subject","object"].includes(key))) return entry;
+  // No implicit subject, multiple clauses or competing 把/transfer predicates.
+  // Do not use a paraphrase to manufacture a transfer frame.
+  const parsed=explicitTransfer.exec(itemText);
+  if (!parsed || !matchesTransferLabel(entry.label,parsed.groups.trigger) || positions(itemText,"把").length !== 1 ||
+      [...itemText.matchAll(transferPredicates)].length !== 1) return entry;
+  const {actor,theme,recipient}=parsed.groups;
+  const protectedTitle=theme.startsWith("《");
+  if (actor===recipient || theme===actor || theme===recipient || openTransferActor.test(actor) ||
+      /[和与或及]/u.test(actor) || openTransferRecipient.test(recipient) ||
+      (!protectedTitle && openTransferTheme.test(theme))) return entry;
+  const start=positions(text,itemText)[entry.occurrence ?? 0];
+  if (!Number.isInteger(start)) return entry;
+  const absolute = field => start + Array.from(itemText.slice(0,parsed.indices.groups[field][0])).length;
+  const bound = (value, word, offset) => {
+    if (typeof value === "string") return value===word && positions(itemText,word).length===1;
+    return value?.itemText===word && value.occurrences?.length===1 &&
+      positions(text,word)[value.occurrences[0]]===offset;
+  };
+  const subject=roles.subject[0];
+  const citedName=typeof subject === "string" ? subject : subject?.itemText;
+  let actorMatches=bound(subject,actor,absolute("actor"));
+  if (!actorMatches && typeof citedName === "string" && /^\p{Script=Han}{2,4}$/u.test(citedName) && actor.endsWith(citedName)) {
+    const title=actor.slice(0,actor.length-citedName.length);
+    actorMatches=transferActorTitle.test(title) &&
+      bound(subject,citedName,absolute("actor")+Array.from(title).length);
+  }
+  if (!actorMatches || !bound(roles.object[0],recipient,absolute("recipient"))) return entry;
+  const occurrence=positions(text,theme).indexOf(absolute("theme"));
+  if (occurrence < 0) return entry;
+  return {...entry,roles:{...roles,object:[{itemText:theme,occurrences:[occurrence]}]}};
 }
 
 /** Contextual evidence is expanded to its original sentence, without synthesizing or changing any text. */
