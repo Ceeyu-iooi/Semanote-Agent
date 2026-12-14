@@ -63,7 +63,20 @@ export function reconcileEntities(text, items, relations, events) {
   const evidencedOrganizations = new Set();
   const key = (start, word) => start + ":" + word;
   const add = (start, word, label) => proposals.set(key(start, word), { start, word, label });
-  for (const {start,word} of maskedPeople(text)) add(start,word,"PERSON");
+  const aliases = maskedPeople(text);
+  for (const {start,word} of aliases) add(start,word,"PERSON");
+  // A truncated same-start name must not block its explicitly introduced
+  // numbered alias. Preserve complete names and conflicting categories.
+  if (aliases.length) {
+    const known = new Map(aliases.map(row => [row.start, row]));
+    items = items.filter(item => {
+      const span = item.spans[0], full = known.get(span.start);
+      if (!full || item.label !== "PERSON" || item.spans.length !== 1 ||
+          !full.word.startsWith(item.itemText) || !/^[0-9]+$/u.test(full.word.slice(item.itemText.length))) return true;
+      return items.some(other => other !== item && other.spans.some(s => s.start < full.end && s.end > span.start) &&
+        !(other.label === "PERSON" && other.itemText === full.word && other.spans[0].start === span.start));
+    });
+  }
   for (const { start, word } of timeEvidence(text)) add(start, word, "TIME");
   for (const role of [
     ...relations.flatMap(r => [r.subject, r.object]),
