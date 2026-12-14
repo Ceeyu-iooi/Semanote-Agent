@@ -4,7 +4,7 @@ import {Readable} from "node:stream";
 // The experimental model runs locally. Never use a provider URL or an input
 // field for this request: the raw source must not be forwarded outside the host.
 export const uieEndpoint = "http://127.0.0.1:8089/v1/hints";
-const maxSource = 480, maxReply = 16384, maxRows = 96;
+const maxReply = 32768, maxRows = 96;
 const dateCue = /(?:[0-9一二三四五六七八九十两零〇]+[年月日时点分]|周[一二三四五六日天]|星期[一二三四五六日天]|[0-2]?[0-9][:：][0-5][0-9]|今天|昨天|明天|次日|清晨|上午|中午|下午|晚上|凌晨)/u;
 const dateWords = /(?:每周|星期|工作日|周末|上午|中午|下午|晚上|凌晨|清晨|第二天|次日|今天|昨天|明天|今早|今夜|之间|期间|以内|之后|之前|截至|从|约|近|起|止|周|[年月日号时点分秒刻半整一二三四五六七八九十百零〇两天])/gu;
 const dateRemainder = /^[0-9 :：、,，.．·\/－—~～至-]*$/u;
@@ -78,7 +78,7 @@ function directLoopback(url,{method,headers,body,signal}) {
 }
 
 export async function enrichUieHints(request, localNlp, {
-  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, dual=process.env.SEMANOTE_DUAL_NLP==="1", timeoutMs=dual?25000:4500,
+  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, dual=process.env.SEMANOTE_DUAL_NLP==="1", timeoutMs=dual?1800:4500,
   previousResponse=null, diagnose=()=>{},
 } = {}) {
   const tasks=dual?["ner","events","relations"]:["ner"];
@@ -91,8 +91,8 @@ export async function enrichUieHints(request, localNlp, {
   const chars=Array.from(text);
   if (chars.length>1280) return withState("skippedSize");
   try {
-    // One deadline and at most three sequential calls. Overlap keeps the
-    // worker's 48-code-point candidates intact even at a hard boundary.
+    // Dual mode owns document segmentation and caching. Only Mini needs outer windows.
+    const maxSource=dual?1280:480;
     const signal=AbortSignal.timeout(timeoutMs), unique=new Map();
     for(let start=0;start<chars.length;start+=maxSource-50) {
       const fragment=chars.slice(start,start+maxSource).join("");

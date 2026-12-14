@@ -13,6 +13,16 @@ for (let i=0; i<rounds; i++) {
   const time=has("8月17日06时20分","TIME"), money=has("35美元","MONEY");
   const names=has("周兰","PERSON") && has("武汉","LOCATION") && has("云帆科技有限公司","ORGANIZATION");
   if (result?.uie?.state==="ready" && time && money && names) {
+    const longText="本次会议讨论了技术方案。".repeat(60)+"周兰在武汉加入云帆科技有限公司。";
+    const start=performance.now();
+    const long=await enrichUieHints({tasks:["ner"],text:longText},null);
+    const tail=long?.uie?.rows?.some(([a,b,label])=>label==="ORGANIZATION" &&
+      a>480 && longText.slice(a,b)==="云帆科技有限公司");
+    if (!tail) {
+      console.log("Long document probe failed",long?.uie?.state);
+      process.exit(1);
+    }
+    console.log("Long document probe passed in ms",Math.round(performance.now()-start));
     console.log("UIE synthetic probe passed: HanLP 2 names and UIE Base time/money");
     process.exit(0);
   }
