@@ -225,3 +225,25 @@ test("软切点不得盖过已有完整句或切进保留的词",()=>{
   assert.equal(parts[0].text,prefix);
   checkChunkBoundaries(withToken,parts);
 });
+
+test("清单复用不丢失重复提及，冷缓存和热缓存的十一层逐项等价", async () => {
+  const unit = "在天青书店目录包含档案整理、数据核对、原文复审、条目归档、发票查验、附件清点、样本分析";
+  const text = unit.repeat(7) + "另附说明：周齐代表松林出版社签约。";
+  const config = {id:"isolated",apiKey:randomUUID(),model:"scripted",baseUrl:"https://example.invalid",timeoutSeconds:10,maxOutputTokens:8192};
+  const request = {text, tasks:taskTypes, requestId:randomUUID(), revisionId:randomUUID()};
+  const providerCall = async (_cfg,fragment,tasks,ctx) => {
+    const payload = simulated(genres[0],fragment,tasks,ctx);
+    payload.ner = fragment === unit ? [["天青书店","ORG",0,0]] : [["松林出版社","ORG",0,0]];
+    return {payload,log:{}};
+  };
+  const cold = await annotate(request,config,{providerCall});
+  validateResponse(request,cold);
+  assert.equal(cold.status,"success");
+  assert.equal(cold.execution.networkCalls,2);
+  assert.deepEqual(cold.layers.ner.result.items.map(x=>x.spans[0].start),
+    [...Array.from({length:7},(_,i)=>i*unit.length+1), text.indexOf("松林出版社")]);
+  const warm = await annotate(request,config,{providerCall:assert.fail});
+  validateResponse(request,warm);
+  assert.equal(warm.execution.networkCalls,0);
+  assert.deepEqual(canonical(warm),canonical(cold));
+});
