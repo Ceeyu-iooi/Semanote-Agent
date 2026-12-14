@@ -6,10 +6,14 @@ import { convertItems, positions, toRaw } from "./contract.js";
 // longest-match rule would swallow intervening verbs and common nouns.
 const institutionEndings = "律师事务所|人民法院|人民检察院|大学出版社|学院出版社|大学附属医院|学院附属医院|有限公司分公司|公司分公司|书店|出版社|有限公司|公司|集团|银行|研究院|研究所|大学|学院|医院|图书馆|博物馆|基金会";
 const institution = new RegExp(`(?:${institutionEndings})$`, "u");
+// A corporate suffix can itself be followed by another suffix (for example
+// 银行有限公司 or 集团有限公司). Extend only through suffix vocabulary, never
+// through arbitrary following words that could merge two organizations.
+const institutionContinuation = /^(?:(?:集团|控股|股份|有限|责任|公司|银行|分公司|子公司|总行|分行))+/u;
 // Inspect the preceding boundary without consuming it. A zero-width match
 // at ^ must not hide a leading preposition or verb before the actual name.
 const institutionCandidate = new RegExp(
-  String.raw`(?<=^|[，。；：、！？“‘「『（【("'\s的在到与从由]|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?|代表|看见|加入|出席|访问|来到|前往)(?=([\p{Script=Han}A-Za-z0-9]{2,16}?(?:${institutionEndings})))`, "gu",
+  String.raw`(?<=^|[，。；：、！？“‘「『（【("'\s的在到与从由向给对朝往至]|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?|代表|看见|加入|出席|访问|来到|前往)(?=([\p{Script=Han}A-Za-z0-9]{2,16}?(?:${institutionEndings})))`, "gu",
 );
 const generic = /^(?:由|这|那|一家|一所|当地|附近|本地|多家|其他|各大|两家|市内|我们|他们|大型|小型|知名|所有|部分|某|第一家|新开)/u;
 function namedOrganization(word) {
@@ -19,17 +23,31 @@ function namedOrganization(word) {
     !/(?:移至|走进|转到|迁至|搬到|附近|开了|参加|探访|经过|创办|成立|前往|参观|进入|离开|代表|遇见|看见|路过|开设|来到|喜欢|经营|一家|加入|出席|访问)/u.test(stem);
 }
 
+function completeInstitution(chars, start, word) {
+  const size = Array.from(word).length;
+  const continuation = chars.slice(start + size, start + size + 24).join("").match(institutionContinuation);
+  if (!continuation) return word;
+  const complete = chars.slice(start, start + size + Array.from(continuation[0]).length).join("");
+  return namedOrganization(complete) ? complete : word;
+}
+
 // Only suggest names at lexical boundaries. A suffix alone is never sufficient.
 export function organizationHints(text) {
   const rows = [];
-  let previousIndex = 0, start = 0;
+  const chars = Array.from(text);
+  let previousIndex = 0, codePointIndex = 0, coveredUntil = 0;
   for (const match of text.matchAll(institutionCandidate)) {
-    const word = match[1];
-    if (!namedOrganization(word)) continue;
-    // Convert each UTF-16 interval just once, even on long documents.
-    start += Array.from(text.slice(previousIndex, match.index)).length;
+    // Track each zero-width match once. Gaps never include an earlier rejected
+    // candidate, so long documents stay linear instead of rescanning prefixes.
+    codePointIndex += Array.from(text.slice(previousIndex, match.index)).length;
     previousIndex = match.index;
-    rows.push({ start, end: start + Array.from(word).length, label: "ORGANIZATION" });
+    // An added boundary word can also occur inside a name (向日葵书店). It
+    // must not create a shorter overlapping candidate after the full name.
+    if (codePointIndex < coveredUntil) continue;
+    const word = completeInstitution(chars, codePointIndex, match[1]);
+    if (!namedOrganization(word)) continue;
+    rows.push({ start: codePointIndex, end: codePointIndex + Array.from(word).length, label: "ORGANIZATION" });
+    coveredUntil = rows.at(-1).end;
   }
   return rows;
 }
