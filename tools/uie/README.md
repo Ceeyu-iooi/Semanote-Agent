@@ -1,5 +1,7 @@
 # 双模型生产候选服务
 
+生产仅对 80 码点以内的短文运行 UIE Base，长文走 HanLP 2。
+
 使用 [HanLP 2.1.8](https://hanlp.hankcs.com/docs/api/hanlp/pretrained/mtl.html) 的 20220626 ELECTRA Small 多任务模型 ner/msra 提议人名、地名、机构，[PaddleNLP UIE Base v1.1](https://github.com/PaddlePaddle/PaddleNLP/tree/develop/slm/model_zoo/uie) 提议组织机构名、时间、金额。Base 复用 NumPy 推理实现，尚未和原生 Paddle 逐分数校准。构建入口 Dockerfile 使用 dual-requirements.txt 与 fetch-dual.py，校验上游模型摘要，仅服务器构建时下载，不随仓库分发。模型适用范围及许可遵循各自上游，重新分发前另核验。详见[部署](../../docs/server-deployment.md)。
 
 以下仅供旧 Mini 离线回归，生产不走这条路径。

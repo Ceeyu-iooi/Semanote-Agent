@@ -104,3 +104,15 @@ test("dual worker validates names and makes repeated organizations available to 
   const hints=buildMentions({text,starts:[0]},[{itemText:text,occurrence:0}],result);
   assert.deepEqual(hints.map(h=>h.row),[["星海公司","ORGANIZATION",0,0],["星海公司","ORGANIZATION",0,1]]);
 });
+
+test("dual sends one bounded document and preserves trailing organization offsets", async()=>{
+  const text="📘".repeat(1276)+"星海公司";
+  let calls=0;
+  const result=await enrichUieHints({text,tasks:["ner"]},null,{enabled:true,dual:true,fetcher:async(_,opts)=>{
+    calls++;
+    assert.equal(JSON.parse(opts.body).text,text);
+    return Response.json({schema:1,rows:[{...row("星海公司","ORGANIZATION",null,text),engine:"hanlp2"}]});
+  }});
+  assert.equal(calls,1);
+  assert.deepEqual(result.uie.rows,[[1276,1280,"ORGANIZATION"]]);
+});
