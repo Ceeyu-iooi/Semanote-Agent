@@ -22,12 +22,6 @@ public class CollaborationController {
         String token=collaboration.login(body);
         return ResponseEntity.ok().header("Set-Cookie",cookie(token,28800)).body(java.util.Map.of("signedIn",true));
     }
-    @PostMapping("/auth/register")
-    public Object register(@RequestBody JsonNode body) {
-        if (!collaboration.enabled) throw new ApiFailure(409,"localMode","当前使用本机工作区。");
-        collaboration.register(body);
-        return login(body);
-    }
     @PostMapping("/auth/logout") public Object logout(HttpServletRequest request) { collaboration.logout(request);return ResponseEntity.ok().header("Set-Cookie",cookie("",0)).body(java.util.Map.of("signedOut",true)); }
     private String cookie(String value,long seconds) { return ResponseCookie.from("semanote_session",value).httpOnly(true).secure(secure).sameSite("Strict").path("/").maxAge(seconds).build().toString(); }
     @GetMapping("/team") public Object team(){return collaboration.team();}
