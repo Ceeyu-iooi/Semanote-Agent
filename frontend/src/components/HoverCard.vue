@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref, onUnmounted, useId } from "vue";
-defineProps({label:String});
+const props=defineProps({label:String,center:Boolean});
+defineExpose({show,close});
 const trigger = ref(), panel = ref(), open = ref(false), id = useId();
 const pinned = ref(false);
 let timer;
@@ -18,8 +19,9 @@ function place() {
   const below = innerHeight-r.bottom-20;
   const above = below < 260 && r.top > below;
   el.style.maxHeight = Math.min(480,above ? r.top-20 : below)+"px";
-  el.style.left = Math.max(8,Math.min(innerWidth-el.offsetWidth-8,r.right-el.offsetWidth))+"px";
-  el.style.top = (above ? r.top-el.offsetHeight-8 : r.bottom+8)+"px";
+  el.style.left = Math.max(8,Math.min(innerWidth-el.offsetWidth-8,props.center ? r.left+(r.width-el.offsetWidth)/2 : r.right-el.offsetWidth))+"px";
+  el.style.setProperty("--tip",r.left+r.width/2-parseFloat(el.style.left)+"px");
+  el.style.top = (above ? r.top-el.offsetHeight-8 : r.bottom+14)+"px";
 }
 function preview(event) {
   if (event.pointerType !== "mouse") return;
@@ -57,7 +59,7 @@ onUnmounted(() => {
 <template>
   <button ref="trigger" :aria-label="label" class="utility-button" :aria-expanded="open" :aria-controls="id"
     @pointerenter="preview" @pointerleave="leave" @click="pinned ? close() : show(true)"><slot name="trigger">{{label}}</slot></button>
-  <div :id="id" ref="panel" popover="manual" class="history-flyout" @pointerenter="cancel" @pointerleave="leave" @focusin="pinned=true">
+  <div :id="id" ref="panel" popover="manual" class="history-flyout" :class="{speech:center}" @pointerenter="cancel" @pointerleave="leave" @focusin="pinned=true">
     <slot v-if="open" :close="close"/>
   </div>
 </template>

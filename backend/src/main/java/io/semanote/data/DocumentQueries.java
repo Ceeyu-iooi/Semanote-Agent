@@ -51,7 +51,10 @@ public final class DocumentQueries {
     private static final String FULL_COLUMNS = LIST_COLUMNS + ",r.textBody";
 
     /** Filter values of one list request; {@code pattern} is the escaped LIKE pattern. */
-    public record Filters(Boolean archived, String source, String query, String pattern, boolean pending) {
+    public record Filters(Boolean archived, String source, String query, String pattern, boolean pending, boolean annotated) {
+        public Filters(Boolean archived,String source,String query,String pattern,boolean pending) {
+            this(archived,source,query,pattern,pending,false);
+        }
         public Filters(Boolean archived, String source, String query, String pattern) {
             this(archived, source, query, pattern, false);
         }
@@ -62,7 +65,12 @@ public final class DocumentQueries {
     /** WHERE clause shared by the count and page statements; parameters are appended in order. */
     private static String where(Filters filters, String scope) {
         StringBuilder sql = new StringBuilder(" WHERE ").append(scope);
-        if (filters.pending()) sql.append(" AND d.currentSnapshotId IS NULL");
+        if (filters.pending() || filters.annotated()) {
+            sql.append(filters.pending() ? " AND NOT (" : " AND (");
+            sql.append("d.currentSnapshotId IS NOT NULL OR EXISTS (SELECT 1 FROM annotationJob j "
+                    + "WHERE j.documentId=d.id AND j.revisionId=d.currentRevisionId "
+                    + "AND j.state IN ('success','partialFailure')))");
+        }
         if (filters.archived() != null) sql.append(" AND d.archived=?");
         if (!"all".equals(filters.source())) {
             // sourceJson->>'$.kind' is 'corpus', 'import' or 'manual'.

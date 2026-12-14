@@ -30,7 +30,7 @@ onUnmounted(() => timers.forEach(timer => clearTimeout(timer)));
 </script>
 <template>
   <TransitionGroup tag="aside" name="toast" class="toast-stack" aria-live="polite">
-    <div v-for="item in items" :key="item.id" @pointerenter="pause(item.id)"
+    <div v-for="item in items" :key="item.id" :class="/失败|未提交|中断/.test(item.text)?'warn':/完成|已|成功/.test(item.text)?'ok':'info'" @pointerenter="pause(item.id)"
       @pointerleave="schedule(item.id)" @focusin="pause(item.id)" @focusout="schedule(item.id)">
       <AppIcon name="bell" :size="18"/><span>{{ item.text }}</span>
       <button class="icon-button" aria-label="关闭通知" @click="dismiss(item.id)"><AppIcon name="close" :size="16"/></button>

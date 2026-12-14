@@ -40,7 +40,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.8.1";
+export const adapterVersion = "2.9.0";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -688,7 +688,7 @@ export async function annotate(
       let paths = cachePaths;
       if (useCache && results.length) {
         const key = hash(JSON.stringify(["mention-context-v1", posKey ?? cacheIdentity(variants[0], chunk.text),
-          localNlp.engine, context.hints]));
+          localNlp?.engine ?? "rules", context.hints]));
         paths = [resolve(runtimeRoot, "annotation-cache", key + ".json"), ...cachePaths];
       }
       const release = useCache ? await lockCache(paths[0], (config.timeoutSeconds + 30) * 1000) : null;
@@ -725,9 +725,24 @@ export async function annotate(
     const stored = useCache ? { ...await readEntry(cachePath) } : {};
     // Isolate indexed layers within the same locked entry. A later request
     // for POS or segmentation can still reuse their independent cached rows.
-    const mentionKey = hints.length ? hash(JSON.stringify([localNlp.engine, hints])) : undefined;
+    const mentionKey = hints.length ? hash(JSON.stringify([localNlp?.engine ?? "rules", hints])) : undefined;
     if (remoteTasks.some(usesMentions) && stored.mentionKey !== mentionKey) {
-      for (const task of taskTypes.filter(usesMentions)) delete stored[task];
+      // Retain two earlier dictionaries when optional local models alternate.
+      // Never share indexed rows between contexts or bypass layer validation.
+      const history = Array.isArray(stored.mentionHistory) ? stored.mentionHistory : [];
+      const restored = history.find(row => row && row.mentionKey === mentionKey);
+      const previous = { mentionKey: stored.mentionKey, nerPinned: stored.nerPinned };
+      delete stored.nerPinned;
+      for (const task of taskTypes.filter(usesMentions)) {
+        if (Array.isArray(stored[task])) previous[task] = stored[task];
+        delete stored[task];
+        if (Array.isArray(restored?.[task])) stored[task] = restored[task];
+      }
+      if (restored?.nerPinned === 1) stored.nerPinned = 1;
+      stored.mentionHistory = [previous, ...history].filter(row => row && row.mentionKey !== mentionKey &&
+        taskTypes.some(task => usesMentions(task) && Array.isArray(row[task]))).slice(0,2);
+      candidates.set(cachePath,stored);
+      if (restored) promote = true;
       stored.mentionKey = mentionKey;
     }
     // Old normalized rows lose the distinction between literal offsets and

@@ -34,7 +34,7 @@ GitHub Actions 工作流在 `develop` 更新时触发，并串行执行部署：
 
 `deploy/nginx.conf.example` 只是样例，线上反代由 1Panel 管理，站点配置为 `/opt/1panel/www/conf.d/semanote.conf`，不随代码发布。为允许开发者中心同源内嵌，本轮把该文件的 `X-Frame-Options` 从 `DENY` 改为 `SAMEORIGIN`（改前备份 `semanote.conf.bak-20261210`），`docker exec <openresty 容器> nginx -t` 通过后 `nginx -s reload`。修改该文件需要管理员通道，不在 Actions 权限范围内。
 
-首次部署及后续运维凭据保存在本地受忽略资料中，不放入本文件。管理员使用页面「协作任务」创建其他成员。当前没有自助注册、邮件找回密码或组织隔离。
+首次部署及后续运维凭据保存在本地受忽略资料中，不放入本文件。服务器开放自助注册，注册者直接加入共享团队并可读写全部文本及调用模型。公网实例只能放可公开数据。没有邮件找回密码或组织隔离。
 
 ## 测试和恢复
 

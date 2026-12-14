@@ -92,7 +92,7 @@ export function groundOrdered(raw, text) {
 }
 // Bare 未 can be part of ordinary words such as 未来. Limit shorthand
 // status markers to a closed set of literal workflow actions.
-const workflowStatusActions = /^(?:付款|支付|扣款|转账|汇款|退款|开具|验收|签约|交付|发货|提交|审批)$/u;
+const workflowStatusActions = /^(?:还款|偿还|归还|清偿|履行|付款|支付|扣款|转账|汇款|退款|开具|验收|签约|交付|发货|提交|审批)$/u;
 const incompleteWorkflow = /(?:(?:仍|尚|还|并|暂)?未(?:能)?(?:完成)?|(?:尚|还|并)?没有完成)$/u;
 
 /** Reject only a literal, unambiguous affirmative event contradicted by its own evidence.

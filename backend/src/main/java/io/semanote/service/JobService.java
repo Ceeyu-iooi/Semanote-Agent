@@ -48,7 +48,14 @@ public class JobService {
     public boolean busy() { return scheduled.get() > 0; }
 
     public List<Map<String, Object>> list() {
-        return repository.jdbc().queryForList("SELECT j.id,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY j.createdAt DESC,j.id");
+        var rows = repository.jdbc().queryForList("SELECT j.id,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY j.createdAt DESC,j.id");
+        for (var row : rows) {
+            var checkpoint = progress.get(row.get("id"));
+            if (checkpoint != null && checkpoint.has("totalChunks"))
+                row.put("progress", Map.of("totalChunks", checkpoint.path("totalChunks").asInt(),
+                        "completedChunks", checkpoint.path("completedChunks").asInt()));
+        }
+        return rows;
     }
 
     public Map<String, Object> job(String jobId) {

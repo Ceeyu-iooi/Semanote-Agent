@@ -1,7 +1,8 @@
 <script setup>
 // Papilot LibraryPanel row, work header and two-pane composition ported to Vue.
 import { computed, ref, watch } from "vue";
-import { request } from "../api.js";
+import { sessionUser } from "../session.js";
+import { request, send } from "../api.js";
 import SnapshotCover from "./SnapshotCover.vue";
 import AppIcon from "./AppIcon.vue";
 import LibrarySummary from "./LibrarySummary.vue";
@@ -9,7 +10,7 @@ import DocumentHistory from "./DocumentHistory.vue";
 import { documentStatus } from "../annotationPresentation.js";
 const props = defineProps({ jobs: { type: Array, default: () => [] }, documents: Array, pendingCount: Number, busy: Boolean, archivedBatch: Number, removedRow: Object });
 const emit = defineEmits([
-  "select", "open",
+  "select", "open", "purged", "notice",
   "create",
   "import",
   "archive",
@@ -34,8 +35,14 @@ const selected = computed(() => shown.value.find(row => row.id === selectedId.va
 const checked = computed(() => shown.value.filter(row => selection.value.has(row.id)).length);
 const scope = computed(() => new URLSearchParams({
   query: query.value.trim(), archived: String(filter.value === "archived"),
-  pending: String(filter.value === "todo"),
+  pending: String(filter.value === "todo"), annotated:String(filter.value==="done"),
 }).toString());
+watch(()=>props.jobs.filter(job=>["success","partialFailure"].includes(job.state)).map(job=>job.id).join(","),()=>{
+  if(["todo","done"].includes(filter.value)) {
+    selection.value.clear();
+    reload.value++;
+  }
+});
 watch(scope, () => {
   page.value = 1;
   selection.value.clear();
@@ -101,6 +108,43 @@ function remove(row) {
 }
 const date = (value) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+
+const compact=ref(false), batch=ref(false), operation=ref(), waiting=ref(false);
+const members=ref([]), recipient=ref(""), reviewer=ref(""), targets=ref([]), problem=ref(""), deleting=ref(false);
+const admin=computed(()=>sessionUser.value?.authEnabled && sessionUser.value.role==="admin");
+async function prepare(rows, purge=false) {
+  targets.value=rows;
+  deleting.value=purge;
+  problem.value=recipient.value="";
+  reviewer.value=sessionUser.value.id;
+  members.value=[];
+  operation.value.showModal();
+  if (purge) return;
+  if(rows.length>100) { problem.value="每批最多分配 100 份文本，请减少选择。"; return; }
+  waiting.value=true;
+  try { members.value=await request("/team"); }
+  catch(error) { problem.value=error.message; }
+  finally { waiting.value=false; }
+}
+async function commit() {
+  if (waiting.value) return;
+  waiting.value=true;
+  const row=targets.value[0];
+  try {
+    if(deleting.value) {
+      await send("/documents/"+row.id+"/purge",{rowVersion:row.rowVersion});
+      selectedId.value=null;
+      reload.value++;
+      emit("purged",row.id);
+    } else {
+      await send("/assignments/batch",{documentIds:targets.value.map(item=>item.id),assigneeId:recipient.value,reviewerId:reviewer.value});
+      selection.value.clear();
+    }
+    emit("notice",deleting.value?"文本已彻底删除":"已分配 "+targets.value.length+" 份文本");
+    operation.value.close();
+  } catch(error) { problem.value=error.message; }
+  finally { waiting.value=false; }
+}
 </script>
 <template>
   <div class="library-panel" :data-detail="selected ? 'true' : undefined">
@@ -139,10 +183,10 @@ const date = (value) =>
             placeholder="搜索文本及标题"
             aria-label="搜索文本及标题"
         /></label>
-        <div class="library-filter" aria-label="文本筛选">
+        <div class="list-controls"><div v-slide class="switcher" aria-label="文本筛选">
           <button
             v-for="[id, label] in [
-              ['todo', '未保存'],
+              ['done','已标注'], ['todo', '待标注'],
               ['all', '全部'],
               ['archived', '回收站'],
             ]"
@@ -154,11 +198,16 @@ const date = (value) =>
             {{ label }}
           </button>
         </div>
+        <div v-slide class="switcher">
+          <button v-for="mode in [false,true]" :aria-label="mode?'简略列表':'详细列表'" :aria-pressed="compact===mode" @click="compact=mode"><AppIcon :name="mode?'rows':'panel'" :size="16"/></button>
+        </div>
+        <button v-if="filter!=='archived'" class="icon-button" aria-label="批量操作" :aria-pressed="batch" @click="batch=!batch;selection.clear()"><AppIcon name="batch"/></button>
+        </div>
         <div v-if="failure" class="feedback error-feedback" role="alert">
           {{ failure }} <button class="text-action" @click="reload++">重试</button>
         </div>
         <Skeleton v-else-if="fetching"/>
-        <fieldset v-else-if="filter !== 'archived' && shown.length" class="batch-tools"
+        <fieldset v-else-if="filter !== 'archived' && shown.length && (batch||selection.size)" class="batch-tools"
           :disabled="busy || selecting">
           <label><input type="checkbox" :checked="checked === shown.length"
             :indeterminate="checked > 0 && checked < shown.length"
@@ -169,12 +218,12 @@ const date = (value) =>
           <template v-if="selection.size">
             <strong>已选 {{ selection.size }}</strong>
             <button @click="emit('batch', Array.from(selection.values()))">批量标注</button>
+            <button v-if="admin" @click="prepare([...selection.values()])">批量分配</button>
             <button class="danger-text" @click="emit('bulk-archive', Array.from(selection.values()))">批量删除</button>
-            <button @click="selection.clear()">取消</button>
-          </template>
+            </template><button @click="selection.clear();batch=false">取消</button>
         </fieldset>
         <div class="library-list-scroll" :aria-busy="fetching">
-          <ul v-if="!fetching && !failure" class="library-list">
+          <ul v-if="!fetching && !failure" class="library-list" :class="{concise:compact}" :key="String(compact)">
             <li
               v-for="item in shown"
               :key="item.id"
@@ -192,21 +241,20 @@ const date = (value) =>
                 :aria-current="selectedId === item.id ? 'true' : undefined"
                 @click="pick(item)"
               >
-                <span class="library-row-status"
-                  ><AppIcon name="file" :size="18" /></span
-                ><span class="library-row-text"
+                <span class="sheet-icon"/><span class="library-row-text"
                   ><span class="library-byline">{{ item.title }}</span
                   ><span class="library-row-title">{{
                     item.preview || "打开文本查看正文"
                   }}</span
                   ><span class="library-row-meta"
                     ><span>{{ date(item.updatedAt) }}</span
-                    ><span class="library-state">{{
+                    ><span class="library-state" :data-state="documentStatus(item,jobs)">{{
                       documentStatus(item, jobs)
                     }}</span></span
                   ></span
                 >
               </button>
+              <button v-if="admin&&!item.archived" class="button secondary dispatch" @click="prepare([item])">分配</button>
             </li>
           </ul>
           <p v-if="!fetching && !failure && !shown.length" class="library-empty">
@@ -268,7 +316,7 @@ const date = (value) =>
                     "
                   >
                     {{ selected.archived ? "恢复文本" : "删除文本" }}
-                  </button>
+                  </button><button v-if="selected.archived" class="button secondary danger-text" @click="prepare([selected],true)">彻底删除</button>
                 </div>
               </div>
             </div>
@@ -332,4 +380,16 @@ const date = (value) =>
       </section>
     </div>
   </div>
+  <dialog ref="operation" class="flow-operation" @cancel="waiting && $event.preventDefault()">
+      <h2>{{deleting?'彻底删除文本？':'分配文本 · '+targets.length+' 份'}}</h2>
+      <p v-if="deleting">将删除《{{targets[0]?.title}}》及其修订、任务和标注快照。无法恢复。</p>
+      <template v-else>
+        <label>标注成员<select v-model="recipient" class="form-select"><option value="">请选择成员</option><option v-for="m in members" :value="m.id">{{m.username}}</option></select></label>
+        <label>验收成员<select v-model="reviewer" class="form-select"><option v-for="m in members" :disabled="m.id===recipient" :value="m.id">{{m.username}}</option></select></label>
+        <p v-if="recipient===reviewer">请由另一位成员验收。</p>
+      </template>
+      <p role="alert" class="text-danger">{{problem}}</p>
+      <footer><button class="button secondary" :disabled="waiting" @click="operation.close()">取消</button>
+      <button class="btn btn-primary" :disabled="waiting||(!deleting&&(!recipient||recipient===reviewer))" @click="commit">{{deleting?'确认彻底删除':'确认分配'}}</button></footer>
+    </dialog>
 </template>

@@ -5,11 +5,9 @@ import ModelLogs from "./ModelLogs.vue";
 import ArchitectureExplorer from "./ArchitectureExplorer.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 import logo from "../assets/semanote.svg";
-import { useNavIndicator } from "../useNavIndicator.js";
 const selected = ref(
   new URLSearchParams(location.search).get("view") || "design",
 );
-const { nav, indicator, update } = useNavIndicator(selected);
 const designFrame = ref(null);
 function syncFrameMotion() {
   const root = designFrame.value?.contentDocument?.documentElement;
@@ -99,8 +97,7 @@ function choose(id) {
         ><span>Semanote<small>DEVELOPER STUDIO</small></span></a
       >
 
-      <nav ref="nav" class="developer-navigation nav nav-pills sliding-navigation" aria-label="开发者导航" @scroll="update">
-        <span class="nav-indicator" :style="indicator" aria-hidden="true"></span>
+      <nav v-slide class="developer-navigation nav nav-pills sliding-navigation" aria-label="开发者导航">
         <button
           v-for="entry in navigationEntries"
           :key="entry.id"

@@ -62,9 +62,10 @@ public class WorkspaceController {
                             @RequestParam(required = false) String source,
                             @RequestParam(required = false) String fields,
                             @RequestParam(defaultValue = "false") boolean pending,
+                            @RequestParam(defaultValue = "false") boolean annotated,
                             @RequestParam(defaultValue = "false") boolean selection) {
-        if (!pending && !selection && !io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
-        return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields), pending, selection);
+        if (!annotated && !pending && !selection && !io.semanote.service.DocumentQuery.isPaged(page, size, query, archived, source, fields)) return workspace.documents();
+        return workspace.documents(io.semanote.service.DocumentQuery.parse(page, size, query, archived, source, fields), pending, selection, annotated);
     }
     @GetMapping("/documents/pinned")
     public Object pinned(@RequestParam List<String> ids) {
@@ -81,6 +82,11 @@ public class WorkspaceController {
     @PostMapping("/documents") public ResponseEntity<?> create(@RequestBody JsonNode body) { collaboration.current(); return ResponseEntity.status(201).body(workspace.create(body)); }
     @GetMapping("/documents/{id}") public Object document(@PathVariable String id) { return workspace.document(id); }
     @PutMapping("/documents/{id}") public Object update(@PathVariable String id, @RequestBody JsonNode body) { collaboration.current(); return workspace.update(id, body); }
+    @PostMapping("/documents/{id}/purge")
+    public Object purge(@PathVariable String id, @RequestBody JsonNode body) {
+        collaboration.current();
+        return workspace.purge(id, body);
+    }
     @PostMapping("/documents/{id}/archive") public Object archive(@PathVariable String id, @RequestBody JsonNode body) { collaboration.current(); return workspace.archive(id, body); }
     @GetMapping("/documents/{id}/revisions") public Object history(@PathVariable String id) { collaboration.requireRead(id); return workspace.history(id); }
     @PostMapping("/imports")

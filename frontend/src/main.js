@@ -40,6 +40,7 @@ try {
 
 import Skeleton from "./components/Skeleton.vue";
 import "./styles/insights.css";
+import "./styles/flow.css";
 // Measure the selected control after layout, including font or viewport changes.
 const slide={
   mounted(el){

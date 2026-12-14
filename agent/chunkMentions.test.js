@@ -89,3 +89,13 @@ test("只按实际提供的候选分组，40 项上限以外的差异不增加�
   assert.equal(calls[0].mentions.length, 40);
   assert.deepEqual(result.layers.ner.result.items.map(i => i.spans[0].start), [0, width]);
 });
+
+test("alternating dictionaries reuse only matching validated rows", async () => {
+  const cfg=config(), calls=[], req=input(["ner"],block);
+  for (const rows of [[[1,3,"PERSON"]],[[4,6,"PERSON"]],[[1,3,"PERSON"]]]) {
+    const result=await annotate(req,cfg,{localNlp:local(rows),providerCall:provider(calls)});
+    validateResponse(req,result);
+    assert.equal(result.layers.ner.result.items[0].spans[0].start,rows[0][0]);
+  }
+  assert.equal(calls.length,2);
+});

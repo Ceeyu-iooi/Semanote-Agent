@@ -1,6 +1,9 @@
 <script setup>
 defineProps({ name: String, size: { type: Number, default: 20 } });
 const paths = {
+  rows:'M4 6h16M4 12h16M4 18h16',
+  batch:'M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9',
+  logout:'M10 4H4v16h6M10 12h12M17 7l5 5-5 5',
   more: 'M5 12h.01 M12 12h.01 M19 12h.01',
   pin: 'M9 3h6 M10 3v6l-4 4v2h12v-2l-4-4V3 M12 15v7',
   trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',

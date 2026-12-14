@@ -1,4 +1,5 @@
 <script setup>
+import ToastStack from "./ToastStack.vue";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
@@ -139,7 +140,7 @@ onUnmounted(() => { clearTimeout(searchTimer); searchSeq++; });
       </div>
     </header>
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
-    <p v-if="notice" role="status" class="feedback">{{ notice }}</p>
+    <ToastStack :notice="notice" @received="notice=''"/>
     <div v-if="manage && admin && sessionUser.authEnabled" class="task-actions">
       <button class="btn btn-primary" :disabled="busy" :aria-expanded="management === 'assign'" @click="toggleAllocation">分配文本</button>
       <button class="btn btn-outline-secondary" :disabled="busy" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>

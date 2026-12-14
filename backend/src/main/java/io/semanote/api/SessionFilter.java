@@ -64,7 +64,7 @@ public class SessionFilter extends OncePerRequestFilter {
         response.setHeader("Cache-Control","no-store");
         if(path.equals("/api/v1/health")){chain.doFilter(request,response);return;}
         if(path.equals("/api/v1/shutdown") && hasValidManagedToken(request)){chain.doFilter(request,response);return;}
-        if(path.equals("/api/v1/auth/login")){
+        if(path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register")){
             if(!allowLogin(request)){reject(response,429,"登录尝试较多，请稍后重试。");return;}
             chain.doFilter(request,response);return;
         }

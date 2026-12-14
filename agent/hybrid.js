@@ -1,4 +1,5 @@
-import { organizationHints } from "./entityEvidence.js";
+import { moneyEvidence } from "./moneyEvidence.js";
+import { maskedPeople, organizationHints } from "./entityEvidence.js";
 import { entityLabels, positions, requireValue } from "./contract.js";
 import { validClockRanges } from "./uieHints.js";
 
@@ -9,8 +10,11 @@ export const usesMentions = task => ["ner", "relations", "events"].includes(task
 export function buildMentions(chunk, sentences, local) {
   const hasHanlp = local?.engine === "hanlp-portable-1.8.6" && Array.isArray(local.rows);
   const uieRows = Array.isArray(local?.uie?.rows) ? local.uie.rows : [];
-  if (!hasHanlp && !uieRows.length) return [];
+  const people=maskedPeople(chunk.text);
+  const amounts = hasHanlp ? [] : moneyEvidence(chunk.text);
+  if (!hasHanlp && !uieRows.length && !people.length && !amounts.length) return [];
   const chars = Array.from(chunk.text), base = chunk.starts[0], hints = hasHanlp ? organizationHints(chunk.text) : [];
+  hints.push(...people, ...amounts.map(({start,end})=>({start,end,label:"MONEY"})));
   for (const row of hasHanlp ? local.rows : []) {
     if (!Array.isArray(row)) continue;
     const [from, to, label] = row;

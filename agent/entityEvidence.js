@@ -4,7 +4,7 @@ import { convertItems, positions, toRaw } from "./contract.js";
 
 // Try fixed compound endings before their shorter prefixes. A general
 // longest-match rule would swallow intervening verbs and common nouns.
-const institutionEndings = "大学出版社|学院出版社|大学附属医院|学院附属医院|有限公司分公司|公司分公司|书店|出版社|有限公司|公司|集团|银行|研究院|研究所|大学|学院|医院|图书馆|博物馆|基金会";
+const institutionEndings = "律师事务所|人民法院|人民检察院|大学出版社|学院出版社|大学附属医院|学院附属医院|有限公司分公司|公司分公司|书店|出版社|有限公司|公司|集团|银行|研究院|研究所|大学|学院|医院|图书馆|博物馆|基金会";
 const institution = new RegExp(`(?:${institutionEndings})$`, "u");
 // Inspect the preceding boundary without consuming it. A zero-width match
 // at ^ must not hide a leading preposition or verb before the actual name.
@@ -38,8 +38,24 @@ export function organizationHints(text) {
 // already grounded event role, never substrings of the surrounding sentence.
 const weeklySchedule = /^每(?:周|星期)[一二三四五六日天](?:[、和及](?:周|星期)?[一二三四五六日天]){0,6}(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上|夜间)?$/u;
 
-// Reconcile after shifting all chunks to document coordinates. Cache entries
-// remain independent, and a retry never edits a previously successful layer.
+export function maskedPeople(text) {
+  // Infer a numbered alias only when introduced in a person role. Match whole
+  // numbers, so e.g. person 2 is never duplicated inside person 21.
+  const introductions=/(?:原告|被告|上诉人|申请人|被申请人|诉讼代理人|委托代理人)[：: ]*([\p{Script=Han}]某{1,2}[0-9]{1,4})(?=[，,、。；;：（(\s]|$)/gu;
+  const known=new Set(Array.from(text.matchAll(introductions),m=>m[1]));
+  const rows=[];
+  if (!known.size) return rows;
+  let previous=0, start=0;
+  for (const match of text.matchAll(/[\p{Script=Han}]某{1,2}[0-9]{1,4}(?![0-9])/gu)) {
+    if (!known.has(match[0])) continue;
+    start+=Array.from(text.slice(previous,match.index)).length;
+    previous=match.index;
+    rows.push({start,end:start+Array.from(match[0]).length,word:match[0],label:"PERSON"});
+  }
+  return rows;
+}
+
+// Reconcile after assembling all chunks in document coordinates.
 export function reconcileEntities(text, items, relations, events) {
   items=reconcileMoney(text,items);
   const roles = new Set();
@@ -47,6 +63,7 @@ export function reconcileEntities(text, items, relations, events) {
   const evidencedOrganizations = new Set();
   const key = (start, word) => start + ":" + word;
   const add = (start, word, label) => proposals.set(key(start, word), { start, word, label });
+  for (const {start,word} of maskedPeople(text)) add(start,word,"PERSON");
   for (const { start, word } of timeEvidence(text)) add(start, word, "TIME");
   for (const role of [
     ...relations.flatMap(r => [r.subject, r.object]),
