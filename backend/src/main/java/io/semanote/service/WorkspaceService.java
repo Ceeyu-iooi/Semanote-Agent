@@ -92,8 +92,11 @@ public class WorkspaceService {
     }
 
     public Object documents(DocumentQuery query, boolean pending, boolean selection) {
+        return documents(query,pending,selection,false);
+    }
+    public Object documents(DocumentQuery query, boolean pending, boolean selection, boolean annotated) {
         DocumentQueries.Filters filters = new DocumentQueries.Filters(query.archived(), query.source(),
-                query.query(), DocumentQuery.likePattern(query.query()), pending);
+                query.query(), DocumentQuery.likePattern(query.query()), pending, annotated);
         if (selection) return repository.jdbc().queryForList(DocumentQueries.selectionSql(filters, scope()),
                 DocumentQueries.countParameters(filters));
         if (query.wantsFull()) return listRows(filters, true);
@@ -236,6 +239,25 @@ public class WorkspaceService {
         });
         invalidateCaches();
         return Map.of("count", entries.size());
+    }
+
+    /** Purge archived versions only. Preserve review history and active jobs. */
+    public Object purge(String id, JsonNode body) {
+        long version = expectedVersion(body);
+        transaction.executeWithoutResult(status -> {
+            var db = repository.jdbc();
+            if (db.queryForList("SELECT id FROM textDocument WHERE id=? AND archived=TRUE AND rowVersion=? FOR UPDATE",id,version).isEmpty()) conflict();
+            if (!db.queryForList("SELECT id FROM annotationAssignment WHERE documentId=? FOR UPDATE",id).isEmpty()
+                    || !db.queryForList("SELECT id FROM annotationJob WHERE documentId=? AND state IN ('queued','running') FOR UPDATE",id).isEmpty())
+                throw new ApiFailure(409,"linkedDocument","文本关联协作记录或未结束的任务，暂不能彻底删除。");
+            db.update("DELETE FROM versionAuthor WHERE versionId IN (SELECT id FROM textRevision WHERE documentId=? UNION ALL SELECT id FROM annotationSnapshot WHERE documentId=?)",id,id);
+            db.update("UPDATE annotationSnapshot SET baseSnapshotId=NULL WHERE documentId=?",id);
+            for (String table : java.util.List.of("snapshotKeywordCount","snapshotLabelCount","snapshotMetrics","annotationSnapshot","annotationJob","textRevision"))
+                db.update("DELETE FROM " + table + " WHERE documentId=?",id);
+            db.update("DELETE FROM textDocument WHERE id=?",id);
+        });
+        invalidateCaches();
+        return Map.of("deleted",true);
     }
 
     public Map<String, Object> archive(String documentId, JsonNode body) {

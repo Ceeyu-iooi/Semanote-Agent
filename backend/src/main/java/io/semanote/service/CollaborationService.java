@@ -97,7 +97,17 @@ public class CollaborationService {
     }
     public List<Map<String,Object>> users() { requireAdmin(); return repository.jdbc().queryForList("SELECT id,username,role,active,createdAt,avatar FROM workspaceUser LEFT JOIN workspaceAvatar ON userId=id WHERE active=TRUE ORDER BY username"); }
     public Object createUser(JsonNode body) {
-        requireAdmin(); String username=body.path("username").asText(""); String password=body.path("password").asText(""); String role=body.path("role").asText("");
+        requireAdmin();
+        return insertAccount(body, body.path("role").asText(""));
+    }
+    public void register(JsonNode body) {
+        if (!body.path("password").isTextual() || body.path("password").asText().isBlank()
+                || !body.path("password").equals(body.path("confirmation")))
+            throw new ApiFailure(400,"confirmation","两次输入的密码需一致。");
+        insertAccount(body, "member");
+    }
+    private Object insertAccount(JsonNode body, String role) {
+        String username=body.path("username").asText(""), password=body.path("password").asText("");
         if(!username.matches("[A-Za-z0-9_.-]{3,64}") || !Set.of("admin","member").contains(role)) throw new ApiFailure(400,"invalidUser","账号需为 3–64 位英文、数字或 ._-，请选择有效角色。");
         validatePassword(password); String id=WorkspaceService.identity();
         try { repository.jdbc().update("INSERT INTO workspaceUser(id,username,passwordHash,role,createdAt) VALUES (?,?,?,?,?)",id,username,passwordHash(password),role,WorkspaceService.now()); }

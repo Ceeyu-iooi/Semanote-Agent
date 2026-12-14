@@ -11,7 +11,7 @@ import { documentStatus } from "../annotationPresentation.js";
 import { avatars } from "../avatars.js";
 import logo from "../assets/semanote.svg";
 const props = defineProps({
-  providers: Array,
+  providers: Array, submission:Object, recentImports:Array,
   jobs: { type: Array, default: () => [] },
   page: String, currentJob:Object, progress:Object, importing:Boolean,
   activeCount: Number,
@@ -255,7 +255,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       </p>
     </div>
     <footer class="sidebar-footer">
-      <button class="brand" @click="settings">
+      <button class="brand" popovertarget="member-actions">
         <img class="member-avatar" :src="avatars[sessionUser?.avatar ?? 0]" alt=""/><span><small>{{
             sessionUser?.displayName || sessionUser?.username || "本机用户"
           }}</small></span
@@ -263,6 +263,11 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       ><button class="icon-button" aria-label="设置" @click="settings">
         <AppIcon name="settings" :size="20" />
       </button>
+      <div popover="auto" id="member-actions" ref="memberMenu">
+        <button @click="$refs.memberMenu.hidePopover();settings()"><AppIcon name="settings"/>设置</button>
+        <a href="/developer"><AppIcon name="code"/>开发者中心</a>
+        <button @click="$refs.memberMenu.hidePopover();emit('exit')"><AppIcon name="logout"/>{{sessionUser?.authEnabled?'退出登录':'退出工作区'}}</button>
+      </div>
     </footer>
   </aside>
   <header class="workspace-navigation">
@@ -279,7 +284,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
         <AppIcon :name="icon" :size="16"/>{{ label }}
       </button>
     </nav>
-    <ActivityOrb :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
+    <ActivityOrb :submission="submission" :recent-imports="recentImports" :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
     <ModelPicker v-model="provider" :providers="providers" @configure="emit('configure')"/>
   </header>
 </template>

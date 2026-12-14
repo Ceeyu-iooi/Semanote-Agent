@@ -92,3 +92,9 @@ POST /documents/archive-selection 接受 1 至 50000 个 {id,rowVersion} 的数�
 GET /auth/me 返回 avatar（0 到 7）。POST /auth/avatar 只接受当前用户的头像编号，其他编号返回 400。workspaceAvatar 和 versionAuthor 在启动时增量建表。修订和快照新增时记录会话用户名，旧记录作者留空。
 
 GET /model-logs 支持 dataset（导入批次、manual 或 unknown）及 UTC ISO 时间范围 from（含）和 until（不含）。按筛选后的全部记录聚合 modelTokens 和 setTokens，明细排序后分页。日期选择采用北京时间。
+
+## 共享团队与回收站
+
+- 认证模式下 POST `/api/v1/auth/register` 接收 username、password、confirmation。账号为 3–64 位英文、数字或 ._-，密码为 12–256 个字符。注册复用登录限流和 Cookie，角色固定为 member。
+- 文本列表和全选共用筛选。annotated=true 包含当前快照或当前修订成功、部分成功的任务。pending=true 取其补集。
+- POST `/api/v1/documents/{id}/purge` 携带 rowVersion。仅彻底删除已归档且无协作记录、无进行中任务的文本。事务清除修订、任务、版本作者、快照和统计。外部备份、独立缓存和导入源文件不受影响。

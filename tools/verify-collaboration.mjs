@@ -20,6 +20,18 @@ async function login(username,secret){return (await call(null,"/auth/login",{use
 const admin=await login("admin",password);
 check("anonymous cannot read workspace",(await call(null,"/documents",undefined,"GET",401)).payload.error);
 const secret=randomBytes(18).toString("hex");
+await call(null,"/auth/register",{username:"visitor",password:secret,confirmation:"mismatch"},"POST",400);
+const visitor=(await call(null,"/auth/register",{username:"visitor",password:secret,confirmation:secret,role:"admin"})).cookie;
+check("registration cannot choose admin", (await call(visitor,"/auth/me")).payload.role==="member");
+await call(visitor,"/users",undefined,"GET",403);
+await call(visitor,"/assignments/batch",{documentIds:["x"]},"POST",403);
+const temporary=(await call(visitor,"/documents",{title:"回收站验证",text:"星河小队编写操作手册。"},"POST",201)).payload;
+const purge="/documents/"+temporary.id+"/purge";
+await call(visitor,purge,{rowVersion:temporary.rowVersion},"POST",409);
+const archivedRow=(await call(visitor,"/documents/"+temporary.id+"/archive",{archived:true,rowVersion:temporary.rowVersion})).payload;
+await call(visitor,purge,{rowVersion:temporary.rowVersion},"POST",409);
+check("purge requires trash and current version",(await call(visitor,purge,{rowVersion:archivedRow.rowVersion})).payload.deleted);
+await call(visitor,"/documents/"+temporary.id,undefined,"GET",404);
 const a=(await call(admin,"/users",{username:"annotator_a",password:secret,role:"member"})).payload;
 const b=(await call(admin,"/users",{username:"annotator_b",password:secret,role:"member"})).payload;
 const r=(await call(admin,"/users",{username:"reviewer",password:secret,role:"member"})).payload;
@@ -74,6 +86,9 @@ for(let i=0;i<80;i++){
 }
 check("Java to Node automatic paragraphs succeeds",finished.state==="success");
 await call(userB,`/jobs/${job.id}`,undefined,"GET");
+const annotated=(await call(userA,"/documents?annotated=true&selection=true")).payload;
+const awaiting=(await call(userA,"/documents?pending=true&selection=true")).payload;
+check("unsaved candidates are annotated, not pending",annotated.some(row=>row.id===document.id)&&!awaiting.some(row=>row.id===document.id));
 let current=(await call(userA,`/documents/${document.id}`)).payload;
 current=(await call(userA,`/documents/${document.id}/snapshots`,{rowVersion:current.rowVersion,revisionId:current.currentRevisionId,candidateId:job.id,allowPartial:true})).payload;
 let snapshotId=current.currentSnapshotId;
