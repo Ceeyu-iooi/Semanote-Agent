@@ -4,7 +4,7 @@ import {Readable} from "node:stream";
 // The experimental model runs locally. Never use a provider URL or an input
 // field for this request: the raw source must not be forwarded outside the host.
 export const uieEndpoint = "http://127.0.0.1:8089/v1/hints";
-const maxSource = 480, maxReply = 16384, maxRows = 24;
+const maxSource = 480, maxReply = 16384, maxRows = 96;
 const dateCue = /(?:[0-9一二三四五六七八九十两零〇]+[年月日时点分]|周[一二三四五六日天]|星期[一二三四五六日天]|[0-2]?[0-9][:：][0-5][0-9]|今天|昨天|明天|次日|清晨|上午|中午|下午|晚上|凌晨)/u;
 const dateWords = /(?:每周|星期|工作日|周末|上午|中午|下午|晚上|凌晨|清晨|第二天|次日|今天|昨天|明天|今早|今夜|之间|期间|以内|之后|之前|截至|从|约|近|起|止|周|[年月日号时点分秒刻半整一二三四五六七八九十百零〇两天])/gu;
 const dateRemainder = /^[0-9 :：、,，.．·\/－—~～至-]*$/u;
@@ -27,6 +27,19 @@ export function validateUieHints(text, payload) {
   for (const item of payload.rows) {
     if (!item || typeof item !== "object") continue;
     const {start,end,label,surface,score} = item;
+    // HanLP returns tags, not calibrated probabilities. Only accept exact source spans.
+    const han = item.engine==="hanlp2" && ["PERSON","LOCATION","ORGANIZATION"].includes(label);
+    const org = item.engine==="uie-base" && label==="ORGANIZATION" &&
+      Number.isFinite(score) && score>=0.65 && score<=1;
+    if (han || org) {
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start<0 || end>source.length ||
+          end-start<2 || end-start>48 || source.slice(start,end).join("")!==surface ||
+          !/^[\p{L}\p{N}·（）()＆&-]+$/u.test(surface) || !/\p{L}/u.test(surface) ||
+          (/某$/u.test(surface) && /[0-9]/u.test(source[end]??""))) continue;
+      const key=JSON.stringify([start,end,label]);
+      if (!seen.has(key)) { seen.add(key); rows.push([start,end,label]); }
+      continue;
+    }
     if (label !== "TIME" && label !== "MONEY") continue;
     const floor = label === "TIME" ? 0.55 : 0.65;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start<0 || end>source.length ||
@@ -65,11 +78,12 @@ function directLoopback(url,{method,headers,body,signal}) {
 }
 
 export async function enrichUieHints(request, localNlp, {
-  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, timeoutMs=4500,
+  enabled=process.env.SEMANOTE_UIE_HINTS==="1", fetcher=directLoopback, dual=process.env.SEMANOTE_DUAL_NLP==="1", timeoutMs=dual?25000:4500,
   previousResponse=null, diagnose=()=>{},
 } = {}) {
-  if (!enabled || !Array.isArray(request?.tasks) || !request.tasks.includes("ner") ||
-      previousResponse?.layers?.ner?.status==="success") return localNlp;
+  const tasks=dual?["ner","events","relations"]:["ner"];
+  if (!enabled || !Array.isArray(request?.tasks) || !tasks.some(task=>
+      request.tasks.includes(task) && previousResponse?.layers?.[task]?.status!=="success")) return localNlp;
   const withState = (state,rows=[]) => ({ ...localNlp, engine:localNlp?.engine??"unavailable", uie:{state,rows} });
   const text=request?.text;
   if (typeof text!=="string" || !text.isWellFormed() || !text.trim() ||

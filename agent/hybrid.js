@@ -68,7 +68,7 @@ export function buildMentions(chunk, sentences, local) {
     if (result.length >= 40) break;
     const start=from-base, end=to-base;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start<0 || end>chars.length ||
-        end<=start || !["TIME","MONEY"].includes(label)) continue;
+        end<=start || !["TIME","MONEY","PERSON","LOCATION","ORGANIZATION"].includes(label)) continue;
     if (seen.has(start+":"+end)) continue;
     const word=chars.slice(start,end).join("");
     const index=ranges.findIndex(r=>r.start<=start && end<=r.end);

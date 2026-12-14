@@ -1,6 +1,12 @@
-# UIE Mini 本地候选实验
+# 双模型生产候选服务
 
-本机默认关闭；服务器通过 Compose 侧车启用，不增加公网监听口。它仅提议显式时间和金额的 Unicode 码点区间；Node 从原文反取、验证边界和类别，随后作为候选交给现有标注模型。它不能把关系、事件或实体图层直接保存为成功。勾选了命名实体的任务会调用这个候选服务，超过 480 码点、超时、不可用或本地服务正忙时都使用常规路径。模型只监听 `127.0.0.1:8089`，不要将它发布到公网。
+使用 [HanLP 2.1.8](https://hanlp.hankcs.com/docs/api/hanlp/pretrained/mtl.html) 的 20220626 ELECTRA Small 多任务模型 ner/msra 提议人名、地名、机构，[PaddleNLP UIE Base v1.1](https://github.com/PaddlePaddle/PaddleNLP/tree/develop/slm/model_zoo/uie) 提议组织机构名、时间、金额。Base 复用 NumPy 推理实现，尚未和原生 Paddle 逐分数校准。构建入口 Dockerfile 使用 dual-requirements.txt 与 fetch-dual.py，校验上游模型摘要，仅服务器构建时下载，不随仓库分发。模型适用范围及许可遵循各自上游，重新分发前另核验。详见[部署](../../docs/server-deployment.md)。
+
+以下仅供旧 Mini 离线回归，生产不走这条路径。
+
+## UIE Mini 本地候选实验
+
+本机默认关闭；旧版通过 Compose 侧车启用，不增加公网监听口。它仅提议显式时间和金额的 Unicode 码点区间；Node 从原文反取、验证边界和类别，随后作为候选交给现有标注模型。它不能把关系、事件或实体图层直接保存为成功。勾选了命名实体的任务会调用这个候选服务，超过 480 码点、超时、不可用或本地服务正忙时都使用常规路径。模型只监听 `127.0.0.1:8089`，不要将它发布到公网。
 
 ## CPU 兼容与回归
 

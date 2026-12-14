@@ -19,9 +19,10 @@ if [[ -f deploy/compose.uie.yaml ]]; then
   free_kib="$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo)"
   docker_dir="$(docker info --format '{{.DockerRootDir}}')"
   disk_kib="$(df -Pk "$docker_dir" | awk 'NR==2 {print $4}')"
+  echo "NLP preflight: available RAM ${free_kib} KiB, Docker space ${disk_kib} KiB"
   if [[ "$(uname -m)" != x86_64 || ! "$free_kib" =~ ^[0-9]+$ || ! "$disk_kib" =~ ^[0-9]+$ ]] ||
-     (( free_kib < 1048576 || disk_kib < min_disk )); then
-    echo 'UIE preflight needs x86-64, 1 GiB available RAM and sufficient Docker disk; current release left unchanged'
+     (( free_kib < 1572864 || disk_kib < min_disk )); then
+    echo 'UIE preflight needs x86-64, 1.5 GiB available RAM and sufficient Docker disk; current release left unchanged'
     exit 5
   fi
   # Only record the capability relevant to exit 132, never raw host details.
@@ -44,7 +45,7 @@ report_uie() {
   docker inspect "$container" --format 'UIE container: status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' || true
   # Emit only startup categories and state, not paths, environment, or arbitrary logs.
   docker logs --tail 50 "$container" 2>&1 | awk '
-    /^UIE Mini loopback worker ready$/ {print; next}
+    /^Local NLP loopback worker ready$/ {print; next}
     /Read-only file system/ {print "UIE startup: read-only filesystem"}
     /Permission denied/ {print "UIE startup: permission denied"}
     /cannot open shared object file/ {print "UIE startup: shared library missing"}
@@ -57,11 +58,11 @@ preflight_uie_runtime() {
   local smoke_worker="" smoke_probe="semanote-uie-probe-${revision:0:12}" result=1
   # There are no app env variables, ingress ports, volumes, or production data.
   # Capture the container ID we own; never remove an unverified name.
-  if ! smoke_worker="$(docker run -d --network none --read-only --init       --cpus 1.25 --memory 1152m --memory-swap 1152m --tmpfs /tmp:rw,size=100m,mode=1777       --cap-drop ALL --security-opt no-new-privileges "semanote-uie:$revision")"; then
+  if ! smoke_worker="$(docker run -d --network none --read-only --init       --cpus 1.25 --memory 1536m --memory-swap 1536m --tmpfs /tmp:rw,size=100m,mode=1777       --cap-drop ALL --security-opt no-new-privileges "semanote-uie:$revision")"; then
     echo 'UIE isolated worker could not start; current release left unchanged'
     return 1
   fi
-  if timeout 165 docker run --rm --name "$smoke_probe" --label "semanote.uie-probe=$revision"       --network "container:$smoke_worker" --read-only --cap-drop ALL --security-opt no-new-privileges       --env SEMANOTE_UIE_HINTS=1 --entrypoint node "semanote:$revision" /app/agent/verifyUieWorker.mjs --wait; then
+  if timeout 165 docker run --rm --name "$smoke_probe" --label "semanote.uie-probe=$revision"       --network "container:$smoke_worker" --read-only --cap-drop ALL --security-opt no-new-privileges       --env SEMANOTE_DUAL_NLP=1 --env SEMANOTE_UIE_HINTS=1 --entrypoint node "semanote:$revision" /app/agent/verifyUieWorker.mjs --wait; then
     result=0
   fi
   report_uie "$smoke_worker"
@@ -118,7 +119,7 @@ if "$uie"; then
   if "${compose[@]}" up -d --no-build --no-deps --force-recreate uie; then
     if timeout 165 "${compose[@]}" exec -T web node /app/agent/verifyUieWorker.mjs --wait &&
        [[ "$(docker inspect semanote-uie-1 --format '{{.State.OOMKilled}} {{.RestartCount}}')" == 'false 0' ]]; then
-      echo "UIE Mini ready on private loopback for $revision"
+      echo "HanLP 2 + UIE Base ready on private loopback for $revision"
       echo "Deployed $revision"
       exit 0
     fi
