@@ -10,7 +10,7 @@ function ud(tag, word) {
   if (/^(?:nr|ns|nt|nz)/u.test(tag)) return "PROPN";
   if (/^(?:an|vn)/u.test(tag)) return "NOUN";
   return ({a:"ADJ",b:"ADJ",c:"CCONJ",d:"ADV",e:"INTJ",h:"X",i:"X",j:"NOUN",
-    m:"NUM",n:"NOUN",p:"ADP",q:"NOUN",r:"PRON",t:"NOUN",u:"PART",v:"VERB",y:"PART",z:"ADJ"})[tag[0]] ?? "X";
+    m:"NUM",n:"NOUN",p:"ADP",q:"NOUN",r:"PRON",s:"NOUN",t:"NOUN",u:"PART",v:"VERB",y:"PART",z:"ADJ"})[tag[0]] ?? "X";
 }
 // Project vocabulary is not a local-model prediction. Keep it source-bound and
 // conservative: “武汉族谱” is not a standalone ethnic group mention.
