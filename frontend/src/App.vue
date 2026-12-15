@@ -28,8 +28,8 @@ import ToastStack from "./components/ToastStack.vue";
 import TextInsights from "./components/TextInsights.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
-import { vAttachedMenu } from "./attachedMenu.js";
-import { saveAction } from "./workbenchActions.js";
+import SaveMenu from "./components/SaveMenu.vue";
+import { alreadySaved, draftSignature, saveAction } from "./workbenchActions.js";
 import DashboardView from "./components/DashboardView.vue";
 import CollaborationView from "./components/CollaborationView.vue";
 import { sessionUser } from "./session.js";
@@ -868,6 +868,9 @@ function importEntityReview() {
     ? "已带入本地候选，模型未确认，请逐条核对后再保存。"
     : "已带入能定位的实体，请核对类别并补齐遗漏后保存。";
 }
+// Compare only at save time, not on every keystroke. An unpublished candidate
+// remains eligible for explicit review even when its items were not altered.
+let savedDraft = null;
 function beginEditing(task = "ner") {
   if (!canAnnotate.value) return;
   if (
@@ -888,7 +891,10 @@ function beginEditing(task = "ner") {
   conflictPending.value = false;
   conflictReviewed.value = true;
   draftBaseSnapshotId.value = current.value.currentSnapshotId;
-  draftLayers.value = rawFromLayers(visibleLayers.value, displayText.value);
+  const draft = rawFromLayers(visibleLayers.value, displayText.value);
+  savedDraft = current.value.snapshot && (!candidate.value || candidate.value.id === current.value.snapshot.jobId)
+    ? draftSignature(draft) : null;
+  draftLayers.value = draft;
   segmentationInput.value = (draftLayers.value.segmentation || [])
     .map((item) => item.itemText)
     .join("\n");
@@ -1108,8 +1114,7 @@ function createPos() {
   );
 }
 async function saveAnnotation(automatic = false) {
-  if (!current.value || primarySave.value.disabled ||
-      primarySave.value.kind !== (automatic ? "candidate" : "manual")) return;
+  if (!current.value || primarySave.value.kind !== (automatic ? "candidate" : "manual")) return;
   if (!automatic && (anchor.value !== null || (selection.value && ["ner","keywords"].includes(activeLayer.value)))) {
     actionError.value = "当前选区尚未添加。请先添加标注或取消选区。";
     return;
@@ -1131,6 +1136,10 @@ async function saveAnnotation(automatic = false) {
   }
   if (!conflictReviewed.value) {
     actionError.value = "请先核对最新原文及各层草稿，再确认保存。";
+    return;
+  }
+  if (!automatic && savedDraft !== null && draftSignature(draftLayers.value) === savedDraft) {
+    notice.value = alreadySaved;
     return;
   }
   const count = automatic ? completedLayers.value : draftLayerCount.value;
@@ -1232,6 +1241,9 @@ async function reloadKeepingDraft() {
     const fresh = await request(`/documents/${id}`);
     if (current.value?.id !== id || session !== editSession) return;
     const changed = fresh.currentRevisionId !== current.value.currentRevisionId;
+    savedDraft = fresh.snapshot
+      ? draftSignature(rawFromLayers(fresh.snapshot.layers, fresh.revision.textBody))
+      : null;
     current.value = fresh;
     actionError.value = "";
     conflictPending.value = false;
@@ -1262,6 +1274,8 @@ async function reloadTextVersion() {
     )
       return;
     editor.rowVersion = fresh.rowVersion;
+    editor.originalTitle = fresh.title;
+    editor.originalText = fresh.revision.textBody;
     editorLatest.value = fresh;
     editorConflict.value = false;
     editorError.value =
@@ -1596,7 +1610,8 @@ function selectAnnotationRange(range) {
     selection.value = range;
 }
 function startSourceEditing() {
-  if (editing.value || saving.value || editorBusy.value || archiveBusy.value) return;
+  if (editing.value || saving.value || editorBusy.value || archiveBusy.value ||
+      current.value?.permissions?.editSource === false || isHistorical.value || current.value?.archived) return;
   editorSession++;
   const document = current.value;
   Object.assign(editor, {
@@ -1694,19 +1709,17 @@ async function locateSaved(target) {
     focusInsight(target);
   }
 }
-function exportUrl(format='json') {
-  const snapshot = historicalSnapshot.value
-    ? historicalSnapshot.value.id
-    : current.value?.currentSnapshotId;
-  return snapshot
-    ? `/api/v1/documents/${current.value.id}/exports/${snapshot}?format=${format}`
-    : "#";
-}
+const exportBase = computed(() => {
+  // Never substitute the current snapshot for a historical text without one.
+  const snapshot = historicalSnapshot.value?.id || (!isHistorical.value && current.value?.currentSnapshotId);
+  return snapshot ? `/api/v1/documents/${current.value.id}/exports/${snapshot}` : "";
+});
 const primarySave = computed(() => saveAction({
   document: current.value,
   historical: isHistorical.value,
   sourceEditing: sourceEditing.value,
-  sourceChanged: sourceEditing.value && sourceDraftChanged(editor),
+  sourceChanged: sourceEditing.value && (editor.title.trim() !== editor.originalTitle || editor.text !== editor.originalText),
+  sourceConflict: editorConflict.value,
   editing: editing.value,
   draftCount: draftLayerCount.value,
   conflictReviewed: conflictReviewed.value && !conflictPending.value,
@@ -1718,14 +1731,21 @@ const candidateLink = computed(() =>
   !candidate.value && !editing.value && !sourceEditing.value &&
   !isHistorical.value && !current.value?.archived && availableJob.value,
 );
-const exportable = computed(() => historicalSnapshot.value?.id ||
-  (!isHistorical.value && current.value?.currentSnapshotId));
-const hasSaveMenu = computed(() => Boolean(exportable.value || candidateLink.value ||
-  editing.value || sourceEditing.value || candidate.value));
 function saveCurrent() {
-  if (primarySave.value.disabled) return;
-  if (primarySave.value.kind === "source") return saveText();
-  return saveAnnotation(primarySave.value.kind === "candidate");
+  const action = primarySave.value;
+  if (action.kind === "notice") {
+    notice.value = action.text;
+    return;
+  }
+  if (action.kind === "source") return saveText();
+  return saveAnnotation(action.kind === "candidate");
+}
+function discardChanges() {
+  if (saving.value || editorBusy.value) return;
+  if (sourceEditing.value) return cancelSourceEditing();
+  if (editing.value) return cancelDraft();
+  if (candidate.value) return returnCurrent();
+  notice.value = "没有需要放弃的修改。";
 }
 </script>
 
@@ -1999,7 +2019,8 @@ function saveCurrent() {
                           editing ||
                           processing ||
                           isHistorical ||
-                          current.archived
+                          current.archived ||
+                          current.permissions?.editSource === false
                         "
                         @click="startSourceEditing"
                       >
@@ -2008,7 +2029,7 @@ function saveCurrent() {
                         :aria-pressed="focusReading" @click="focusReading = !focusReading">
                         {{ focusReading ? '退出专注' : '专注阅读' }}</button
                       >
-                      <div v-if="editing || (candidate && (saving || primarySave.kind === 'candidate' && !primarySave.disabled))"
+                      <div v-if="editing || (candidate && (saving || primarySave.kind === 'candidate'))"
                         class="save-context">
                         <span v-if="editing" class="draft-count" role="status">
                           {{ saving ? '保存中' : historyLocked ? '有条目待处理' : '未保存' }}
@@ -2023,37 +2044,10 @@ function saveCurrent() {
                           <input v-model="conflictReviewed" type="checkbox" />已核对最新原文
                         </label>
                       </div>
-                      <div class="save-split" :class="{ 'has-menu': hasSaveMenu }">
-                        <button type="button" class="btn btn-primary save-primary"
-                          :disabled="primarySave.disabled" :aria-busy="saving || (sourceEditing && editorBusy)"
-                          @click="saveCurrent">
-                          <AppIcon v-if="primarySave.label === '已保存'" name="check" :size="16" />
-                          {{ primarySave.label }}
-                        </button>
-                        <template v-if="hasSaveMenu">
-                          <button type="button" aria-label="更多操作" popovertarget="save-options"
-                            class="save-more"><AppIcon name="down" :size="15" /></button>
-                          <div id="save-options" v-attached-menu popover="auto" ref="saveOptions">
-                            <button v-if="candidateLink" type="button"
-                              @click="$refs.saveOptions.hidePopover(); openCandidate(candidateLink.id)">
-                              <AppIcon name="jobs" :size="16" />查看自动候选
-                            </button>
-                            <details v-if="exportable">
-                              <summary>导出已保存版本</summary>
-                              <a v-for="format in ['json','md','txt']" :key="format"
-                                :href="exportUrl(format)" download @click="$refs.saveOptions.hidePopover()">
-                                {{ format.toUpperCase() }}
-                              </a>
-                            </details>
-                            <button v-if="sourceEditing || editing || candidate" type="button"
-                              :disabled="saving || editorBusy" :class="{ 'danger-text': editing || sourceEditing }"
-                              @click="$refs.saveOptions.hidePopover(); sourceEditing ? cancelSourceEditing() : editing ? cancelDraft() : returnCurrent()">
-                              <AppIcon :name="editing || sourceEditing ? 'trash' : 'arrow'" :size="16" />
-                              {{ editing || sourceEditing ? '放弃修改' : '返回当前版本' }}
-                            </button>
-                          </div>
-                        </template>
-                      </div>
+                      <SaveMenu :key="current.id" :busy="saving || (sourceEditing && editorBusy)"
+                        :editing="editing || sourceEditing" :has-candidate="Boolean(candidateLink)"
+                        :export-base="exportBase" @save="saveCurrent" @discard="discardChanges"
+                        @candidate="openCandidate(candidateLink.id)" @notice="notice = $event" />
                     </div>
                   </div>
 
