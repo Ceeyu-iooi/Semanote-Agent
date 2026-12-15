@@ -135,13 +135,7 @@ function choose(card, item = null) {
         <Transition name="extract" mode="out-in"
           ><div :key="card.key" class="extraction-card-content">
             <template v-if="card.status === 'success'"
-              ><div v-if="card.task === 'keywords' && card.items.length" class="extraction-groups">
-                <button v-for="item in card.items" :key="item.itemId" type="button"
-                  class="extraction-chip" @click="choose(card, item)">
-                  <span>{{ item.itemText }}</span><small>{{ item.spans.length }} 处</small>
-                </button>
-              </div>
-              <div v-else-if="card.items.length" class="extraction-groups">
+              ><div v-if="card.items.length" class="extraction-groups">
                 <section v-for="(group, i) in clusters(card)" :key="group.key" class="tag-group"
                   :style="{ '--hue': (216 + i * 79) % 360 }" :data-label="group.code">
                   <input :aria-label="'显示' + group.name" type="checkbox"

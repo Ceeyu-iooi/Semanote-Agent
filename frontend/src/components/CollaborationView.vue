@@ -141,6 +141,8 @@ onUnmounted(() => { clearTimeout(searchTimer); searchSeq++; });
     </header>
     <p v-if="error" role="alert" class="feedback error-feedback">{{ error }}</p>
     <ToastStack :notice="notice" @received="notice=''"/>
+    <Skeleton v-if="loading && !users.length && !assignments.length" layout="team"/>
+    <template v-else>
     <div v-if="manage && admin && sessionUser.authEnabled" class="task-actions">
       <button class="btn btn-primary" :disabled="busy" :aria-expanded="management === 'assign'" @click="toggleAllocation">分配文本</button>
       <button class="btn btn-outline-secondary" :disabled="busy" :aria-expanded="management === 'member'" @click="management = management === 'member' ? '' : 'member'">添加成员</button>
@@ -210,8 +212,8 @@ onUnmounted(() => { clearTimeout(searchTimer); searchSeq++; });
         </button>
       </details>
     </section>
-    <h2>我的任务 · {{mine.length}}</h2><Skeleton v-if="loading"/>
-    <p v-else-if="!mine.length">{{ admin ? '暂无协作任务' : '暂无分配给你的任务' }}</p>
+    <h2>我的任务 · {{mine.length}}</h2>
+    <p v-if="!mine.length">{{ admin ? '暂无协作任务' : '暂无分配给你的任务' }}</p>
     <div v-else class="table-responsive"><table class="table align-middle collaboration-table"><thead><tr><th v-for="(label,key) in {title:'文本',assigneeName:'标注员',reviewerName:'验收员',state:'状态'}" :key="key"><button @click="orderTasks(key)">{{label}} {{taskSort===key ? taskDirection>0?'↑':'↓':'↕'}}</button></th><th>处理</th></tr></thead><tbody>
       <tr v-for="task in mine" :key="task.id"><td><button class="text-action" @click="emit('open-document', task.documentId)">{{ task.title }}</button><p v-if="task.reviewNote" class="task-review-note">{{ task.reviewNote }}</p></td><td>{{ task.assigneeName }}</td><td>{{ task.reviewerName }}</td><td><span :data-state="task.state">{{ states[task.state] }}</span></td><td><div class="task-actions task-row-actions">
         <button v-if="task.assigneeId === sessionUser.id && ['assigned','returned'].includes(task.state)" class="btn btn-primary" :disabled="busy" @click="transition(task,'submit')">提交验收</button>
@@ -231,5 +233,5 @@ onUnmounted(() => { clearTimeout(searchTimer); searchSeq++; });
       <p v-else-if="!events.length">尚无提交或验收记录</p>
       <ol v-else><li v-for="event in events" :key="event.id">{{ event.username }} · {{ states[event.toState] }} · {{ new Date(event.createdAt).toLocaleString() }}<p v-if="event.note">{{ event.note }}</p></li></ol>
     </section>
-  </template></section>
+  </template></template></section>
 </template>

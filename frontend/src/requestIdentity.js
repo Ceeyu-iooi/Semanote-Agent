@@ -14,6 +14,7 @@ export function createRequestId(cryptoProvider = globalThis.crypto) {
 /** One confirmation dialog owns its request IDs. A lost receipt never triggers another POST. */
 export function createAnnotationSubmitter(send, read, issueId = createRequestId) {
   const attempts = new Map();
+  let batchId;
   return async function submit({ documentId, revisionId, tasks, provider, previousJobId, autoRepair = false, mode, remoteConsent = true }) {
     const path = previousJobId ? `/jobs/${previousJobId}/retry` : "/jobs";
     // JobService compares the exact task array, including order, for a duplicate ID.
@@ -33,6 +34,7 @@ export function createAnnotationSubmitter(send, read, issueId = createRequestId)
     try {
       attempt.confirmed = matches(await send(path, {
         ...input, requestId: attempt.id, remoteConsent,
+        ...(!previousJobId && mode ? {batchId: batchId ??= attempt.id} : {}),
       }));
     } catch (error) {
       // A definite refusal should keep its own explanation, not look like a lost receipt.

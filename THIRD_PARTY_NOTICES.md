@@ -25,3 +25,7 @@ Semanote 的原创代码采用根目录 MIT 许可。下列移植部分保留各
 Vue 3、Bootstrap 5 沿用其 MIT 许可，许可位于依赖目录并随构建同步到 `frontend/dist/licenses/`。项目图标沿用既有 SVG 图标组件；没有引入字体文件。原项目 Logo 保留原来源，不生成替代标识。
 
 设计复核使用了 Damir Sokolovsky 的 [Unslop](https://heydamir.design/unslop) 工作方法（CC BY 4.0），未复制其插图或示例站点源码。
+
+## PDF.js
+
+[pdfjs-dist](https://github.com/mozilla/pdf.js) 6.5.438 © Mozilla Foundation and contributors, [Apache-2.0](https://github.com/mozilla/pdf.js/blob/master/LICENSE). The browser loads the parser and worker on demand for PDF text extraction.

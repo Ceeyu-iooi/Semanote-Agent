@@ -116,7 +116,7 @@ public class WorkspaceController {
         return checkpoint == null ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : checkpoint;
     }
     @PostMapping("/jobs") public ResponseEntity<?> start(@RequestBody JsonNode body) { return ResponseEntity.accepted().body(jobs.start(body)); }
-    @GetMapping("/jobs") public Object jobs() { return jobs.list(); }
+    @GetMapping("/jobs") public Object jobs(@RequestParam(defaultValue="") String ids) { return jobs.list(ids); }
     @GetMapping("/jobs/{id}") public Object job(@PathVariable String id) { return jobs.job(id); }
     @PostMapping("/jobs/{id}/retry") public ResponseEntity<?> retry(@PathVariable String id, @RequestBody JsonNode body) { return ResponseEntity.accepted().body(jobs.retry(id, body)); }
     @PostMapping("/documents/{id}/snapshots") public Object saveSnapshot(@PathVariable String id, @RequestBody JsonNode body) { collaboration.requireWrite(id); return workspace.saveSnapshot(id, body); }

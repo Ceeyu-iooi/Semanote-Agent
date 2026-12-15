@@ -9,6 +9,7 @@ const props = defineProps({
   rows: Array,
   task: String,
   focusedIds: Array,
+  tokens: Array,
 });
 const emit = defineEmits(["focus"]);
 const selectedKey = ref(null), tip = ref(null),
@@ -50,11 +51,20 @@ const groups = computed(() => {
 const maximum = computed(() =>
   Math.max(1, ...groups.value.map((row) => row.count)),
 );
+// Secondary words are drawn from this snapshot only. They are never counted as keywords.
+const contextWords=computed(()=>{
+  if(props.task!=="keywords" || cloudWidth.value<500)return [];
+  const seen=new Set(groups.value.map(row=>row.text)), counts=new Map();
+  for(const {itemText:text} of props.tokens||[]){
+    if(!seen.has(text) && /^[一-龥]{2,5}$/u.test(text)) counts.set(text,(counts.get(text)||0)+1);
+  }
+  return Array.from(counts).sort((a,b)=>b[1]-a[1]).slice(0,12);
+});
 const cloudLayout = computed(() => placeWords(
   grouping.value === "term" ? groups.value.map(row => ({
-    row, size: 14 + Math.min(46, cloudWidth.value / 14) * Math.sqrt(row.count / maximum.value),
+    row, size: 13 + Math.min(42, cloudWidth.value / 16) * Math.pow(row.count / maximum.value, .78),
   })) : [],
-  cloudWidth.value,
+  cloudWidth.value*(contextWords.value.length ? .62 : 1),
   ({ row, size }) => {
     if (!measureContext) return Array.from(row.text).length * size;
     measureContext.font = `650 ${size}px system-ui`;
@@ -102,12 +112,14 @@ const name = (row) =>
       </div>
     </div>
     <div v-else-if="task === 'keywords' && groups.length" ref="cloud" class="frequency-rows word-cloud" :style="{ height: cloudLayout.height + 'px' }">
+      <span v-for="([term],i) in contextWords" aria-hidden="true" class="context-term"
+        :style="{left:(i%2 ? 89 : 11)+(i%3-1)*3+'%',top:8+Math.floor(i/2)*16+'%'}">{{term}}</span>
       <button
         v-for="({ row, x, y, w, h, size }) in cloudLayout.words"
         :key="row.key"
         class="frequency-row"
         :aria-label="`${name(row)}，${row.count} 次`"
-        :style="{ left: `calc(50% + ${x}px)`, top: `calc(50% + ${y}px)`, width: w + 'px', height: h + 'px', '--word-size': size + 'px' }"
+        :style="{ '--cloud-ink': row.count / maximum < .22 ? 'var(--text-2,#748499)' : row.count===maximum ? '#2663cf' : '#398b90', left: `calc(50% + ${x}px)`, top: `calc(50% + ${y}px)`, width: w + 'px', height: h + 'px', '--word-size': size + 'px' }"
         @pointermove="showTip(row, $event)" @pointerleave="tip = null" @focus="showTip(row, $event)" @blur="tip = null"
         @click="showTip(row, $event)"
       >

@@ -1,6 +1,7 @@
 <script setup>
-import { onMounted, ref, onUnmounted, useId } from "vue";
+import { ref, onUnmounted, useId } from "vue";
 const props=defineProps({label:String,center:Boolean});
+const emit=defineEmits(["opened"]);
 defineExpose({show,close});
 const trigger = ref(), panel = ref(), open = ref(false), id = useId();
 const pinned = ref(false);
@@ -10,6 +11,7 @@ function show(fixed) {
   cancel();
   pinned.value ||= fixed;
   if (!panel.value.matches(":popover-open")) panel.value.showPopover();
+  if (!open.value) { listen(); emit("opened"); }
   open.value = true;
   place();
 }
@@ -18,6 +20,7 @@ function place() {
   const r = trigger.value.getBoundingClientRect(), el = panel.value;
   const below = innerHeight-r.bottom-20;
   const above = below < 260 && r.top > below;
+  el.classList.toggle("above",above);
   el.style.maxHeight = Math.min(480,above ? r.top-20 : below)+"px";
   el.style.left = Math.max(8,Math.min(innerWidth-el.offsetWidth-8,props.center ? r.left+(r.width-el.offsetWidth)/2 : r.right-el.offsetWidth))+"px";
   el.style.setProperty("--tip",r.left+r.width/2-parseFloat(el.style.left)+"px");
@@ -34,6 +37,7 @@ function leave() {
 }
 function close() {
   cancel();
+  detach();
   panel.value?.hidePopover();
   pinned.value = open.value = false;
 }
@@ -42,19 +46,22 @@ function outside(event) {
 }
 function escape(event) { if (event.key === "Escape" && open.value) { close(); trigger.value.focus(); } }
 const resize = new ResizeObserver(place);
-onMounted(() => resize.observe(panel.value));
+function listen(){
+  resize.observe(panel.value);
 document.addEventListener("pointerdown",outside,true);
 document.addEventListener("keydown",escape);
 window.addEventListener("resize",place);
 window.addEventListener("scroll",place,true);
-onUnmounted(() => {
+}
+function detach() {
   resize.disconnect();
   cancel();
   document.removeEventListener("pointerdown",outside,true);
   document.removeEventListener("keydown",escape);
   window.removeEventListener("resize",place);
   window.removeEventListener("scroll",place,true);
-});
+}
+onUnmounted(detach);
 </script>
 <template>
   <button ref="trigger" :aria-label="label" class="utility-button" :aria-expanded="open" :aria-controls="id"

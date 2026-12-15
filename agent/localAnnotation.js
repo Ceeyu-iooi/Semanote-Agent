@@ -1,3 +1,4 @@
+import { maskedPeople } from "./entityEvidence.js";
 import { convertItems, requireValue, positions, maxKeywordCount } from "./contract.js";
 import { buildMentions } from "./hybrid.js";
 import { sourceSentences } from "./grounding.js";
@@ -64,6 +65,10 @@ export function localItems(task, text, nlp, tokens = []) {
         const index = positions(text,word).indexOf(absoluteStart);
         if(index>=0)rows.set(JSON.stringify([word,label,index]),{itemText:word,label,occurrence:index});
       }
+    }
+    for(const {word,label,start} of maskedPeople(text)){
+      const occurrence=positions(text,word).indexOf(start);
+      if(occurrence>=0) rows.set(JSON.stringify([word,label,occurrence]),{itemText:word,label,occurrence});
     }
     return convertItems(task,[...rows.values()],text);
   }
