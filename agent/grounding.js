@@ -149,6 +149,41 @@ export function clearlyDocumentOnlyPayment(item) {
     positions(text,label).length===1 && !settlementEvidence.test(text));
 }
 
+// A dated list is a narrower case than general prosaic clauses. Each
+// segment must be an entire "date, actor + action + object" for the same
+// actor and literal action. Never fill missing times or borrow a neighbor's.
+const datedEntry = /^((?:周[一二三四五六日天]|星期[一二三四五六日天]|(?:[0-9]{4}年)?[0-9]{1,2}月[0-9]{1,2}日)(?:上午|下午|晚上)?)[，,]([\p{Script=Han}0-9]+)$/u;
+export function datedEventRoles(entry, text) {
+  const { roles, itemText, label } = entry;
+  if (!roles || Object.keys(roles).length !== 3 || !/[；;]/u.test(itemText) ||
+      !/^[\p{Script=Han}]{2,8}$/u.test(label)) return;
+  const keys = ["time", "subject", "object"];
+  if (!keys.every(key => roles[key]?.length === 1 && typeof roles[key][0] === "string" &&
+      /^[\p{Script=Han}0-9]+$/u.test(roles[key][0]))) return;
+  const [time, subject, object] = keys.map(key => roles[key][0]);
+  const prefix = subject + label;
+  const base = positions(text, itemText)[entry.occurrence ?? 0];
+  if (!Number.isInteger(base)) return;
+  const matches = [];
+  let start = base;
+  for (const part of itemText.replace(/。$/u, "").split(/[；;]/u)) {
+    const match = datedEntry.exec(part);
+    if (!match || !match[2].startsWith(prefix) || match[2].length === prefix.length ||
+        positions(match[2], label).length !== 1) return;
+    if (match[1] === time && match[2] === prefix + object) matches.push(start);
+    start += Array.from(part).length + 1;
+  }
+  requireValue(matches.length === 1, "ambiguousRole");
+  const actorStart = matches[0] + Array.from(time).length + 1;
+  const starts = [matches[0], actorStart, actorStart + Array.from(prefix).length];
+  return Object.fromEntries(keys.map((key, index) => {
+    const word = roles[key][0];
+    const occurrence = positions(text, word).indexOf(starts[index]);
+    requireValue(occurrence >= 0, "invalidRoleOccurrence");
+    return [key, [{ itemText: word, occurrences: [occurrence] }]];
+  }));
+}
+
 /** Resolve repeated bare actors only when a single clause literally has
  * <subject><predicate>[了/过]<object>. Passive voice, context, and competing
  * clauses are deliberately not inferred here. */

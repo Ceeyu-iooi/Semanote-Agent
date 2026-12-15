@@ -1,3 +1,4 @@
+import { assertionLabel, assertionSignature, convertAssertions } from "./assertionEvidence.js";
 import { timeEvidence } from "./timeEvidence.js";
 import { moneyEvidence } from "./moneyEvidence.js";
 import { maskedPeople, organizationHints, reconcileEntities } from "./entityEvidence.js";
@@ -29,7 +30,7 @@ import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
 import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
-import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, clearlyNegatedAssertion, clearlyConditionalAssertion, clearlyDocumentOnlyPayment, placeBorrowRoles, clauseActors } from "./grounding.js";
+import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
 
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
@@ -42,7 +43,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.9.3";
+export const adapterVersion = "2.10.0";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -300,7 +301,10 @@ function uniqueEvidence(item, text) {
 
 function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher()) {
   const { sentenceIndex, ...original } = item;
+  original.label = assertionLabel(original.label);
   const placeActors = evidence => {
+    const dated = datedEventRoles(evidence, text);
+    if (dated) return { ...evidence, roles: dated };
     const roles = evidence.roles;
     const subject = roles ? roles.subject?.length===1 && roles.subject[0] : evidence.subject;
     const object = roles ? roles.object?.length===1 && roles.object[0] : evidence.object;
@@ -360,53 +364,11 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
   }
   return placeActors(placeBorrowRoles(entry, text));
 }
-// Apply the same checks to automatic candidates and cached rows. Literal
-// roles cannot select multiple occurrences; explicit spans remain authoritative.
-// Compare only grounded evidence, not the provider's choice of ID vs. quote.
-function convertAutomatic(task, raw, text, tokens) {
-  if (task !== "relations" && task !== "events") return { items:convertItems(task,raw,text,tokens),raw };
-  // Preserve the validated positives, but never promote an entirely
-  // contradicted nonempty response into a successful empty layer.
-  let excluded=0, hypothetical=0, documentary=0;
-  const asserted=raw.filter(item=>{
-    if (clearlyNegatedAssertion(item)) { excluded++; return false; }
-    if (clearlyConditionalAssertion(item)) { hypothetical++; return false; }
-    if (clearlyDocumentOnlyPayment(item)) { documentary++; return false; }
-    return true;
-  });
-  requireValue(!(excluded || hypothetical || documentary) || asserted.length>0,
-    (hypothetical ? "conditional" : documentary ? "documentOnly" : "negated")+(task==="events"?"Event":"Relation"));
-  const items = convertItems(task, asserted, text, tokens), seen = new Set(), kept = [];
-  const roleSpans = (role, source, evidence) => {
-    // A spelling unique in the document does not make it a member of the
-    // cited sentence. Cross-sentence roles must carry explicit references.
-    requireValue(typeof source !== "string" || (role.spans.length === 1 &&
-      evidence.some(s=>s.start<=role.spans[0].start && role.spans[0].end<=s.end)), "ambiguousRole");
-    return role.spans;
-  };
-  const unique = items.filter((item, index) => {
-    const row = asserted[index];
-    const roles = task === "relations"
-      ? [roleSpans(item.subject, row.subject, item.spans), roleSpans(item.object, row.object, item.spans)]
-      : Object.keys(item.roles).sort().map(name => [
-          name, item.roles[name].map((role, i) => roleSpans(role, row.roles[name][i], item.spans)),
-        ]);
-    const key = JSON.stringify([item.spans, item.label, roles]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    kept.push(row);
-    return true;
-  });
-  return { items: unique, raw: kept, excluded, hypothetical, documentary };
-}
-const assertionTasks = new Set(["relations","events"]);
+const assertionTasks = new Set(["relations", "events"]);
 const assertionDiagnosticLimit = 128;
-function assertionSignature(item) {
-  const spans=roles=>roles.map(role=>role.spans);
-  const roles=item.roles
-    ? Object.keys(item.roles).sort().map(key=>[key,spans(item.roles[key])])
-    : [item.subject.spans,item.object.spans];
-  return JSON.stringify([item.label,item.spans,roles]);
+function convertAutomatic(task, raw, text, tokens) {
+  if (assertionTasks.has(task)) return convertAssertions(task, raw, text);
+  return { items: convertItems(task, raw, text, tokens), raw };
 }
 /** Diagnose losing the complete layer without exposing its text, publishing a
  * partial result, or making each rejected row an unbounded extra work item. */
@@ -1017,23 +979,8 @@ export async function annotate(
               if (task === "keywords") raw = groundKeywords(raw, chunk.text, matchCanonical);
               if (["sentiment", "intent", "semantic"].includes(task))
                 raw = groundOrdered(raw, chunk.text);
-              if (["relations", "events"].includes(task)) {
+              if (assertionTasks.has(task))
                 raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical));
-                const seen = new Set();
-                raw = raw.filter((item) => {
-                  const key = JSON.stringify([
-                    item.itemText,
-                    item.label,
-                    item.occurrence,
-                    item.subject,
-                    item.object,
-                    item.roles,
-                  ]);
-                  if (seen.has(key)) return false;
-                  seen.add(key);
-                  return true;
-                });
-              }
               let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
               counters.discardedNegatedAssertions += excluded;
               counters.discardedConditionalAssertions += hypothetical;
