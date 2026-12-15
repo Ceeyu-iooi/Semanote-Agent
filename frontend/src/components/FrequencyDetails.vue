@@ -82,9 +82,9 @@ const selected = computed(
 function showTip(row, event) { const rect = event.currentTarget.getBoundingClientRect(); tip.value = { x: event.clientX || rect.left, y: event.clientY || rect.bottom, row }; }
 const name = (row) =>
   grouping.value === "label"
-    ? posLabels[row.text] || entityNames[row.text] || labelNames[row.text] || row.text
+    ? entityNames[row.text] || labelNames[row.text] || row.text
     : row.text;
-const posLabels={NOUN:'名词',PROPN:'专有名词',VERB:'动词',ADJ:'形容词',ADV:'副词',NUM:'数词',PRON:'代词',ADP:'介词',AUX:'助动词',CCONJ:'并列连词',SCONJ:'从属连词',PUNCT:'标点',DET:'限定词',PART:'助词',INTJ:'感叹词',SYM:'符号',X:'其他'};
+
 </script>
 <template>
   <section class="frequency-details" :class="{ 'has-selection': selected }" aria-label="标注频次图">

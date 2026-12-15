@@ -28,7 +28,8 @@ import ToastStack from "./components/ToastStack.vue";
 import TextInsights from "./components/TextInsights.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
-import FrequencyDetails from "./components/FrequencyDetails.vue";
+import { vAttachedMenu } from "./attachedMenu.js";
+import { saveAction } from "./workbenchActions.js";
 import DashboardView from "./components/DashboardView.vue";
 import CollaborationView from "./components/CollaborationView.vue";
 import { sessionUser } from "./session.js";
@@ -208,28 +209,6 @@ const extraEditIndex = computed({
     extraEditIndices[activeLayer.value] = value;
   },
 });
-const detailTaskNames = computed(() =>
-  Object.fromEntries(
-    Object.entries(taskNames).filter(
-      ([task]) =>
-        editing.value ||
-        ![
-          "segmentation",
-          "paragraphs",
-          "relations",
-          "events",
-          "semantic",
-        ].includes(task),
-    ),
-  ),
-);
-const detailAllowed = computed(
-  () =>
-    editing.value || Object.hasOwn(detailTaskNames.value, activeLayer.value),
-);
-const detailLayer = computed(() =>
-  detailAllowed.value ? activeLayer.value : "ner",
-);
 const frequencyMap = computed(() =>
   displayItems.value.reduce((map, item) => {
     const key = JSON.stringify([item.itemText, item.label]);
@@ -303,10 +282,7 @@ const visibleLayers = computed(() =>
     current.value?.snapshot,
   ),
 );
-const displayItems = computed(() => {
-  if (editing.value) return draftItems(activeLayer.value);
-  return visibleLayers.value[detailLayer.value]?.result?.items || [];
-});
+const displayItems = computed(() => editing.value ? draftItems(activeLayer.value) : []);
 const displayRevisionNumber = computed(
   () =>
     historicalSnapshot.value?.revision.revisionNumber ??
@@ -328,10 +304,6 @@ const currentState = computed(() =>
           : current.value?.snapshot
             ? "已保存快照"
             : "尚未标注",
-);
-const currentJob = computed(
-  () =>
-    candidate.value && jobs.value.find((job) => job.id === candidate.value.id),
 );
 
 function message(error) {
@@ -385,6 +357,7 @@ function leaveDraft() {
   );
 }
 const preview=ref(null), hiddenTags=ref([]);
+const reportTask = ref(null);
 const reportDocument=computed(()=>{
   const version=historicalSnapshot.value;
   if(!version)return current.value;
@@ -395,7 +368,14 @@ function selectPreview(row){
   documentSequence++;
   preview.value=row;
 }
+function viewFrequencies(task) {
+  // Never discard an active draft or present a candidate as a saved report.
+  if (editing.value || sourceEditing.value || candidate.value || !reportDocument.value?.snapshot) return;
+  reportTask.value = task;
+  navigate("insights");
+}
 function navigate(destination) {
+  if (destination !== "insights") reportTask.value = null;
   if(["insights","workspace"].includes(destination) && page.value==="library" && preview.value) {
     openDocument(preview.value.id,false,null,destination,preview.value);
     return;
@@ -412,6 +392,20 @@ function navigate(destination) {
   actionError.value = "";
   selection.value = null;
   if (destination === "statistics") refresh();
+}
+function displayDocument(document, restored = null, destination = "workspace") {
+  current.value = document;
+  candidate.value = restored;
+  historicalSnapshot.value = null;
+  focusedIds.value = [];
+  editing.value = false;
+  editSession++;
+  conflictPending.value = false;
+  conflictReviewed.value = true;
+  allowPartial.value = false;
+  selection.value = null;
+  hiddenTags.value = [];
+  page.value = destination;
 }
 async function openDocument(id, recover = true, preferredJob = null,destination="workspace",expected=null) {
   if (archiveBusy.value) return false;
@@ -445,18 +439,7 @@ async function openDocument(id, recover = true, preferredJob = null,destination=
       }
       if (sequence !== documentSequence || session !== editSession) return false;
     }
-    current.value = document;
-    candidate.value = restored;
-    historicalSnapshot.value = null;
-    focusedIds.value = [];
-    editing.value = false;
-    editSession++;
-    conflictPending.value = false;
-    conflictReviewed.value = true;
-    allowPartial.value = false;
-    selection.value = null;
-    hiddenTags.value=[];
-    page.value = destination;
+    displayDocument(document, restored, destination);
     return true;
   } catch (error) {
     actionError.value = message(error);
@@ -1073,6 +1056,8 @@ function changeLabel(task, index, label) {
 function cancelDraft() {
   if (saving.value || !leaveDraft()) return;
   editing.value = false;
+  conflictPending.value = false;
+  conflictReviewed.value = true;
   clearSelection();
   focusedIds.value = [];
   actionError.value = "";
@@ -1110,7 +1095,8 @@ function createPos() {
   );
 }
 async function saveAnnotation(automatic = false) {
-  if (saving.value || !current.value) return;
+  if (!current.value || primarySave.value.disabled ||
+      primarySave.value.kind !== (automatic ? "candidate" : "manual")) return;
   if (!automatic && (anchor.value !== null || (selection.value && ["ner","keywords"].includes(activeLayer.value)))) {
     actionError.value = "当前选区尚未添加。请先添加标注或取消选区。";
     return;
@@ -1144,6 +1130,11 @@ async function saveAnnotation(automatic = false) {
     session = editSession,
     revisionId = current.value.currentRevisionId;
   const savedTitle = current.value.title;
+  const origin = { documentSequence, historySequence, editorSession };
+  const ownsSave = () => current.value?.id === id && current.value.currentRevisionId === revisionId &&
+    editSession === session && documentSequence === origin.documentSequence &&
+    historySequence === origin.historySequence && editorSession === origin.editorSession &&
+    page.value === "workspace";
   savingDocumentIds.add(id);
   try {
     const body = {
@@ -1157,22 +1148,40 @@ async function saveAnnotation(automatic = false) {
       body.baseSnapshotId = draftBaseSnapshotId.value;
       if (candidate.value) body.candidateJobId = candidate.value.id;
     }
-    await send(`/documents/${id}/snapshots`, body);
+    const published = await send(`/documents/${id}/snapshots`, body);
+    const confirmed = published?.id === id && published.revision?.id === revisionId &&
+      published.currentRevisionId === revisionId && published.currentSnapshotId &&
+      published.currentSnapshotId === published.snapshot?.id;
+    // Use the server's complete receipt while independently reading the durable
+    // version back. A failed read must never turn a committed POST into a retry.
+    let owner = null;
+    if (ownsSave() && confirmed) {
+      displayDocument(published);
+      owner = historyView();
+    }
     await refresh();
-    if (
-      current.value?.id === id &&
-      editSession === session &&
-      current.value.currentRevisionId === revisionId &&
-      page.value === "workspace"
-    ) {
+    if (owner && sameHistoryView(owner, historyView())) {
+      try {
+        const fresh = await request(`/documents/${id}`);
+        if (sameHistoryView(owner, historyView())) {
+          if (fresh.id === id && fresh.currentRevisionId === revisionId &&
+              fresh.currentSnapshotId === published.currentSnapshotId &&
+              fresh.snapshot?.id === published.currentSnapshotId) current.value = fresh;
+          else actionError.value = "快照已保存，但当前版本有变化。请重新打开文本核对。";
+        }
+      } catch {
+        if (sameHistoryView(owner, historyView()))
+          actionError.value = "快照已保存，暂时无法重新读取。请稍后重新打开文本核对。";
+      }
+    } else if (!confirmed && ownsSave()) {
       editing.value = false;
       await openDocument(id, false);
     }
-    notice.value = `“${savedTitle}”快照已保存；统计与 JSON 导出已使用这一版本。`;
+    notice.value = `“${savedTitle}”快照已保存。`;
   } catch (error) {
-    if (current.value?.id === id && editSession === session) {
-      actionError.value = message(error);
-      if (error.status === 409 && error.code !== "partialConfirmationRequired") conflictPending.value = true;
+    if (ownsSave()) {
+      conflictPending.value = error.status === 409 && error.code !== "partialConfirmationRequired";
+      actionError.value = conflictPending.value ? "" : message(error);
     }
   } finally {
     savingDocumentIds.delete(id);
@@ -1211,6 +1220,7 @@ async function reloadKeepingDraft() {
     if (current.value?.id !== id || session !== editSession) return;
     const changed = fresh.currentRevisionId !== current.value.currentRevisionId;
     current.value = fresh;
+    actionError.value = "";
     conflictPending.value = false;
     if (changed) {
       resetHistory();
@@ -1266,13 +1276,13 @@ function viewRevision(revision) {
 function returnCurrent() {
   historySequence++;
   historicalSnapshot.value = null;
+  conflictPending.value = false;
   candidate.value = null;
 }
 let pollingJobs = false;
 async function pollJobs() {
   if (pollingJobs || document.hidden) return;
   pollingJobs = true;
-  progressNow.value = Date.now();
   try {
     if (!runningJobs.value.length && !processing.value) return;
     const publishJobs = beginJobRead();
@@ -1387,17 +1397,6 @@ const processing = computed(
   () =>
     candidate.value && ["queued", "running"].includes(candidate.value.state),
 );
-const progressNow = ref(Date.now());
-const jobElapsed = computed(() =>
-  Math.max(
-    0,
-    Math.floor(
-      (progressNow.value -
-        Date.parse(candidate.value?.createdAt || new Date().toISOString())) /
-        1000,
-    ),
-  ),
-);
 const draftLayerCount = computed(() => Object.keys(draftLayers.value).length);
 const completedLayers = computed(
   () =>
@@ -1506,7 +1505,7 @@ const sourceEvidence = computed(() => {
     focusedIds.value.includes(item.itemId),
   )?.spans?.[0];
 });
-function focusInsight({ task, itemId, locateSource = false }) {
+function focusInsight({ task, itemId, locateSource = false, focusStart = null }) {
   if (["relations", "events"].includes(task) && !locateSource) {
     graphFocus.value = { task, itemId };
     activeLayer.value = task;
@@ -1518,7 +1517,7 @@ function focusInsight({ task, itemId, locateSource = false }) {
   if(target) hiddenTags.value=hiddenTags.value.filter(key=>key!==task+":"+target.label);
   activeLayer.value = task;
   focusedIds.value = itemId ? [itemId] : [];
-  revealAnnotation(task, itemId, sourceEvidence.value?.start ?? null);
+  revealAnnotation(task, itemId, focusStart ?? sourceEvidence.value?.start ?? null);
 }
 function focusInspector(item) {
   if (focusedIds.value.includes(item.itemId) && item.focusStart === undefined) {
@@ -1526,7 +1525,7 @@ function focusInspector(item) {
     return;
   }
   focusedIds.value = [item.itemId];
-  revealAnnotation(detailLayer.value, item.itemId, item.focusStart ?? null);
+  revealAnnotation(activeLayer.value, item.itemId, item.focusStart ?? null);
 }
 function addExtra(item) {
   remember(activeLayer.value);
@@ -1555,12 +1554,6 @@ function removeExtra(index) {
   extraEditIndex.value = null;
   focusedIds.value = [];
 }
-const focusItems = computed(() =>
-  displayItems.value.filter(
-    (item) =>
-      !focusedIds.value.length || focusedIds.value.includes(item.itemId),
-  ),
-);
 function toggleLayer(task) {
   enabledLayers.value = enabledLayers.value.includes(task)
     ? enabledLayers.value.filter((value) => value !== task)
@@ -1590,7 +1583,7 @@ function selectAnnotationRange(range) {
     selection.value = range;
 }
 function startSourceEditing() {
-  if (editing.value || editorBusy.value || archiveBusy.value) return;
+  if (editing.value || saving.value || editorBusy.value || archiveBusy.value) return;
   editorSession++;
   const document = current.value;
   Object.assign(editor, {
@@ -1688,12 +1681,6 @@ async function locateSaved(target) {
     focusInsight(target);
   }
 }
-function placeSave(event) {
-  const rect=event.currentTarget.getBoundingClientRect();
-  const panel=document.getElementById('save-options');
-  panel.style.right=Math.max(8,innerWidth-rect.right)+'px';
-  panel.style.top=Math.max(8,Math.min(rect.bottom+8,innerHeight-230))+'px';
-}
 function exportUrl(format='json') {
   const snapshot = historicalSnapshot.value
     ? historicalSnapshot.value.id
@@ -1702,15 +1689,30 @@ function exportUrl(format='json') {
     ? `/api/v1/documents/${current.value.id}/exports/${snapshot}?format=${format}`
     : "#";
 }
-function canExport() {
-  return historicalSnapshot.value
-    ? Boolean(historicalSnapshot.value.id)
-    : Boolean(
-        !candidate.value &&
-          !editing.value &&
-          !sourceEditing.value &&
-          current.value?.currentSnapshotId,
-      );
+const primarySave = computed(() => saveAction({
+  document: current.value,
+  historical: isHistorical.value,
+  sourceEditing: sourceEditing.value,
+  sourceChanged: sourceEditing.value && sourceDraftChanged(editor),
+  editing: editing.value,
+  draftCount: draftLayerCount.value,
+  conflictReviewed: conflictReviewed.value && !conflictPending.value,
+  candidate: candidate.value,
+  completedLayers: completedLayers.value,
+  busy: saving.value || (sourceEditing.value && editorBusy.value),
+}));
+const candidateLink = computed(() =>
+  !candidate.value && !editing.value && !sourceEditing.value &&
+  !isHistorical.value && !current.value?.archived && availableJob.value,
+);
+const exportable = computed(() => historicalSnapshot.value?.id ||
+  (!isHistorical.value && current.value?.currentSnapshotId));
+const hasSaveMenu = computed(() => Boolean(exportable.value || candidateLink.value ||
+  editing.value || sourceEditing.value || candidate.value));
+function saveCurrent() {
+  if (primarySave.value.disabled) return;
+  if (primarySave.value.kind === "source") return saveText();
+  return saveAnnotation(primarySave.value.kind === "candidate");
 }
 </script>
 
@@ -1758,9 +1760,9 @@ function canExport() {
               <span>{{ loadError }}</span
               ><button class="text-action" @click="refresh">重新连接</button>
             </div>
-            <div v-if="conflictPending && editing" class="feedback">
-              <span>检测到其他页面的修改，草稿已保留。</span
-              ><button class="text-action" @click="reloadKeepingDraft">
+            <div v-if="page === 'workspace' && conflictPending && (editing || candidate)" class="feedback" role="alert">
+              <span>{{ editing ? "检测到其他页面的修改，草稿已保留。" : "文本已更新，请先载入最新版本再选择候选。" }}</span
+              ><button class="text-action" @click="editing ? reloadKeepingDraft() : openDocument(current.id)">
                 载入最新版本
               </button>
             </div>
@@ -1821,7 +1823,7 @@ function canExport() {
                 @batch="showModel"
               />
             </div>
-            <TextInsights @locate="locateSaved" v-else-if="page==='insights' && current" :doc="reportDocument" @back="navigate('workspace')"/>
+            <TextInsights @locate="locateSaved" v-else-if="page==='insights' && current" :doc="reportDocument" :initial-task="reportTask" @back="navigate('workspace')"/>
             <template v-else-if="page === 'workspace' && current">
               <section class="workspace-heading studio-heading">
                 <div>
@@ -1844,12 +1846,12 @@ function canExport() {
                     <DocumentHistory :document-id="current.id" external-preview @revision="viewRevision" @snapshot="viewHistory" />
                   </HoverCard>
                   <button v-if="!editing && !sourceEditing && canAnnotate && !current.archived"
-                    class="utility-button studio-manual" :disabled="processing || isHistorical"
+                    class="utility-button studio-manual" :disabled="saving || processing || isHistorical"
                     @click="beginEditing()">人工标注</button>
                   <button
                     v-if="!current.archived && canAnnotate && !editing && !sourceEditing"
                     class="btn btn-primary"
-                    :disabled="editing || sourceEditing || processing || isHistorical"
+                    :disabled="saving || editing || sourceEditing || processing || isHistorical"
                     @click="showModel([current])"
                   >
                     <AppIcon name="play" />{{
@@ -1874,13 +1876,6 @@ function canExport() {
                   回到当前版本
                 </button>
               </div>
-              <section
-                v-if="!candidate && availableJob && !editing && !sourceEditing && !isHistorical && !current.archived"
-                class="feedback"
-              >
-                <span>此修订还有自动标注任务</span>
-                <button class="text-action" @click="openCandidate(availableJob.id)">查看自动候选</button>
-              </section>
               <section v-if="candidate && !editing && !sourceEditing && !processing && candidate.state!=='success'" class="candidate-recovery">
                 <p v-if="entityReview" class="caption mt-2 mb-0">
                   <span v-if="entityReview.source === 'local'">
@@ -1987,6 +1982,7 @@ function canExport() {
                         v-if="!sourceEditing && !editing"
                         class="tool-button"
                         :disabled="
+                          saving ||
                           editing ||
                           processing ||
                           isHistorical ||
@@ -1999,88 +1995,52 @@ function canExport() {
                         :aria-pressed="focusReading" @click="focusReading = !focusReading">
                         {{ focusReading ? '退出专注' : '专注阅读' }}</button
                       >
-                    <div class="save-split" v-if="editing||sourceEditing||candidate||canExport()">
-                      <div
-                    v-if="
-                      editing ||
-                      sourceEditing ||
-                      (candidate &&
-                        !processing &&
-                        ['success', 'partialFailure'].includes(
-                          candidate.state,
-                        ) &&
-                        !isHistorical)
-                    "
-                    class="inline-save"
-                  >
-                    <span v-if="editing" class="draft-count" role="status">
-                      {{ historyLocked && !saving ? '有条目待处理' : '未保存' }} · {{ draftLayerCount }}/{{ Object.keys(taskNames).length }} 层
-                    </span>
-                    <div class="button-row">
-                      <template v-if="sourceEditing"
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="editorBusy"
-                          @click="saveText"
-                        >
-                          {{ editorBusy ? "保存中…" : "保存原文" }}
-                        </button></template
-                      ><template v-else-if="editing"
-                        ><label
-                          v-if="draftLayerCount < Object.keys(taskNames).length"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="allowPartial"
-                            type="checkbox"
-                          />仅保存已有图层</label
-                        ><label
-                          v-if="!conflictReviewed"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="conflictReviewed"
-                            type="checkbox"
-                          />已核对最新原文</label
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="saving || !draftLayerCount || !conflictReviewed"
-                          @click="saveAnnotation(false)"
-                        >
-                          {{ saving ? "保存中…" : "保存" }}
-                        </button></template
-                      ><template
-                        v-else-if="
-                          candidate &&
-                          !processing &&
-                          ['success', 'partialFailure'].includes(
-                            candidate.state,
-                          ) &&
-                          !isHistorical
-                        "
-                        ><label
-                          v-if="completedLayers < Object.keys(taskNames).length"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="allowPartial"
-                            type="checkbox"
-                          />保存成功层</label
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="saving"
-                          @click="saveAnnotation(true)"
-                        >
-                          保存
-                        </button></template
-                      >
-                    </div>
-                  </div>
-                      <button aria-label="更多操作" popovertarget="save-options" class="save-more" @click="placeSave"><AppIcon name="down" :size="15"/></button>
-                      <div id="save-options" popover="auto" ref="saveOptions">
-                        <details v-if="historicalSnapshot?.id||(!isHistorical&&current.currentSnapshotId)"><summary>导出已保存版本</summary>
-                          <a v-for="format in ['json','md','txt']" :href="exportUrl(format)" download @click="$refs.saveOptions.hidePopover()">{{format.toUpperCase()}}</a>
-                        </details>
-                        <button v-if="sourceEditing||editing||candidate" :disabled="saving||editorBusy" class="danger-text" @click="$refs.saveOptions.hidePopover();sourceEditing?cancelSourceEditing():editing?cancelDraft():returnCurrent()"><AppIcon name="trash" :size="16"/>放弃修改</button>
+                      <div v-if="editing || (candidate && (saving || primarySave.kind === 'candidate' && !primarySave.disabled))"
+                        class="save-context">
+                        <span v-if="editing" class="draft-count" role="status">
+                          {{ saving ? '保存中' : historyLocked ? '有条目待处理' : '未保存' }}
+                          · {{ draftLayerCount }}/{{ Object.keys(taskNames).length }} 层
+                        </span>
+                        <label v-if="(editing ? draftLayerCount : completedLayers) < Object.keys(taskNames).length"
+                          class="caption checkbox-label">
+                          <input v-model="allowPartial" type="checkbox" :disabled="saving" />
+                          {{ editing ? "仅保存已有图层" : "保存成功层" }}
+                        </label>
+                        <label v-if="editing && !conflictReviewed" class="caption checkbox-label">
+                          <input v-model="conflictReviewed" type="checkbox" />已核对最新原文
+                        </label>
                       </div>
-                    </div>
+                      <div class="save-split" :class="{ 'has-menu': hasSaveMenu }">
+                        <button type="button" class="btn btn-primary save-primary"
+                          :disabled="primarySave.disabled" :aria-busy="saving || (sourceEditing && editorBusy)"
+                          @click="saveCurrent">
+                          <AppIcon v-if="primarySave.label === '已保存'" name="check" :size="16" />
+                          {{ primarySave.label }}
+                        </button>
+                        <template v-if="hasSaveMenu">
+                          <button type="button" aria-label="更多操作" popovertarget="save-options"
+                            class="save-more"><AppIcon name="down" :size="15" /></button>
+                          <div id="save-options" v-attached-menu popover="auto" ref="saveOptions">
+                            <button v-if="candidateLink" type="button"
+                              @click="$refs.saveOptions.hidePopover(); openCandidate(candidateLink.id)">
+                              <AppIcon name="jobs" :size="16" />查看自动候选
+                            </button>
+                            <details v-if="exportable">
+                              <summary>导出已保存版本</summary>
+                              <a v-for="format in ['json','md','txt']" :key="format"
+                                :href="exportUrl(format)" download @click="$refs.saveOptions.hidePopover()">
+                                {{ format.toUpperCase() }}
+                              </a>
+                            </details>
+                            <button v-if="sourceEditing || editing || candidate" type="button"
+                              :disabled="saving || editorBusy" :class="{ 'danger-text': editing || sourceEditing }"
+                              @click="$refs.saveOptions.hidePopover(); sourceEditing ? cancelSourceEditing() : editing ? cancelDraft() : returnCurrent()">
+                              <AppIcon :name="editing || sourceEditing ? 'trash' : 'arrow'" :size="16" />
+                              {{ editing || sourceEditing ? '放弃修改' : '返回当前版本' }}
+                            </button>
+                          </div>
+                        </template>
+                      </div>
                     </div>
                   </div>
 
@@ -2218,6 +2178,8 @@ function canExport() {
                   </div>
                 </section>
                 <ExtractionRail v-model:hidden="hiddenTags"
+                  :show-report="!candidate && !editing && Boolean(reportDocument.snapshot)"
+                  @report="viewFrequencies"
                   v-if="!sourceEditing"
                   :tasks="['ner', 'pos', 'sentiment', 'intent']"
                   :layers="insightLayers"
@@ -2238,34 +2200,11 @@ function canExport() {
                   :active-task="activeLayer"
                   @focus="focusInsight"
                 />
-                <aside v-if="!sourceEditing" ref="inspector" class="annotation-inspector">
+                <aside v-if="editing" ref="inspector" class="annotation-inspector">
                   <fieldset :disabled="saving" class="inspector-controls">
                     <header>
-                      <h2>
-                        {{ editing ? taskNames[activeLayer] + " · 条目" : "标注详情"
-                        }}<span>{{ displayItems.length }}</span>
-                      </h2>
+                      <h2>{{ taskNames[activeLayer] }} · 条目<span>{{ displayItems.length }}</span></h2>
                     </header>
-                    <div
-                      v-if="!editing" class="inspector-tabs"
-                      role="tablist"
-                      aria-label="编辑图层"
-                    >
-                      <button
-                        v-for="(name, task) in detailTaskNames"
-                        :key="task"
-                        role="tab"
-                        :aria-selected="detailLayer === task"
-                        :class="{ selected: detailLayer === task }"
-                        @click="
-                          activeLayer = task;
-                          focusedIds = [];
-                          clearSelection();
-                        "
-                      >
-                        {{ name }}
-                      </button>
-                    </div>
                     <button v-if="editing && activeLayer === 'ner' && entityReview && !draftLayers.ner && !selection"
                       type="button" class="text-action" @click="importEntityReview">
                       带入 {{ entityReview.rows.length }} 条{{ entityReview.source === 'local' ? '本地候选（待核对）' : '已定位实体' }}
@@ -2294,12 +2233,6 @@ function canExport() {
                         @cancel="extraEditIndex = null; clearSelection()"
                         @pending="pendingExtra"
                     /></KeepAlive>
-                    <p
-                      v-if="!editing && visibleLayers[detailLayer]?.error"
-                      class="inline-error"
-                    >
-                      {{ visibleLayers[detailLayer].error.message }}
-                    </p>
                     <template v-if="editing && activeLayer === 'segmentation'"
                       ><label class="caption" for="segmentationEditor"
                         >每行一个词，按原文顺序</label
@@ -2341,44 +2274,18 @@ function canExport() {
                           :aria-label="`词性 ${index + 1}`"
                         >
                           <option disabled value="">选择词性</option>
-                          <option v-for="label in meta?.posLabels" :key="label">
-                            {{ label }}
+                          <option v-for="label in meta?.posLabels" :key="label" :value="label">
+                            {{ labelNames[label] || label }}
                           </option>
                         </select></label
                       ></template
                     >
                     <template v-else
                       ><div v-if="!displayItems.length" class="inspector-empty">
-                        <AppIcon name="layers" /><strong>{{
-                          processing ? "等待这一层返回" : "还没有标注"
-                        }}</strong
-                        ><span>{{
-                          editing
-                            ? (['ner','keywords'].includes(activeLayer) ? "在正文选取文字，添加实体或关键词。" : "选择原文证据，填写上方条目。")
-                            : "开始自动标注，或进入人工标注。"
-                        }}</span
-                        ><button
-                          v-if="
-                            canAnnotate &&
-                            !editing &&
-                            !sourceEditing &&
-                            !isHistorical &&
-                            !processing &&
-                            !current.archived
-                          "
-                          class="text-action"
-                          @click="beginEditing()"
-                        >
-                          开始人工标注
-                        </button>
+                        <AppIcon name="layers" /><strong>还没有标注</strong>
+                        <span>{{ ['ner','keywords'].includes(activeLayer)
+                          ? "在正文选取文字，添加实体或关键词。" : "选择原文证据，填写上方条目。" }}</span>
                       </div>
-                      <FrequencyDetails
-                        v-if="!editing"
-                        :rows="detailRows"
-                        :task="detailLayer"
-                        :focused-ids="focusedIds"
-                        @focus="focusInspector"
-                      />
                       <div v-if="editing && (displayItems.length > 3 || rowQuery)" class="row-search">
                         <input v-model="rowQuery" type="search" class="form-control form-control-sm"
                           aria-label="筛选标注条目" placeholder="按词语或标签筛选" />
@@ -2480,7 +2387,7 @@ function canExport() {
                       </div>
                       <span v-if="activeLayer !== 'ner'"
                         >{{ taskNames[activeLayer] }} ·
-                        {{ editing ? "人工草稿" : "当前版本" }}</span
+                        人工草稿</span
                       >
                     </footer>
                   </fieldset>
