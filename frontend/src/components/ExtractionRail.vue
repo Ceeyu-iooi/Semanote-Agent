@@ -141,9 +141,6 @@ function choose(card, item = null) {
                   <input :aria-label="'显示' + group.name" type="checkbox"
                     :checked="!hidden.includes(group.key)" @change="toggleTag(group.key)" />
                   <HoverCard :label="group.name + ' · ' + group.count">
-                    <template v-if="card.task === 'pos'" #trigger>
-                      <span>{{ group.name }}</span><span class="tag-count">{{ group.count }}</span>
-                    </template>
                     <template #default="{ close }">
                       <strong>{{ group.name }} · {{ group.count }} 项</strong>
                       <button v-for="entry in group.entries" :key="entry.text" class="extraction-chip"

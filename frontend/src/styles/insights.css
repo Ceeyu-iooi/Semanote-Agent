@@ -66,39 +66,16 @@
 .tag-group .utility-button,.result-label{border:0;background:hsl(var(--hue) 86% 62%/.18);color:var(--text);font-size:13px;border-radius:8px;padding:6px 10px}
 .tag-group input:not(:checked)+button{opacity:.62}
 .workspace-app .extraction-groups{display:flex;flex-wrap:wrap;gap:4px}
-.workspace-app .extraction-pos .extraction-groups {
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(min(98px,100%),1fr));
-  gap:8px;
-}
-.extraction-pos .tag-group {
-  --category:var(--annotation-neutral);
-  margin:0;
-  display:flex;
-  align-items:center;
-  gap:5px;
-  min-width:0;
-}
+.extraction-pos .tag-group { --category:var(--annotation-neutral); }
 .extraction-pos .tag-group:is([data-label="ADJ"],[data-label="ADV"]) { --category:var(--annotation-person); }
 .extraction-pos .tag-group:is([data-label="NOUN"],[data-label="PROPN"]) { --category:var(--annotation-noun); }
 .extraction-pos .tag-group:is([data-label="VERB"],[data-label="AUX"]) { --category:var(--annotation-verb); }
 .extraction-pos .tag-group:is([data-label="NUM"],[data-label="DET"]) { --category:var(--annotation-time); }
 .extraction-pos .tag-group:is([data-label="PRON"],[data-label="INTJ"]) { --category:var(--annotation-money); }
 .extraction-pos .tag-group:is([data-label="ADP"],[data-label="SCONJ"],[data-label="CCONJ"],[data-label="PART"]) { --category:var(--accent-hover); }
-.extraction-pos .tag-group input { width:15px; height:15px; flex:none; cursor:pointer; accent-color:var(--category); }
+.extraction-pos .tag-group input { accent-color:var(--category); }
 .workspace-app .extraction-pos .tag-group > .utility-button {
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:5px;
-  min-width:0;
-  flex:1;
-  padding:6px 5px;
-  border-radius:9px;
-  font-size:13px;
-  font-weight:550;
-  white-space:normal;
-  overflow-wrap:anywhere;
+  border-radius:var(--radius-pill);
   border:1px solid color-mix(in srgb,var(--category) 17%,transparent);
   color:color-mix(in srgb,var(--category) 76%,var(--text));
   background:color-mix(in srgb,var(--category) 9%,var(--raised));
@@ -108,7 +85,6 @@
   color:color-mix(in srgb,var(--category) 30%,var(--text));
   background:color-mix(in srgb,var(--category) 25%,var(--raised));
 }
-.extraction-pos .tag-count { font-variant-numeric:tabular-nums; font-size:12px; }
 .workspace-app .extraction-pos .tag-group input:not(:checked) + button {
   background:transparent;
   color:var(--text-2);

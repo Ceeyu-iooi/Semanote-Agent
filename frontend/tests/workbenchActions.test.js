@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { posLabels } from "../../agent/contract.js";
 import { posNames, labelNames } from "../src/api.js";
-import { saveAction } from "../src/workbenchActions.js";
+import { draftSignature, saveAction } from "../src/workbenchActions.js";
 
 const document = {
   id: "doc", currentRevisionId: "rev", currentSnapshotId: "saved",
@@ -14,35 +14,60 @@ const candidate = {
 };
 const action = (patch = {}) => saveAction({ document, completedLayers: 1, conflictReviewed: true, ...patch });
 
-test("an idle document has an explicit save label, not an orphaned dropdown", () => {
-  assert.deepEqual(action(), { label: "已保存", disabled: true });
-  assert.deepEqual(action({ document: { id: "new" } }), { label: "保存", disabled: true });
-  assert.deepEqual(action({ historical: true }), { label: "只读", disabled: true });
-  assert.equal(action({ document: { ...document, archived: true }, candidate }).disabled, true);
+function feedback(patch, text) {
+  const result = action(patch);
+  assert.equal(result.kind, "notice");
+  assert.match(result.text, text);
+}
+
+test("未改动只给出已保存提示，未保存过的空文档、历史、归档和只读状态不会误报写入", () => {
+  feedback({}, /已保存，无需重复提交/);
+  feedback({ document: { ...document, snapshot: null, currentSnapshotId: null } }, /已保存，无需重复提交/);
+  feedback({ document: { id: "new" } }, /没有需要保存的修改/);
+  for (const view of [{}, { candidate }, { editing: true, draftCount: 2 }, { sourceEditing: true, sourceChanged: true }]) {
+    feedback({ ...view, historical: true }, /只读/);
+    feedback({ ...view, document: { ...document, archived: true } }, /只读/);
+  }
 });
 
-test("only a completed candidate owned by the writable revision can be published", () => {
-  for (const state of ["queued", "running", "failed", "interrupted"])
-    assert.equal(action({ candidate: { ...candidate, state } }).disabled, true);
+test("仅允许发布当前文档、当前修订且未保存过的成功候选", () => {
+  for (const state of ["queued", "running"])
+    feedback({ candidate: { ...candidate, state } }, /尚未完成/);
+  for (const state of ["failed", "interrupted"])
+    feedback({ candidate: { ...candidate, state } }, /没有可保存/);
   for (const state of ["success", "partialFailure"])
-    assert.deepEqual(action({ candidate: { ...candidate, state } }), { label: "保存", disabled: false, kind: "candidate" });
-  for (const patch of [{ id: null }, { revisionId: "past" }, { documentId: "other" }, { id: "first" }, { response: null }])
-    assert.equal(action({ candidate: { ...candidate, ...patch } }).disabled, true);
-  assert.equal(action({ candidate, completedLayers: 0 }).disabled, true);
-  assert.equal(action({ candidate, conflictReviewed: false }).disabled, true);
-  assert.equal(action({ candidate, document: { ...document, permissions: { annotate: false } } }).disabled, true);
+    assert.deepEqual(action({ candidate: { ...candidate, state } }), { kind: "candidate" });
+  for (const patch of [{ id: null }, { revisionId: "past" }, { documentId: "other" }])
+    feedback({ candidate: { ...candidate, ...patch } }, /不匹配/);
+  feedback({ candidate: { ...candidate, response: null } }, /没有可保存/);
+  feedback({ candidate: { ...candidate, id: "first" } }, /无需重复提交/);
+  feedback({ candidate, document: { ...document, snapshot: { jobId: candidate.id, producerKind: "manual" } } }, /人工校对/);
+  feedback({ candidate, completedLayers: 0 }, /没有可保存/);
+  feedback({ candidate, conflictReviewed: false }, /核对/);
+  feedback({ candidate, document: { ...document, permissions: { annotate: false } } }, /权限/);
 });
 
-test("unsaved manual and source states override candidates and cannot be double-submitted", () => {
+test("原文和人工编辑优先于候选，不能重复写入或跳过冲突、权限检查", () => {
   const manual = { editing: true, draftCount: 2, candidate };
-  assert.deepEqual(action(manual), { label: "保存", disabled: false, kind: "manual" });
-  assert.equal(action({ ...manual, conflictReviewed: false }).disabled, true);
-  assert.equal(action({ ...manual, draftCount: 0 }).disabled, true);
+  assert.deepEqual(action(manual), { kind: "manual" });
+  feedback({ ...manual, conflictReviewed: false }, /核对/);
+  feedback({ ...manual, draftCount: 0 }, /标注/);
+  feedback({ ...manual, document: { ...document, permissions: { annotate: false } } }, /权限/);
   const source = { candidate, sourceEditing: true, sourceChanged: true };
-  assert.deepEqual(action(source), { label: "保存原文", disabled: false, kind: "source" });
-  assert.equal(action({ ...source, sourceChanged: false }).disabled, true);
-  for (const view of [manual, source, { candidate }])
-    assert.deepEqual(action({ ...view, busy: true }), { label: "保存中…", disabled: true });
+  assert.deepEqual(action(source), { kind: "source" });
+  feedback({ ...source, sourceChanged: false }, /无需重复提交/);
+  feedback({ ...source, sourceConflict: true }, /核对/);
+  feedback({ ...source, document: { ...document, permissions: { editSource: false } } }, /权限/);
+  for (const view of [manual, source, { candidate }]) feedback({ ...view, busy: true }, /正在保存/);
+});
+
+test("撤销编辑后对象属性顺序不影响草稿，条目顺序、标签、空图层仍须区分", () => {
+  const original = { pos: [{ tokenIndex: 0, label: "NOUN" }], events: [{ roles: { subject: ["甲", "乙"] } }] };
+  const saved = draftSignature(original);
+  assert.equal(saved, draftSignature({ events: original.events, pos: [{ label: "NOUN", tokenIndex: 0 }] }));
+  assert.notEqual(saved, draftSignature({ ...original, pos: [{ tokenIndex: 0, label: "VERB" }] }));
+  assert.notEqual(saved, draftSignature({ ...original, events: [{ roles: { subject: ["乙", "甲"] } }] }));
+  assert.notEqual(saved, draftSignature({ ...original, ner: [] }));
 });
 
 test("all supported POS labels retain a unique code with the same Chinese caption across surfaces", () => {

@@ -70,11 +70,16 @@ body .developer-topbar .developer-return{margin:0;padding:11px 16px;color:var(--
 body .developer-topbar .developer-navigation .nav-link{background:none;border:0;color:var(--text-2);flex:none;box-shadow:none}
 body .developer-topbar .developer-navigation .nav-link.selected{color:var(--on-ink)}
 body .developer-topbar .theme-switch button{border-radius:50%;border:none}
-#member-actions,#save-options{position:fixed;inset:auto;margin:0;width:min(192px,calc(100vw - 16px));overflow:auto;border:1px solid var(--line);border-radius:16px;padding:6px;background:var(--raised);color:var(--text);box-shadow:0 12px 40px #161d3626}
+#member-actions,#save-options,#save-formats{position:fixed;inset:auto;margin:0;width:min(192px,calc(100vw - 16px));overflow:auto;border:1px solid var(--line);border-radius:16px;padding:6px;background:var(--raised);color:var(--text);box-shadow:0 12px 40px #161d3626}
 :is(#member-actions,#save-options) :is(button,a,summary){display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;border:0;border-radius:10px;background:none;text-decoration:none;color:inherit;font-size:14px;cursor:pointer}
 :is(#member-actions,#save-options) :is(button,a,summary):hover,button.brand[popovertarget]:hover{background:var(--bg-muted)}
-#save-options details a{padding:5px 32px}
-#save-options summary:after{content:"⌄";margin-left:auto}
+#save-options { width:min(176px,calc((100vw - 20px) * .55)); }
+#save-formats { width:min(132px,calc((100vw - 20px) * .45)); max-height:calc(100dvh - 16px); }
+#save-options :is(button,a) { gap:9px; padding:10px; overflow-wrap:anywhere; }
+#save-options :is(button,a):is(:focus-visible,[aria-expanded=true]) { background:var(--menu-hover); }
+#save-formats [aria-disabled=true] { color:var(--text-2); cursor:help; }
+#save-options .submenu-arrow { rotate:-90deg; margin-left:auto; }
+#save-options .export-icon { rotate:180deg; }
 #save-options .danger-text{color:var(--bs-danger-text-emphasis)}
 .workspace-app .orb-anchor .speech{overflow:visible;padding:10px;box-shadow:0 16px 48px #4d55b522,0 0 22px #8379fa14}
 .speech:before{content:"";position:absolute;top:-8px;left:var(--tip);width:14px;height:14px;transform:translateX(-50%) rotate(45deg);border:solid #999dff77;border-width:1px 0 0 1px;background:var(--raised)}
@@ -126,29 +131,19 @@ body .save-split :is(.save-primary,.save-more) {
   font-weight:550;
   border:0;
   border-radius:11px;
-  background:var(--ink-action);
-  color:var(--on-ink);
+  background:var(--menu-selection);
+  color:var(--color-on-dark);
   box-shadow:none;
 }
-body .save-split.has-menu .save-primary { border-radius:11px 0 0 11px; }
-body .save-split .save-primary:disabled {
-  opacity:1;
-  color:var(--text-2);
-  background:var(--bg-muted);
-}
+body .save-split .save-primary { border-radius:11px 0 0 11px; }
 body .save-split .save-more {
   padding:0 9px;
   border-radius:0 11px 11px 0;
-  border-inline-start:1px solid color-mix(in srgb,var(--on-ink) 28%,transparent);
+  border-inline-start:1px solid color-mix(in srgb,var(--color-on-dark) 28%,transparent);
 }
-body .save-split .save-primary:disabled + .save-more {
-  border-color:var(--line);
-  color:var(--text);
-  background:var(--bg-muted);
-}
-body .save-split :is(.save-primary,.save-more):hover:enabled {
-  background:var(--primary);
-  color:white;
+body .save-split :is(.save-primary,.save-more):is(:hover,[aria-expanded=true]) {
+  background:color-mix(in srgb,var(--menu-selection) 90%,black);
+  color:var(--color-on-dark);
   transform:none;
 }
 .save-split:has(:popover-open) .save-more svg,
@@ -168,7 +163,7 @@ body .editor-toolbar{flex-wrap:wrap;gap:8px}
   .immersive-workspace .editor-toolbar .hint-wrap select { padding-inline-start:6px; }
 }
 @media (pointer:coarse) {
-  body .save-split :is(.save-primary,.save-more) { min-width:44px; min-height:44px; }
+  body .save-split :is(.save-primary,.save-more), #save-options :is(button,a) { min-width:44px; min-height:44px; }
 }
 .candidate-recovery{padding:8px 16px;background:var(--bg-muted);border-radius:14px}
 .text-insights .frequency-details{height:clamp(370px,52vh,520px);overflow:auto;align-items:start}
