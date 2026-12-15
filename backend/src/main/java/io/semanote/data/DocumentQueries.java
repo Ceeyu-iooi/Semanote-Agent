@@ -51,7 +51,10 @@ public final class DocumentQueries {
     private static final String FULL_COLUMNS = LIST_COLUMNS + ",r.textBody";
 
     /** Filter values of one list request; {@code pattern} is the escaped LIKE pattern. */
-    public record Filters(Boolean archived, String source, String query, String pattern, boolean pending) {
+    public record Filters(Boolean archived, String source, String query, String pattern, boolean pending, boolean annotated) {
+        public Filters(Boolean archived,String source,String query,String pattern,boolean pending) {
+            this(archived,source,query,pattern,pending,false);
+        }
         public Filters(Boolean archived, String source, String query, String pattern) {
             this(archived, source, query, pattern, false);
         }
@@ -62,7 +65,12 @@ public final class DocumentQueries {
     /** WHERE clause shared by the count and page statements; parameters are appended in order. */
     private static String where(Filters filters, String scope) {
         StringBuilder sql = new StringBuilder(" WHERE ").append(scope);
-        if (filters.pending()) sql.append(" AND d.currentSnapshotId IS NULL");
+        if (filters.pending() || filters.annotated()) {
+            sql.append(filters.pending() ? " AND NOT (" : " AND (");
+            sql.append("d.currentSnapshotId IS NOT NULL OR EXISTS (SELECT 1 FROM annotationJob j "
+                    + "WHERE j.documentId=d.id AND j.revisionId=d.currentRevisionId "
+                    + "AND j.state IN ('success','partialFailure')))");
+        }
         if (filters.archived() != null) sql.append(" AND d.archived=?");
         if (!"all".equals(filters.source())) {
             // sourceJson->>'$.kind' is 'corpus', 'import' or 'manual'.
@@ -105,7 +113,7 @@ public final class DocumentQueries {
     public static Object[] pageParameters(Filters filters, int page, int size) {
         List<Object> values = whereParameters(filters);
         values.add(size);
-        values.add((page - 1) * size);
+        values.add((long) (page - 1) * size);
         return values.toArray();
     }
 
@@ -143,6 +151,10 @@ public final class DocumentQueries {
             "SELECT k.itemText AS itemText,SUM(k.itemCount) AS itemCount"
                     + " FROM snapshotKeywordCount k JOIN textDocument d ON d.id=k.documentId"
                     + " WHERE d.archived=FALSE AND d.currentSnapshotId=k.snapshotId AND d.currentRevisionId=k.revisionId AND ";
+
+    public static String metricTotalsSql(String scope) { return METRIC_TOTALS + scope + " GROUP BY m.task"; }
+    public static String labelTotalsSql(String scope) { return LABEL_TOTALS + scope + " GROUP BY l.task,l.label"; }
+    public static String keywordTotalsSql(String scope) { return KEYWORD_TOTALS + scope + " GROUP BY k.itemText"; }
 
     /** The document count shown by statistics: visible, non-archived documents. */
     public static final String DOCUMENT_COUNT = "SELECT COUNT(*) FROM textDocument d WHERE d.archived=FALSE AND ";

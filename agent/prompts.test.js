@@ -23,7 +23,7 @@ const ALL_TASKS = [
 ];
 
 test("prompt version marks the stable-prefix contract", () => {
-  assert.equal(promptVersion, "2.13.0");
+  assert.equal(promptVersion, "2.17.0");
   assert.match(systemPrompt, /sentenceIndex,句内出现序号/);
   assert.ok(systemPrompt.length > 1000, "system prompt keeps the full rule set");
 });
@@ -56,6 +56,9 @@ test("system prompt keeps safety, schema and grounding rules", () => {
     "ner:",
     "relations:",
     "events:",
+    "同一处事实只列一次",
+    "不同的事实分别保留",
+    "不从前一事件沿用日期",
     "sentiment:",
     "intent:",
     "semantic:",

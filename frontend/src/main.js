@@ -6,10 +6,10 @@ import "./styles/workspace.css";
 import "./styles/settings.css";
 import "./styles/developer.css";
 import "./styles/git.css";
-import App from "./App.vue";
+
 import SessionGate from "./components/SessionGate.vue";
 import "./styles/collaboration.css";
-import DeveloperCenter from "./components/DeveloperCenter.vue";
+
 import { reveal } from "./motion.js";
 import "./styles/interaction.css";
 import "./styles/review-workspace.css";
@@ -40,6 +40,8 @@ try {
 
 import Skeleton from "./components/Skeleton.vue";
 import "./styles/insights.css";
+import "./styles/flow.css";
+import "./styles/smark.css";
 // Measure the selected control after layout, including font or viewport changes.
 const slide={
   mounted(el){

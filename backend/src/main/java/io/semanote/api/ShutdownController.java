@@ -1,6 +1,7 @@
 package io.semanote.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.semanote.service.CollaborationService;
 import io.semanote.service.JobService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -27,17 +28,20 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ShutdownController {
     private final Gate gate;
     private final JobService jobs;
+    private final CollaborationService collaboration;
     private final ConfigurableApplicationContext application;
     private final String token;
     private final String node;
     private final Path root;
 
-    public ShutdownController(Gate gate, JobService jobs, ConfigurableApplicationContext application,
+    public ShutdownController(Gate gate, JobService jobs, CollaborationService collaboration,
+                              ConfigurableApplicationContext application,
                               @Value("${semanote.managed-token}") String token,
                               @Value("${semanote.node}") String node,
                               @Value("${semanote.project-root}") String root) {
         this.gate = gate;
         this.jobs = jobs;
+        this.collaboration = collaboration;
         this.application = application;
         this.token = token;
         this.node = node;
@@ -59,6 +63,9 @@ public class ShutdownController {
         if (token.isBlank() || !InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
                 || (!command && !browser)) {
             throw new ApiFailure(403, "localShutdownOnly", "请在运行服务的电脑上，通过本机地址退出。");
+        }
+        if (!command && collaboration.enabled) {
+            collaboration.requireAdmin();
         }
         if (!body.path("confirm").isBoolean() || !body.path("confirm").asBoolean())
             throw new ApiFailure(400, "shutdownConfirmationRequired", "请确认关闭本地服务。");

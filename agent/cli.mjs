@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { annotate } from "./agent.js";
 import { parseStrictJson } from "./json.js";
-import { readJson } from "./provider.js";
+import { readJson, runtimeRoot } from "./provider.js";
 import { validateRequest } from "./contract.js";
 export async function main(args = process.argv.slice(2)) {
   const option = (name) => {
@@ -38,7 +38,7 @@ export async function main(args = process.argv.slice(2)) {
       "Use --consent only when authorized to send this input to the selected supplier",
     );
   const settings = await readJson(
-      resolve("profile/runtime/model-providers.json"),
+      resolve(runtimeRoot, "model-providers.json"),
       { providers: [] },
     ),
     provider = option("--provider") || settings.provider,

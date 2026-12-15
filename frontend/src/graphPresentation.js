@@ -1,3 +1,75 @@
+// Only the extractor's explicit label carries a source. A name or a word in the
+// evidence is never enough to turn a party's argument into a court finding.
+const judgmentSources = new Map([
+  ["原告主张", ["主张", "amber", "原告的说法，不代表法院认定。"]],
+  ["被告抗辩", ["抗辩", "organization", "被告的答辩，不代表法院采纳。"]],
+  ["公诉指控", ["指控", "amber", "指控不等于定罪。"]],
+  ["辩护意见", ["辩护", "organization", "辩护方的意见，不代表法院采纳。"]],
+  ["上诉请求", ["上诉", "amber", "上诉请求不等于二审结果。"]],
+  ["举证材料", ["材料", "organization", "材料所载内容不代表法院采信。"]],
+  ["法院查明", ["查明", "teal", "查明的事实以对应原文为准。"]],
+  ["法院认定", ["认定", "teal", "认定范围以对应原文为准。"]],
+  ["裁判结果", ["裁判", "blue", "裁判内容不代表已经履行。"]],
+  ["诉讼程序", ["程序", "blue", "程序记录不代表实体认定，未到庭不等于承认。"]],
+]);
+
+/** Index individual evidence, not aggregated links (one pair can have conflicting accounts). */
+export function judgmentIndex(records, task) {
+  const byId = new Map(), counts = new Map();
+  for (const { label, itemId } of records) {
+    if (!itemId || typeof label !== "string") continue;
+    let source;
+    if (task === "relations" && label === "诉讼身份") {
+      source = { name: label, short: "身份", tone: "blue", note: "文书中的身份称谓不代表责任认定。" };
+    } else {
+      const [name, action, extra] = label.split("·", 3);
+      if (!judgmentSources.has(name) || !action || action !== action.trim() || extra !== undefined) continue;
+      const [short, tone, note] = judgmentSources.get(name);
+      source = { name, short, tone, note };
+    }
+    byId.set(itemId, source);
+    if (!counts.has(source.name)) counts.set(source.name, { ...source, count: 0 });
+    counts.get(source.name).count++;
+  }
+  return { byId, sources: [...counts.values()] };
+}
+
+/** The SVG truncates long edge captions. Never show the first source as if it covered every record. */
+export function judgmentLink(edge, byId) {
+  if (!byId.size) return {};
+  const categories = new Set(), labels = new Map();
+  for (const { itemId, label } of edge.records) {
+    const source = byId.get(itemId);
+    categories.add(source?.short);
+    if (!labels.has(label)) labels.set(label, { label, tone: source?.tone || "blue", count: 0 });
+    labels.get(label).count++;
+  }
+  if (categories.size === 1 && categories.has(undefined)) return {};
+  const mixed = categories.size > 2 || categories.has(undefined);
+  return {
+    caption: mixed ? "多类标注" : categories.size === 2 ? [...categories].join("/") : edge.label,
+    badges: [...labels.values()],
+  };
+}
+
+/** Multiple explicit introductions can share a node name without resolving who is who. */
+export function judgmentSharedNames(relations) {
+  const names = new Map();
+  for (const relation of relations) {
+    if (relation.label !== "诉讼身份") continue;
+    const name = relation.subject?.itemText, role = relation.object?.itemText;
+    if (!name || !role) continue;
+    if (!names.has(name)) names.set(name, { roles: new Set(), spans: new Set() });
+    const mentions = names.get(name);
+    mentions.roles.add(role);
+    for (const { start, end } of relation.subject.spans || [])
+      if (Number.isInteger(start) && Number.isInteger(end) && end > start)
+        mentions.spans.add(start + ":" + end);
+  }
+  return new Set([...names].filter(([, { roles, spans }]) => roles.size > 1 || spans.size > 1)
+    .map(([name]) => name));
+}
+
 /** Group opposite directions into one visual link while retaining every evidence record. */
 export function groupRelationships(relations) {
   const groups = new Map();
@@ -9,9 +81,24 @@ export function groupRelationships(relations) {
   return [...groups.values()];
 }
 
+/** Draw the two directions separately, but fold repeated evidence for each direction.
+ * Both links remain traversable by the viewer. The labels never replace the full record list. */
+export function directedRelationships(relations) {
+  return groupRelationships(relations).flatMap(pair => {
+    const from = pair.subject.itemText;
+    return [true, false].flatMap(forward => {
+      const records = pair.records.filter(record => (record.subject.itemText === from) === forward);
+      if (!records.length) return [];
+      const labels = [...new Set(records.map(item => item.label).filter(Boolean))];
+      return [{ ...records[0], records, label: labels.join("、") || "关联" }];
+    });
+  });
+}
+
 /** Same literal names share a display node, never a claim of resolved identity. */
 export function relationshipGraph(relations = [], entities = [], text = "") {
   const nodes = new Map();
+  const chars = Array.isArray(text) ? text : Array.from(text || "");
   function add(name, entity = null) {
     if (!name) return;
     if (!nodes.has(name))
@@ -28,7 +115,7 @@ export function relationshipGraph(relations = [], entities = [], text = "") {
       node.label ||= entity.label;
       node.count += entity.spans?.length || 0;
       for (const span of entity.spans || []) {
-        const chars = Array.from(text);
+        if (span.start < 0 || span.end > chars.length || span.end <= span.start) continue;
         let start = span.start,
           end = span.end;
         while (start > 0 && !/[。！？\n]/u.test(chars[start - 1])) start--;
@@ -61,7 +148,7 @@ export function relationshipGraph(relations = [], entities = [], text = "") {
         text: `${relation.label} → ${relation.object.itemText}`,
         itemId: relation.itemId,
       });
-      object.facts.push({
+      if (subject !== object) object.facts.push({
         text: `${relation.label} ← ${relation.subject.itemText}`,
         itemId: relation.itemId,
       });
@@ -83,11 +170,14 @@ export function eventTime(item) {
   const value = (item.roles?.time || [])
     .map((entry) => entry.itemText)
     .join("、");
-  const match = value.match(
-    /(\d{4})(?:年|-|\/)(\d{1,2})(?:月|-|\/)(\d{1,2})日?/u,
+  // Do not pick the first date of a range, an impossible day or a relative date.
+  const match = value.trim().match(
+    /^(\d{4})(?:年(\d{1,2})月(\d{1,2})[日号]?|([-/.])(\d{1,2})\4(\d{1,2}))(.*)$/u,
   );
-  if (!match) return { value: value || "时间未标明", timestamp: null };
-  const [, y, m, d] = match.map(Number),
+  const time = /^[ T]?(?:凌晨|上午|下午|晚上|中午)?(?:[01]?\d|2[0-3])(?:[:：][0-5]\d(?:[:：][0-5]\d)?|[时点](?:[0-5]?\d分)?)$/u;
+  if (!match || (match[7] && (!time.test(match[7]) || (/^\d/u.test(match[7]) && !/[日号]/u.test(value)))))
+    return { value: value || "时间未标明", timestamp: null };
+  const y = Number(match[1]), m = Number(match[2] || match[5]), d = Number(match[3] || match[6]),
     date = new Date(Date.UTC(y, m - 1, d));
   return {
     value,
@@ -100,9 +190,17 @@ export function eventTime(item) {
   };
 }
 
+/** Keep all same-day records; fall back to code-point position and input order, not a model-supplied index. */
+export function orderedEvents(items) {
+  return items.map((item, index) => ({ item, index, ...eventTime(item) }))
+    .sort((a, b) => (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity)
+      || (a.item.spans?.[0]?.start ?? Infinity) - (b.item.spans?.[0]?.start ?? Infinity)
+      || a.index - b.index);
+}
+
 /** One neighbouring sentence on each side, sliced from original code points. */
 export function eventContext(text, item) {
-  const chars = Array.from(text || ""),
+  const chars = Array.isArray(text) ? text : Array.from(text || ""),
     span = item.spans?.[0];
   if (!span) return item.itemText;
   let start = span.start,

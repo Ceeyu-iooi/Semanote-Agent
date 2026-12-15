@@ -1,0 +1,12 @@
+torch @ https://download.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp312-cp312-linux_x86_64.whl#sha256=59e78aa0c690f70734e42670036d6b541930b8eabbaa18d94e090abf14cc4d91
+hanlp==2.1.8
+hanlp-common==0.0.24
+hanlp-downloader==0.0.25
+hanlp-trie==0.0.5
+phrasetree==0.0.9
+transformers==4.48.3
+huggingface-hub==0.36.2
+tokenizers==0.21.4
+numpy==1.26.4
+scipy==1.15.3
+sentencepiece==0.2.3

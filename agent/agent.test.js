@@ -325,6 +325,15 @@ test("event context expansion never invents or rewrites source text", () => {
     "我把书放好，明天继续阅读。",
   );
   assert.equal(item.itemText, "我把书放好，明天继续阅读。");
+  const quoted = "他说：“你好。”然后走了。";
+  assert.equal(
+    sentenceEvidence([{ itemText: "他说：“你好。”", label: "发言" }], quoted)[0].itemText,
+    "他说：“你好。”",
+  );
+  assert.equal(
+    sentenceEvidence([{ itemText: "然后走了。", label: "离开" }], quoted)[0].itemText,
+    "然后走了。",
+  );
 });
 test("isolated surrogates cannot match a half of an original emoji", () => {
   assert.deepEqual(positions("😀甲", "\ude00"), []);

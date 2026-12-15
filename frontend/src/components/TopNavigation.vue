@@ -1,6 +1,7 @@
 <script setup>
 // Vue port of Papilot src/web/main.tsx sidebar and task rows (MIT).
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
+import { vAttachedMenu } from "../attachedMenu.js";
 import { request } from "../api.js";
 import ActivityOrb from "./ActivityOrb.vue";
 import ModelPicker from "./ModelPicker.vue";
@@ -11,7 +12,7 @@ import { documentStatus } from "../annotationPresentation.js";
 import { avatars } from "../avatars.js";
 import logo from "../assets/semanote.svg";
 const props = defineProps({
-  providers: Array,
+  providers: Array, submission:Object, recentImports:Array,
   jobs: { type: Array, default: () => [] },
   page: String, currentJob:Object, progress:Object, importing:Boolean,
   activeCount: Number,
@@ -177,7 +178,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
   >
     <header class="sidebar-header">
       <button class="project-switcher" @click="navigate('dashboard')">
-        <img :src="logo" alt="" width="32"/><span class="project-switcher-name">Semanote</span></button
+        <img :src="logo" alt="" width="32"/><span class="project-switcher-name"><svg width="89" height="26" viewBox="0 0 108 30" role="img" aria-label="Smark"><path fill="none" stroke="currentColor" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round" d="M18 7C14 1 3 3 3 9s16 4 16 11-12 8-17 3M26 25V11m0 5a6 6 0 0 1 12 0v9-9a6 6 0 0 1 12 0v9M72 11v14m0-7a7.5 7.5 0 1 0 0 .1M79 25V11m0 6q2-7 8-6M92 4v21m12-14-12 9m5-4 8 9"/></svg></span></button
       ><button
         class="icon-button collapse-control"
         :aria-label="collapsed ? '固定侧栏' : '收起侧栏'" :aria-expanded="!collapsed"
@@ -203,7 +204,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
         }}</small>
       </button>
     </nav>
-    <button class="new-text" @click="expanded = false; emit('create')"><AppIcon name="plus" :size="16"/>新建文本</button>
+    <button class="new-text" @click="expanded = false; emit('create')"><AppIcon name="plus" :size="16"/>导入数据集</button>
     <div class="task-list-tools">
       <label class="sidebar-search"
         ><AppIcon name="search" :size="16" /><input
@@ -255,7 +256,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       </p>
     </div>
     <footer class="sidebar-footer">
-      <button class="brand" @click="settings">
+      <button class="brand" popovertarget="member-actions">
         <img class="member-avatar" :src="avatars[sessionUser?.avatar ?? 0]" alt=""/><span><small>{{
             sessionUser?.displayName || sessionUser?.username || "本机用户"
           }}</small></span
@@ -263,6 +264,11 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       ><button class="icon-button" aria-label="设置" @click="settings">
         <AppIcon name="settings" :size="20" />
       </button>
+      <div v-attached-menu:top popover="auto" id="member-actions" ref="memberMenu">
+        <button @click="$refs.memberMenu.hidePopover();settings()"><AppIcon name="settings"/>设置</button>
+        <a href="/developer"><AppIcon name="code"/>开发者中心</a>
+        <button @click="$refs.memberMenu.hidePopover();emit('exit')"><AppIcon name="logout"/>{{sessionUser?.authEnabled?'退出登录':'退出工作区'}}</button>
+      </div>
     </footer>
   </aside>
   <header class="workspace-navigation">
@@ -279,7 +285,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
         <AppIcon :name="icon" :size="16"/>{{ label }}
       </button>
     </nav>
-    <ActivityOrb :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
+    <ActivityOrb :submission="submission" :recent-imports="recentImports" :jobs="jobs" :current-job="currentJob" :progress="progress" :importing="importing" @queue="navigate('jobs')" />
     <ModelPicker v-model="provider" :providers="providers" @configure="emit('configure')"/>
   </header>
 </template>

@@ -20,7 +20,7 @@ Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并
 - GET /api/v1/model-logs：provider/model/state/cache/query/page/size/sort 筛选；返回同一筛选快照的 rows/total/summary 及完整可选供应商/模型。`taskSeries` 在表格分页之前按非空 `jobId` 汇总最近最多 50 个标注任务；`dailySeries` 按北京时间日期汇总筛选后的全部调用，按日期升序返回，缓存命中率以缓存 Token 除以输入 Token 计算。远程输入、输出和缓存用量不完整时对应值为 null，本地复用单独计数。读取本地脱敏元数据，不估算货币费用。
 - 每日图表为无调用记录的日期补充零值；只有本地复用、没有远程请求的日期，供应商缓存率按界面约定显示为零。已有远程请求但供应商未报告用量时仍显示未知，不虚构零值。
 - 分块进度反映已实际处理的文本块，成功图层只在完整合并校验后返回。缓存命中也重新建立本次修订/结果身份并验证跨度。
-- 缺省恢复新任务使用当前所选供应商配置；不自动重试或切换。正文、标注草稿、候选、保存快照和历史原文状态互相区分，历史无快照时不可导出当前版本。
+- 缺省恢复新任务使用当前所选供应商配置；默认不自动重试，也不切换供应商。用户可在新任务勾选 `autoRepair: true`：每篇最多额外请求一次同一模型，仅补尚未通过校验的分块层；网络超时、限流、鉴权或拒绝不自动重放。手工重试不继承这项额外调用授权。回执及执行统计区分是否开启、实际额外请求次数及补回的分块层数。正文、标注草稿、候选、保存快照和历史原文状态互相区分，历史无快照时不可导出当前版本。
 
 以下为原 P04/P05 交付时的四层约定，冲突处以本节及 0.1.1 用户决策为准。
 
@@ -83,7 +83,7 @@ Java 21 和 Spring Boot 3.5 提供 REST，通过 JDBC 复用 MySQL 8.4 表，并
 
 ## 文本库读取与归档
 
-GET /documents?page=1&size=24 只返回页内摘要，query 按标题和正文子串匹配，pending=true 限未保存，archived=true 限回收站。selection=true 单独返回全部匹配项的 id、rowVersion、currentRevisionId 和 title。GET /documents/pinned?ids= 接受最多 16 个逗号分隔的编号，返回未归档置顶元数据。
+GET /documents?page=1&size=24 只返回页内摘要，query 按标题和正文子串匹配，pending=true 限未保存，archived=true 限回收站。selection=true 单独返回全部匹配项的 id、rowVersion、currentRevisionId 和 title。GET /documents/pinned?ids= 接受最多 16 个逗号分隔的编号，返回未归档置顶元数据（id、title、rowVersion、currentRevisionId、currentSnapshotId、updatedAt）。侧栏按文档和当前修订匹配自动标注任务，未在最近一页的置顶文本使用同一规则。
 
 POST /documents/archive-selection 接受 1 至 50000 个 {id,rowVersion} 的数组，成功返回 {count}，重复编号返回 400，版本或归档状态冲突返回 409，事务整体回滚。单条恢复沿用原接口。
 
@@ -92,3 +92,9 @@ POST /documents/archive-selection 接受 1 至 50000 个 {id,rowVersion} 的数�
 GET /auth/me 返回 avatar（0 到 7）。POST /auth/avatar 只接受当前用户的头像编号，其他编号返回 400。workspaceAvatar 和 versionAuthor 在启动时增量建表。修订和快照新增时记录会话用户名，旧记录作者留空。
 
 GET /model-logs 支持 dataset（导入批次、manual 或 unknown）及 UTC ISO 时间范围 from（含）和 until（不含）。按筛选后的全部记录聚合 modelTokens 和 setTokens，明细排序后分页。日期选择采用北京时间。
+
+## 共享团队与回收站
+
+- 认证模式下 POST `/api/v1/auth/register` 接收 username、password、confirmation。账号为 3–64 位英文、数字或 ._-，密码为 12–256 个字符。注册复用登录限流和 Cookie，角色固定为 member。
+- 文本列表和全选共用筛选。annotated=true 包含当前快照或当前修订成功、部分成功的任务。pending=true 取其补集。
+- POST `/api/v1/documents/{id}/purge` 携带 rowVersion。仅彻底删除已归档且无协作记录、无进行中任务的文本。事务清除修订、任务、版本作者、快照和统计。外部备份、独立缓存和导入源文件不受影响。

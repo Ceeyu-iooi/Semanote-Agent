@@ -5,7 +5,7 @@ import LingxiChart from "./charts/LingxiChart.vue";
 import UsageCharts from "./UsageCharts.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
 const data = ref(null),
-  busy = ref(false),
+  busy = ref(true),
   error = ref(""),
   expanded = ref(null);
 const filters = reactive({
@@ -19,7 +19,8 @@ const filters = reactive({
   size: 20,
 });
 let sequence = 0,
-  timer;
+  timer,
+  resettingPage = false;
 const options = ref({});
 const summary = computed(() => data.value?.summary || {});
 async function load() {
@@ -48,12 +49,25 @@ watch(
     sequence++;
     busy.value = true;
     expanded.value = null;
-    filters.page = 1;
+    if (filters.page !== 1) {
+      resettingPage = true;
+      filters.page = 1;
+    }
     clearTimeout(timer);
     timer = setTimeout(load, 180);
   },
 );
-watch(() => filters.page, () => {clearTimeout(timer); load();});
+watch(
+  () => filters.page,
+  () => {
+    if (resettingPage) {
+      resettingPage = false;
+      return;
+    }
+    clearTimeout(timer);
+    load();
+  },
+);
 onMounted(load);
 onUnmounted(() => {
   sequence++;
@@ -92,7 +106,7 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
       </button>
     </div>
     <p v-if="error" class="feedback error-feedback" role="alert">{{ error }}</p>
-    <Skeleton v-if="busy && !data"/><div class="period-buttons"><div class="segments" v-slide>
+    <Skeleton v-if="busy && !data" layout="usage"/><template v-else><div class="period-buttons"><div class="segments" v-slide>
       <button v-for="label in ['今天','本周','本月','24H','7D','30D','90D','全部','自定义']" :key="label"
         :aria-pressed="label===period" @click="selectRange(label)">{{label}}</button>
       </div><template v-if="period==='自定义'">
@@ -132,7 +146,7 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
       <span>远程请求 <b>{{ summary.calls }}</b> 次</span>
 
     </div>
-    <UsageCharts :until="filters.until" v-if="data" :series="data.dailySeries || []" />
+    <UsageCharts :hours="data.hourlySeries" :until="filters.until" v-if="data" :series="data.dailySeries || []" />
     <div v-if="data" class="usage-shares">
       <section v-for="(rows,title) in {'模型用量占比':groups(data.modelTokens),'文本集用量占比':groups(data.setTokens,data.datasets)}" :key="title">
         <h2>{{title}}</h2>
@@ -304,14 +318,7 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
         </button>
       </div>
     </section>
-    <p class="caption muted mt-3">
-      Token 以供应商返回的用量为准。{{
-        summary.unknownUsage || 0
-      }}
-      条请求未取得完整用量，{{
-        summary.unknownCacheUsage || 0
-      }}
-      条未取得缓存用量。等效价值仅计入可估价的请求。日志不含原文与密钥。
-    </p>
+    <p v-if="summary.unknownUsage" class="caption muted">{{summary.unknownUsage}} 条请求缺少完整用量</p>
+    </template>
   </section>
 </template>

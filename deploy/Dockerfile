@@ -15,7 +15,10 @@ WORKDIR /src
 COPY backend/pom.xml backend/pom.xml
 COPY tools/maven-cn-settings.xml /src/maven-settings.xml
 COPY backend/src backend/src
-RUN --mount=type=cache,target=/root/.m2 mvn -B -s /src/maven-settings.xml -f backend/pom.xml verify
+# Java integration tests execute the same local Node bridge as the runtime.
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
+COPY agent agent
+RUN --mount=type=cache,target=/root/.m2 node --version && mvn -B -s /src/maven-settings.xml -f backend/pom.xml verify
 
 FROM eclipse-temurin:21-jre-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* && git config --system --add safe.directory /app

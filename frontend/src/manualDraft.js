@@ -1,5 +1,10 @@
 import { sourcePositions } from "./annotationPresentation.js";
 
+/** Inline cancel, dialog close and navigation must protect the same edits. */
+export function sourceDraftChanged(editor) {
+  return editor.title !== editor.originalTitle || editor.text !== editor.originalText;
+}
+
 /** Only capture the affected layer and its dependants, never the whole document. */
 export function captureEdit(layers, task) {
   const keys = task === "segmentation" ? [task, "pos"] : [task];

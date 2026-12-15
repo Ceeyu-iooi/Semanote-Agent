@@ -8,7 +8,15 @@
 *.csv binary
 
 # Preserve Archify Viewer bytes and its artifact-bound verification receipts.
-docs/diagrams/*.html -whitespace
+docs/diagrams/*.html -whitespace linguist-documentation
 
 # Preserve third-party skill source bytes and their manifest digests.
 skill/** -text -whitespace
+
+# Only vendored packages under skill/; keep tools/ and application sources detectable.
+skill/*/** linguist-vendored
+
+# Offline design and workflow views are documentation, not the Vue app.
+docs/design/*.html linguist-documentation
+docs/*.html linguist-documentation
+tools/workflow-fragment.html linguist-documentation

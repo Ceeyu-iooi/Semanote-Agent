@@ -1,4 +1,8 @@
-import { reconcileEntities } from "./entityEvidence.js";
+import { assertionLabel, assertionSignature, convertAssertions } from "./assertionEvidence.js";
+import { timeEvidence } from "./timeEvidence.js";
+import { moneyEvidence } from "./moneyEvidence.js";
+import { maskedPeople, organizationHints, reconcileEntities } from "./entityEvidence.js";
+import { canonicalEntityMatcher } from "./unicodeEvidence.js";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -26,9 +30,11 @@ import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
 import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
-import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences } from "./grounding.js";
+import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
 
-import { buildMentions, expandRole, usesMentions } from "./hybrid.js";
+import { judgmentReconciler } from "./judgmentEvidence.js";
+import { localItems } from "./localAnnotation.js";
+import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
 /** 与实际请求的末尾斜杠和 JSON 默认值一致。先查规范写入位置，再兼容旧键。 */
@@ -39,32 +45,172 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.8.1";
-/** Bounded, lossless chunks; only source boundaries are used and no text is trimmed. */
-export function chunks(text, limit = 650, retained = []) {
-  const chars = Array.from(text),
-    result = [];
+export const adapterVersion = "2.11.0";
+const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
+
+const chunkDelimiters = new Map(Object.entries({
+  "“": "”", "‘": "’", "「": "」", "『": "』", "（": "）", "【": "】",
+  "《": "》", "〈": "〉", "(": ")", "[": "]", '"': '"',
+}));
+
+// Prefer real sentence breaks. A top-level Chinese comma is a fallback; ASCII
+// commas are not safe (e.g. a currency amount). Keep punctuation inside balanced
+// quoted/bracketed material from attracting a split before its closing marks.
+function chunkBreakStrength(chars) {
+  const strength = new Uint8Array(chars.length + 1);
+  const closing = [];
+  let sentenceEnd = false;
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (c === "\r" || c === "\n") {
+      closing.length = 0;
+      strength[i + 1] = 2;
+      sentenceEnd = false;
+    } else if (closing.length && c === closing.at(-1)) {
+      closing.pop();
+      if (!closing.length && sentenceEnd) strength[i + 1] = 2;
+    } else if (chunkDelimiters.has(c)) {
+      closing.push(chunkDelimiters.get(c));
+      sentenceEnd = false;
+    } else if (/[。！？!?；;]/u.test(c)) {
+      sentenceEnd = true;
+      if (!closing.length) strength[i + 1] = 2;
+    } else {
+      sentenceEnd = false;
+      if (!closing.length && c === "，") strength[i + 1] = 1;
+    }
+  }
+  return strength;
+}
+
+// Compute evidence before partitioning. Only use text-derived signals so
+// changing the task list or losing an optional worker cannot move boundaries.
+function evidenceRanges(text) {
+  const ranges = [...organizationHints(text), ...maskedPeople(text), ...moneyEvidence(text)]
+    .map(({ start, end }) => [start, end]);
+  for (const { start, word } of timeEvidence(text))
+    ranges.push([start, start + Array.from(word).length]);
+  // Keep numeric identifiers, decimal amounts and dates together even when
+  // the surrounding context is insufficient to classify them.
+  let offset = 0, cp = 0;
+  for (const match of text.matchAll(/[0-9]+(?:[./,:：，年月日时分-][0-9]+)*(?:[年月日号时分秒]|(?:万|亿)?元)?/gu)) {
+    cp += Array.from(text.slice(offset, match.index)).length;
+    offset = match.index;
+    ranges.push([cp, cp + match[0].length]);
+  }
+  return ranges;
+}
+
+// A long periodic list is a copying trap for token generation. Find its
+// shortest exact period using a prefix table, then let planChunks infer
+// identical units once. Ordinary prose, quotes and repeated sentences stay
+// on the normal sentence path. Never cross an indivisible source range.
+function periodicList(chars, start, ceiling, preferred) {
+  if (ceiling - start < 128) return null;
+  const prefix = new Uint32Array(ceiling - start);
+  let period = 0, covered = 0, separator = false;
+  for (let i = 0; i < prefix.length; i++) {
+    const c = chars[start + i];
+    if (c === "、" || c === "，") separator = true;
+    else if (!/[\p{L}\p{N} ]/u.test(c)) break;
+    if (!i) continue;
+    let k = prefix[i - 1];
+    while (k && c !== chars[start + k]) k = prefix[k - 1];
+    if (c === chars[start + k]) k++;
+    prefix[i] = k;
+    const size = i + 1 - k;
+    if (separator && i + 1 >= 128 && size >= 8 && i + 1 >= 4 * size && (i + 1) % size === 0) {
+      period = size;
+      covered = i + 1;
+    }
+  }
+  if (!period) return null;
+  const stride = Math.ceil(32 / period) * period;
+  let end = start + Math.floor(covered / stride) * stride;
+  // Do not strand closing marks or a separator in a new request.
+  if (end < chars.length && /[\p{P}\s]/u.test(chars[end])) end -= stride;
+  if (end - start < 2 * stride) return null;
+  for (let i = start + stride; i <= end; i += stride)
+    if (!preferred[i]) return null;
+  return { stride, end };
+}
+
+/** Bounded, lossless chunks. Boundaries may not split graphemes (such as
+ * emoji sequences or CRLF) or previously validated tokens. A single indivisible
+ * unit larger than the nominal budget is kept whole so the loop still advances. */
+export function chunks(text, limit = 650, retained = [], protectedRanges) {
+  requireValue(Number.isSafeInteger(limit) && limit >= 1, "invalidChunkLimit");
+  const chars = Array.from(text);
+  if (chars.length === 0) return [];
+  if (chars.length <= limit && chars.length < 128) return [{ text, start: 0 }];
+  const legal = new Uint8Array(chars.length + 1);
+  legal[0] = 1;
+  let pos = 0;
+  for (const { segment } of graphemeSegmenter.segment(text)) {
+    pos += Array.from(segment).length;
+    legal[pos] = 1;
+  }
+  for (const { spans: [span] } of retained) legal.fill(0, span.start + 1, span.end);
+  // Preferred boundaries are soft constraints. Overlapping or overlong
+  // evidence must never force an oversized request or split a retained token.
+  const preferred = legal.slice();
+  for (const [from, to] of protectedRanges ?? evidenceRanges(text)) {
+    if (from >= 0 && to <= chars.length && to - from <= limit)
+      preferred.fill(0, from + 1, to);
+  }
+  const breakStrength = chunkBreakStrength(chars);
+  const result = [];
   let start = 0;
-  let tokenIndex = 0;
   while (start < chars.length) {
-    let end = Math.min(chars.length, start + limit);
+    const ceiling = Math.min(chars.length, start + limit);
+    const list = periodicList(chars, start, ceiling, preferred);
+    if (list) {
+      while (start < list.end) {
+        result.push({ text: chars.slice(start, start + list.stride).join(""), start });
+        start += list.stride;
+      }
+      continue;
+    }
+    let end = ceiling;
     if (end < chars.length) {
-      for (let i = end; i > start + Math.floor(limit / 2); i--)
-        if (/[。！？!?；;\n]/u.test(chars[i - 1])) {
+      let soft = 0;
+      for (let i = end; i > start + Math.floor(limit / 2); i--) {
+        if (!preferred[i]) continue;
+        if (breakStrength[i] === 2) {
           end = i;
+          soft = 0;
           break;
         }
+        if (!soft && breakStrength[i] === 1) soft = i;
+      }
+      if (soft) end = soft;
+      // If a forced cut bisects evidence, keep nearby predicates and
+      // negation with it when a short clause boundary is available.
+      if (end === ceiling && legal[end] && !preferred[end]) {
+        const floor = start + Math.floor(limit / 2);
+        for (let i = end - 1; i > floor; i--) {
+          if (preferred[i] && /[：、]/u.test(chars[i - 1])) {
+            end = i;
+            break;
+          }
+        }
+      }
+      while (end > start && !preferred[end]) end--;
+      if (end === start) {
+        end = ceiling;
+        while (end > start && !legal[end]) end--;
+      }
+      if (end === start) {
+        end = ceiling + 1;
+        while (!legal[end]) end++;
+      }
     }
-    // Explicit retries can use a different output budget. Keep retained words whole.
-    while (retained[tokenIndex]?.spans[0].end <= end) tokenIndex++;
-    const crossing = retained[tokenIndex]?.spans[0];
-    if (crossing?.start < end) end = crossing.start > start ? crossing.start : crossing.end;
     result.push({ text: chars.slice(start, end).join(""), start });
     start = end;
   }
   return result;
 }
-function candidate(task, payload, sentences, semanticSegments) {
+function candidate(task, payload, sentences, semanticSegments, legacySemantic = null) {
   const value = payload[task];
   const evidence = (reference) => {
     if (typeof reference === "string") return reference;
@@ -87,8 +233,18 @@ function candidate(task, payload, sentences, semanticSegments) {
       return { tokenIndex, label: normalizePos(itemText, label) };
     });
   if (["intent", "sentiment", "semantic"].includes(task)) {
-    const source = task === "semantic" ? semanticSegments : sentences;
-    const labels = orderedLabels(task, payload, source);
+    let source = task === "semantic" ? semanticSegments : sentences, labels;
+    try {
+      labels = orderedLabels(task, payload, source);
+    } catch (error) {
+      if (task !== "semantic" || !legacySemantic || error.code !== "incompleteSentenceLabels") throw error;
+      const previous = legacySemantic();
+      if (previous.length <= source.length) throw error;
+      // Accept only a complete legacy unit set; the later numeric check
+      // still requires the two sides of each old split to agree exactly.
+      labels = orderedLabels(task, payload, previous);
+      source = previous;
+    }
     if (labels) return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(labels[index]) }));
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
@@ -97,7 +253,7 @@ function candidate(task, payload, sentences, semanticSegments) {
     return value.map((tuple) => ({
       itemText: evidence(tuple[0]),
       label: normalizeSentenceLabel(tuple[1]),
-      occurrence: tuple[2] ?? 0,
+      occurrence: indexValue(tuple[2]),
     }));
   if (["relations", "events"].includes(task))
     return value.map((raw) => {
@@ -109,6 +265,27 @@ function candidate(task, payload, sentences, semanticSegments) {
       return { ...entry, ...sentences[sentenceIndex], sentenceIndex };
     });
   return value;
+}
+// A keyword is ranked by the first occurrence in the model's list, and
+// the contract locates every EXACT source occurrence of its final spelling.
+function groundKeywords(rows, text, matchCanonical) {
+  requireValue(rows.length <= 10, "tooManyKeywords");
+  const seen = new Set();
+  const grounded = [];
+  for (const { itemText } of rows) {
+    requireValue(typeof itemText === "string" && itemText.isWellFormed() && itemText.trim(), "invalidItem");
+    let word = text.includes(itemText) ? itemText : itemText.trim();
+    if (!text.includes(word)) {
+      const spellings = new Set(matchCanonical(text, word).map(hit => hit.word));
+      requireValue(spellings.size === 1, "sourceMismatch");
+      [word] = spellings;
+    }
+    if (!seen.has(word)) {
+      seen.add(word);
+      grounded.push({ itemText: word });
+    }
+  }
+  return grounded;
 }
 function normalizeSentenceLabel(value) {
   return typeof value === "string" ? value.trim().toUpperCase() : value;
@@ -124,11 +301,43 @@ function uniqueEvidence(item, text) {
   return { ...item, occurrence };
 }
 
-function groundRelation(item, text, sentences, hints) {
-  const { sentenceIndex, ...entry } = item;
-  const resolveRole = value => roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
+function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher()) {
+  const { sentenceIndex, ...original } = item;
+  original.label = assertionLabel(original.label);
+  const placeActors = evidence => {
+    const dated = datedEventRoles(evidence, text);
+    if (dated) return { ...evidence, roles: dated };
+    const roles = evidence.roles;
+    const subject = roles ? roles.subject?.length===1 && roles.subject[0] : evidence.subject;
+    const object = roles ? roles.object?.length===1 && roles.object[0] : evidence.object;
+    const pair = clauseActors(evidence,subject,object,text);
+    if (!pair) return evidence;
+    return roles ? {...evidence,roles:{...roles,subject:[pair[0]],object:[pair[1]]}} :
+      {...evidence,subject:pair[0],object:pair[1]};
+  };
+
+  // Before resolving ambiguous literals individually, use both arguments
+  // and the verb together. Multiple matching clauses remain ambiguous.
+  if (original.roles) original.roles = normalizeEventRoles(original.roles);
+  const entry = sentenceIndex === undefined ? original : placeActors(original);
+  const resolveRole = value => {
+    const role = roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
+    // A quoted role can use an equivalent Unicode spelling returned by the
+    // provider, but only the explicitly cited sentence can supply its span.
+    // An explicit occurrence or indexed role always keeps its own meaning.
+    if (sentenceIndex === undefined || typeof role !== "string" || !role.trim()) return role;
+    const sentence = sentences[sentenceIndex];
+    const candidates = matchCanonical(sentence.itemText, role);
+    if (!candidates.length) return role;
+    requireValue(candidates.length === 1, "ambiguousRole");
+    const [{start, word}] = candidates;
+    const scope = positions(text, sentence.itemText)[sentence.occurrence];
+    const occurrence = positions(text, word).indexOf(scope + start);
+    requireValue(occurrence >= 0, "ambiguousRole");
+    return {itemText:word, occurrences:[occurrence]};
+  };
   if (entry.roles) {
-    entry.roles = Object.fromEntries(Object.entries(normalizeEventRoles(entry.roles)).map(([name, values]) => {
+    entry.roles = Object.fromEntries(Object.entries(entry.roles).map(([name, values]) => {
       return [name, values.map(resolveRole)];
     }));
   } else {
@@ -136,7 +345,7 @@ function groundRelation(item, text, sentences, hints) {
     entry.object = resolveRole(entry.object);
   }
   if (sentenceIndex === undefined)
-    return sentenceEvidence([uniqueEvidence(entry, text)], text)[0];
+    return placeActors(placeBorrowRoles(sentenceEvidence([uniqueEvidence(entry, text)], text)[0], text));
   const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
   const words = [...new Set(roles.filter(role => typeof role === "string" && role.trim()))];
   // An explicit cross-sentence role carries its own occurrences. For plain
@@ -144,9 +353,46 @@ function groundRelation(item, text, sentences, hints) {
   const covers = sentence => words.every(word => sentence.itemText.includes(word));
   if (words.length >= 2 && !covers(entry) && roles.every(role => typeof role === "string")) {
     const matches = sentences.filter(covers);
-    if (matches.length === 1) return { ...entry, ...matches[0] };
+    if (matches.length === 1) {
+      const [target] = matches;
+      const action = typeof entry.label === "string" ? entry.label.trim() : "";
+      // When the cited sentence actually names the action, moving it to a
+      // roles-only sentence invents an assertion. Abstract labels with no
+      // literal predicate in the cited sentence keep the existing fallback.
+      requireValue(!/^[\p{Script=Han}]{2,12}$/u.test(action) ||
+        !entry.itemText.includes(action) || target.itemText.includes(action), "conflictingSentenceAction");
+      return placeActors(placeBorrowRoles({ ...entry, ...target }, text));
+    }
   }
-  return entry;
+  return placeActors(placeBorrowRoles(entry, text));
+}
+const assertionTasks = new Set(["relations", "events"]);
+const assertionDiagnosticLimit = 128;
+function convertAutomatic(task, raw, text, tokens) {
+  if (assertionTasks.has(task)) return convertAssertions(task, raw, text);
+  return { items: convertItems(task, raw, text, tokens), raw };
+}
+/** Diagnose losing the complete layer without exposing its text, publishing a
+ * partial result, or making each rejected row an unbounded extra work item. */
+function assertionDiagnostics(task, payload, text, sentences, hints) {
+  const supplied=payload?.[task];
+  if(!Array.isArray(supplied) || !supplied.length) return;
+  const good=new Set(), issues={};
+  let rejected=0;
+  for(const row of supplied.slice(0,assertionDiagnosticLimit)){
+    try{
+      const [raw]=candidate(task,{...payload,[task]:[row]},sentences,[]);
+      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints)],text,[]).items;
+      good.add(assertionSignature(item));
+    }catch(error){
+      const code=typeof error.code==="string" && /^[a-z][a-zA-Z0-9]{0,60}$/u.test(error.code)
+        ? error.code : "invalidAnnotation";
+      issues[code]=(Object.hasOwn(issues,code)?issues[code]:0)+1;
+      rejected++;
+    }
+  }
+  if(!rejected && supplied.length<=assertionDiagnosticLimit) return;
+  return {verified:good.size,rejected,uninspected:Math.max(0,supplied.length-assertionDiagnosticLimit),issues};
 }
 /** 单段码点上限：仍是一整句时按句内逗号/分号软切，避免屏幕上出现超长段落。 */
 export const paragraphSoftLimit = 800;
@@ -186,7 +432,7 @@ function splitLongParagraph(chars, start, end) {
     pieces.push([cursor, split]);
     cursor = split;
   }
-  pieces.push([cursor, end]);
+  if (cursor < end) pieces.push([cursor, end]);
   return pieces;
 }
 /**
@@ -370,10 +616,13 @@ export async function annotate(
     onProgress = () => {},
     providerCall = generate,
     localNlp = null,
+    mode = "hybrid",
     useCache = true,
+    autoRepair = false,
     concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
 ) {
+  requireValue(["local", "hybrid", "model"].includes(mode), "invalidAnnotationMode");
   const { requestedTasks, effectiveTasks } = validateRequest(request);
   if (previousResponse) validateResponse(request, previousResponse);
   const layers = Object.fromEntries(
@@ -389,21 +638,31 @@ export async function annotate(
                 ? "dependency"
                 : "notRequested",
             status: "notRequested",
-            attempts: previousResponse?.layers?.[task]?.attempts || [],
+            // Keep the prior attempt history immutable even for a failed layer.
+            attempts: structuredClone(previousResponse?.layers?.[task]?.attempts || []),
             result: null,
             error: null,
           },
     ]),
   );
+  // One additional request per opted-in job, shared by all concurrent chunks.
+  let repairBudget = autoRepair === true && !previousResponse ? 1 : 0;
   const pending = effectiveTasks.filter(
       (task) => layers[task].status !== "success",
     ),
-    remoteTasks = pending.filter((task) => task !== "paragraphs");
+    remoteTasks = mode === "local" ? [] : pending.filter((task) => task !== "paragraphs");
   if (remoteTasks.length) validateProvider(config);
+  const judgment = pending.some(task => task === "ner" || assertionTasks.has(task))
+    ? judgmentReconciler(request.text, mode) : null;
   const parts = Object.fromEntries(remoteTasks.map((task) => [task, []])),
     failures = {};
   const counters = {
     networkCalls: 0,
+    repairCalls: 0,
+    repairedChunkLayers: 0,
+    discardedNegatedAssertions: 0,
+    discardedConditionalAssertions: 0,
+    discardedDocumentAssertions: 0,
     localCacheHits: 0,
     chunks: 0,
     promptTokens: 0,
@@ -429,7 +688,7 @@ export async function annotate(
   const startedAt = new Date().toISOString(),
     start = performance.now(),
     // Bound dense joint output before a request is made. Truncated calls
-    // remain explicit failures; neither shortening nor retries occur after billing.
+    // remain explicit failures when no safe, affordable repair is available.
     tokenBudget = config?.maxOutputTokens || 8192,
     // The same source/config must have the same boundaries across task selections.
     // Dense eleven-layer output reserves 24 tokens per code point, independently of task selection.
@@ -437,9 +696,19 @@ export async function annotate(
     retained = layers.segmentation.result?.items,
     groups = remoteTasks.length ? planChunks(chunks(request.text, chunkLimit, retained), retained, useCache) : [],
     totalChunks = groups.reduce((sum, group) => sum + group.starts.length, 0);
+  // planChunks already groups by text AND retained tokens. If the same
+  // text has another tokenization, do not let it replace the first POS cache.
+  if (useCache && retained && remoteTasks.includes("pos")) {
+    const seenText = new Set();
+    for (const group of groups) {
+      if (seenText.has(group.text)) group.alternatePos = true;
+      seenText.add(group.text);
+    }
+  }
   counters.uniqueChunks = groups.length;
-  if (localNlp && remoteTasks.some(usesMentions)) {
+  if (mode === "hybrid" && localNlp && remoteTasks.some(usesMentions)) {
     counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
+    if (localNlp.uie) counters.localNlp.uie = {state:localNlp.uie.state, offered:0};
   }
   counters.reusedLayers = 0;
   counters.requestedLayers = totalChunks * remoteTasks.length;
@@ -453,28 +722,52 @@ export async function annotate(
     totalChunks,
   });
   let blockedProvider = null;
-  const completed = await mapBounded(groups, concurrency, async chunk => {
-    const failures = {};
+  const batches = await mapBounded(groups, concurrency, async chunk => {
     const sentences = remoteTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task))
       ? sourceSentences(chunk.text) : [];
-    const hints = remoteTasks.some(usesMentions) ? buildMentions(chunk, sentences, localNlp) : [];
-    // Only the canonical key is ever written. Legacy identities are read-only.
+    const contexts = mode === "hybrid" && remoteTasks.some(usesMentions)
+      ? mentionGroups(chunk, sentences, localNlp) : [{ ...chunk, hints: [] }];
+    counters.uniqueChunks += contexts.length - 1;
+    const variants = useCache ? cacheVariants(config) : [];
     const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
-      cacheVariants(config).map(variant =>
-        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + ".json"))
+      variants.map(variant =>
+        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + (mode === "model" ? ".model" : "") + ".json"))
     ) : [];
-    const cachePath = cachePaths[0];
-    const release = useCache ? await lockCache(cachePath, (config.timeoutSeconds + 30) * 1000) : null;
-    try {
-      return await processGroup(chunk, cachePaths, failures, sentences, hints);
-    } finally {
-      await release?.();
+    const posKey = chunk.alternatePos
+      ? hash(JSON.stringify([mode === "model" ? "retained-pos-model-v1" : "retained-pos-v1", cacheIdentity(variants[0], chunk.text), chunk.previousTokens]))
+      : null;
+    if (posKey) cachePaths.unshift(resolve(runtimeRoot, "annotation-cache", posKey + ".json"));
+    // Additional dictionaries use their own key under the same tokenization.
+    // Independent layers can still fall back to the ordinary and legacy keys.
+    const results = [];
+    for (const context of contexts) {
+      let paths = cachePaths;
+      if (useCache && results.length) {
+        const key = hash(JSON.stringify(["mention-context-v1", posKey ?? cacheIdentity(variants[0], chunk.text),
+          localNlp?.engine ?? "rules", context.hints]));
+        paths = [resolve(runtimeRoot, "annotation-cache", key + ".json"), ...cachePaths];
+      }
+      const release = useCache ? await lockCache(paths[0], (config.timeoutSeconds + 30) * 1000) : null;
+      try {
+        results.push(await processGroup(context, paths, {}, sentences, context.hints));
+      } finally {
+        await release?.();
+      }
     }
+    return results;
   });
+  const completed = batches.flat();
 
   async function processGroup(chunk, cachePaths, failures, sentences, hints) {
     const cachePath = cachePaths[0];
+    // A repeated chunk can follow different headings. Never let a bad
+    // assertion lock a failed layer into an endless cache-hit retry loop.
+    const cacheable = (task, items) => !judgment || !assertionTasks.has(task) || !items.length ||
+      chunk.starts.every(start => judgment.cacheable(task, mergeItems(task, [{ start, items }], request.text)));
+    const matchCanonical = canonicalEntityMatcher();
+    const semanticView = remoteTasks.includes("semantic") ? semanticSource(chunk.text) : null;
     let promote = false, review = null;
+    const assertionChecks = {};
     const candidates = new Map();
     async function readEntry(path) {
       if (candidates.has(path)) return candidates.get(path);
@@ -492,11 +785,29 @@ export async function annotate(
     const stored = useCache ? { ...await readEntry(cachePath) } : {};
     // Isolate indexed layers within the same locked entry. A later request
     // for POS or segmentation can still reuse their independent cached rows.
-    const mentionKey = hints.length ? hash(JSON.stringify([localNlp.engine, hints])) : undefined;
+    const mentionKey = hints.length ? hash(JSON.stringify([localNlp?.engine ?? "rules", hints])) : undefined;
     if (remoteTasks.some(usesMentions) && stored.mentionKey !== mentionKey) {
-      for (const task of taskTypes.filter(usesMentions)) delete stored[task];
+      // Retain two earlier dictionaries when optional local models alternate.
+      // Never share indexed rows between contexts or bypass layer validation.
+      const history = Array.isArray(stored.mentionHistory) ? stored.mentionHistory : [];
+      const restored = history.find(row => row && row.mentionKey === mentionKey);
+      const previous = { mentionKey: stored.mentionKey, nerPinned: stored.nerPinned };
+      delete stored.nerPinned;
+      for (const task of taskTypes.filter(usesMentions)) {
+        if (Array.isArray(stored[task])) previous[task] = stored[task];
+        delete stored[task];
+        if (Array.isArray(restored?.[task])) stored[task] = restored[task];
+      }
+      if (restored?.nerPinned === 1) stored.nerPinned = 1;
+      stored.mentionHistory = [previous, ...history].filter(row => row && row.mentionKey !== mentionKey &&
+        taskTypes.some(task => usesMentions(task) && Array.isArray(row[task]))).slice(0,2);
+      candidates.set(cachePath,stored);
+      if (restored) promote = true;
       stored.mentionKey = mentionKey;
     }
+    // Old normalized rows lose the distinction between literal offsets and
+    // IDs. Only a non-first occurrence in the same sentence could have moved.
+    const pinnedWords = new Set(hints.filter(h => h.row[3] > 0).map(h => h.row[0]));
     const valid = {},
       missing = [];
     const { previousTokens } = chunk;
@@ -505,6 +816,8 @@ export async function annotate(
         const entry = await readEntry(path);
         if (!Array.isArray(entry[task])) continue;
         if (usesMentions(task) && entry.mentionKey !== mentionKey) continue;
+        if (task === "ner" && pinnedWords.size && entry.nerPinned !== 1 &&
+            entry.ner.some(row => pinnedWords.has(row?.itemText))) continue;
         try {
           let tokens = [];
           if (task === "pos") {
@@ -512,8 +825,17 @@ export async function annotate(
             const expected = previousTokens ?? valid.segmentation?.map(item => item.itemText);
             if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
           }
-          const items = convertItems(task, entry[task], chunk.text, tokens);
+          let { items, raw } = convertAutomatic(task, entry[task], chunk.text, tokens);
+          if (!cacheable(task, items)) continue;
           validateCoverage(task, items, chunk.text);
+          if (task === "semantic") {
+            const intact = preserveSemanticNumbers(items, semanticView.numeric, chunk.text);
+            if (intact !== items) {
+              items = intact;
+              raw = toRaw(task, items, chunk.text);
+              promote = true;
+            }
+          }
           valid[task] = items;
           // Promote only revalidated data. Never combine stale POS with other words.
           if (path !== cachePath) {
@@ -528,7 +850,7 @@ export async function annotate(
               }
             }
           }
-          stored[task] = entry[task];
+          stored[task] = raw;
           if (task === "pos") stored.segmentation = entry.segmentation;
           break;
         } catch { /* Revalidate the next exact source variant before a remote call. */ }
@@ -546,151 +868,195 @@ export async function annotate(
           chunk.text,
         );
     }
-    const retainedTokens =
-      previousTokens ?? valid.segmentation?.map((item) => item.itemText);
-    // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
-    const modelTasks = [...missing];
-    if (missing.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
-      modelTasks.unshift("segmentation");
-    let reply = null;
-    if (modelTasks.length && blockedProvider) {
-      for (const task of missing) failures[task] = blockedProvider;
-    } else if (modelTasks.length) {
-      counters.networkCalls++;
-      onProgress({
-        event: "progress",
-        taskType: "joint",
-        status: "running",
-        phase: "inference",
-        layer: null,
-        completedChunks: counters.chunks,
-        totalChunks,
-        networkCalls: counters.networkCalls,
-        localCacheHits: counters.localCacheHits,
-      });
-      try {
-        const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
-        const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
-        if (counters.localNlp) counters.localNlp.offered += mentions.length;
-        const semanticSegments = modelTasks.includes("semantic")
-          ? sourceSentences(chunk.text, /[，,；;：:。！？!?\r\n]+[”’」』]*/gu) : [];
-        reply = await providerCall(config, chunk.text, modelTasks, {
-          jobId: request.requestId,
-          ...(mentions.length ? { mentions } : {}),
-          ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
-          ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
-          ...(missing.includes("pos") && retainedTokens?.length
-            ? { segmentation: retainedTokens }
-            : {}),
+    let receivedPayload = false;
+    for (let attempted = missing, repair = false; attempted.length;) {
+      const retainedTokens =
+        previousTokens ?? valid.segmentation?.map((item) => item.itemText);
+      // Fixed segmentation lets the existing POS-only prompt return compact posLabels.
+      const modelTasks = [...attempted];
+      if (attempted.includes("pos") && !modelTasks.includes("segmentation") && !retainedTokens?.length)
+        modelTasks.unshift("segmentation");
+      let reply = null;
+      if (modelTasks.length && blockedProvider) {
+        for (const task of attempted) failures[task] = blockedProvider;
+      } else if (modelTasks.length) {
+        counters.networkCalls++;
+        onProgress({
+          event: "progress",
+          taskType: "joint",
+          status: "running",
+          phase: repair ? "repair" : "inference",
+          layer: null,
+          completedChunks: counters.chunks,
+          totalChunks,
+          networkCalls: counters.networkCalls,
+          localCacheHits: counters.localCacheHits,
         });
-        accountUsage(reply.log);
-        let chunkTokens = [];
-        if (modelTasks.includes("segmentation") || modelTasks.includes("pos")) {
-          try {
-            const labels = reply.payload.posLabels;
-            if (retainedTokens?.length && Array.isArray(labels)) {
-              requireValue(labels.length === retainedTokens.length, "posCountMismatch");
-              reply.payload.tokens = retainedTokens.map((word, index) => [word, labels[index]]);
-            } else {
-              const separateWords = reply.payload.segmentation;
-              const tuples = reply.payload.tokens ?? (Array.isArray(separateWords) && separateWords.every((word) => typeof word === "string")
-                ? separateWords.map((word, index) => [word, Array.isArray(labels) && labels.length === separateWords.length ? labels[index] : undefined])
-                : undefined);
-              reply.payload.tokens = groundTokens(tuples, chunk.text);
-            }
-            if (missing.includes("pos") && retainedTokens?.length)
-              requireValue(
-                isDeepStrictEqual(
-                  reply.payload.tokens.map((tuple) => tuple[0]),
-                  retainedTokens,
-                ),
-                "retainedSegmentationMismatch",
-              );
-            if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
-              stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
-              chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
-            }
-          } catch (error) {
-            if (missing.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
-            failures.pos = error.code || "dependencyFailed";
-            reply.payload.tokens = [];
-          }
-        }
-        for (const task of modelTasks.sort(
-          (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
-        )) {
-          try {
-            let raw;
-            if (task === "ner") {
-              const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
-              raw = entities.raw;
-              if (entities.error) {
-                // Preserve only verified rows for explicit manual review.
-                review = {
-                  items: convertItems("ner", raw, chunk.text),
-                  rejected: entities.rejected, issues: entities.issues,
-                  // Local-only suggestions never enter a successful layer or the provider cache.
-                  local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
-                    ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
-                };
-                failures.ner = entities.error;
-                delete stored.ner;
-                continue;
+        try {
+          const includeSentences = modelTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task));
+          const mentions = modelTasks.some(usesMentions) ? hints.map(h => h.row) : [];
+          if (counters.localNlp) counters.localNlp.offered += mentions.length;
+          if (counters.localNlp?.uie && mentions.length)
+            counters.localNlp.uie.offered += hints.filter(h=>h.source==="uie").length;
+          const semanticSegments = modelTasks.includes("semantic") ? semanticView.segments : [];
+          reply = await providerCall(config, chunk.text, modelTasks, {
+            jobId: request.requestId,
+            ...(mentions.length ? { mentions } : {}),
+            ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
+            ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
+            ...(attempted.includes("pos") && retainedTokens?.length
+              ? { segmentation: retainedTokens }
+              : {}),
+          });
+          receivedPayload = true;
+          accountUsage(reply.log);
+          let chunkTokens = [];
+          if (modelTasks.includes("segmentation") || modelTasks.includes("pos")) {
+            try {
+              const labels = reply.payload.posLabels;
+              if (retainedTokens?.length && reply.payload.segmentation !== undefined)
+                requireValue(isDeepStrictEqual(reply.payload.segmentation, retainedTokens), "retainedSegmentationMismatch");
+              if (retainedTokens?.length && Array.isArray(labels)) {
+                requireValue(labels.length === retainedTokens.length, "posCountMismatch");
+                // A matching count alone does not prove the same word boundaries.
+                // Check any echoed words and tags before replacing them with the fixed words.
+                const echoed = reply.payload.tokens;
+                if (echoed !== undefined) {
+                  requireValue(Array.isArray(echoed) && echoed.length === retainedTokens.length &&
+                    echoed.every((pair, i) => Array.isArray(pair) && pair[0] === retainedTokens[i]),
+                    "retainedSegmentationMismatch");
+                  requireValue(echoed.every(([word, label], i) =>
+                    label === undefined || normalizePos(word, label) === normalizePos(word, labels[i])), "invalidPos");
+                }
+                reply.payload.tokens = retainedTokens.map((word, index) => [word, labels[index]]);
+              } else {
+                const separateWords = reply.payload.segmentation;
+                const tuples = reply.payload.tokens ?? (Array.isArray(separateWords) && separateWords.every((word) => typeof word === "string")
+                  ? separateWords.map((word, index) => [word, Array.isArray(labels) && labels.length === separateWords.length ? labels[index] : undefined])
+                  : undefined);
+                reply.payload.tokens = groundTokens(tuples, chunk.text, {
+                  canonical: !retainedTokens?.length,
+                });
               }
-            } else raw = candidate(task, reply.payload, sentences, semanticSegments);
-            if (["sentiment", "intent", "semantic"].includes(task))
-              raw = groundOrdered(raw, chunk.text);
-            if (["relations", "events"].includes(task)) {
-              raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints));
-              const seen = new Set();
-              raw = raw.filter((item) => {
-                const key = JSON.stringify([
-                  item.itemText,
-                  item.label,
-                  item.occurrence,
-                  item.subject,
-                  item.object,
-                  item.roles,
-                ]);
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-              });
+              if (attempted.includes("pos") && retainedTokens?.length)
+                requireValue(
+                  isDeepStrictEqual(
+                    reply.payload.tokens.map((tuple) => tuple[0]),
+                    retainedTokens,
+                  ),
+                  "retainedSegmentationMismatch",
+                );
+              if (modelTasks.includes("pos") && !modelTasks.includes("segmentation")) {
+                stored.segmentation = retainedTokens.map(itemText => ({ itemText }));
+                chunkTokens = convertItems("segmentation", stored.segmentation, chunk.text);
+              }
+            } catch (error) {
+              if (attempted.includes("segmentation")) failures.segmentation = error.code || "tokenMismatch";
+              failures.pos = error.code || "dependencyFailed";
+              reply.payload.tokens = [];
             }
-            const items = convertItems(task, raw, chunk.text, chunkTokens);
-            if (task === "segmentation") {
-              chunkTokens = items;
-              stored.segmentation = raw;
+          }
+          for (const task of modelTasks.sort(
+            (a, b) => taskTypes.indexOf(a) - taskTypes.indexOf(b),
+          )) {
+            // A preprocessing failure must not turn into an empty POS cache hit.
+            if (failures[task]) {
+              if (attempted.includes(task)) delete stored[task];
+              continue;
             }
-            validateCoverage(task, items, chunk.text);
-            valid[task] = items;
-            stored[task] = raw;
-          } catch (error) {
-            failures[task] = error.code || "invalidAnnotation";
-            if (missing.includes(task)) delete stored[task];
+            try {
+              let raw;
+              if (task === "ner") {
+                const entities = groundEntities(reply.payload.ner, chunk.text, sentences, hints);
+                raw = entities.raw;
+                if (entities.error) {
+                  // Preserve only verified rows for explicit manual review.
+                  // A failed repair with no grounded rows cannot erase useful review
+                  // evidence from the first attempt. Do not merge competing attempts.
+                  if (raw.length || !review?.items.length) {
+                    review = {
+                      items: convertItems("ner", raw, chunk.text),
+                      rejected: entities.rejected, issues: entities.issues,
+                      // Local-only suggestions never enter a successful layer or the provider cache.
+                      local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
+                        ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
+                    };
+                  }
+                  failures.ner = entities.error;
+                  delete stored.ner;
+                  continue;
+                }
+              } else raw = candidate(task, reply.payload, sentences, semanticSegments, semanticView?.numeric.length ? semanticView.legacy : null);
+              if (task === "keywords") raw = groundKeywords(raw, chunk.text, matchCanonical);
+              if (["sentiment", "intent", "semantic"].includes(task))
+                raw = groundOrdered(raw, chunk.text);
+              if (assertionTasks.has(task))
+                raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical));
+              let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
+              counters.discardedNegatedAssertions += excluded;
+              counters.discardedConditionalAssertions += hypothetical;
+              counters.discardedDocumentAssertions += documentary;
+              if (task === "segmentation") {
+                chunkTokens = items;
+                stored.segmentation = raw;
+              }
+              validateCoverage(task, items, chunk.text);
+              if (task === "semantic") {
+                const intact = preserveSemanticNumbers(items, semanticView.numeric, chunk.text);
+                if (intact !== items) { items = intact; validated = toRaw(task, items, chunk.text); }
+              }
+              valid[task] = items;
+              if (!useCache || cacheable(task, items)) stored[task] = validated;
+              else delete stored[task];
+            } catch (error) {
+              failures[task] = error.code || "invalidAnnotation";
+              if(assertionTasks.has(task)) {
+                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints);
+                if(notes) assertionChecks[task]=notes;
+              }
+              if (attempted.includes(task)) delete stored[task];
+            }
           }
-        }
-        if (useCache && valid.segmentation && missing.includes("segmentation") && !remoteTasks.includes("pos")) {
-          // tokens already carry UD tags. Cache only a validated companion layer;
-          // do not expose unrequested POS in this response or reuse stale tags.
-          delete stored.pos;
-          try {
-            const tags = candidate("pos", reply.payload);
-            convertItems("pos", tags, chunk.text, valid.segmentation);
-            stored.pos = tags;
-          } catch {
-            // Missing/invalid optional tags must not invalidate correct segmentation.
+          if (useCache && valid.segmentation && attempted.includes("segmentation") && !remoteTasks.includes("pos")) {
+            // tokens already carry UD tags. Cache only a validated companion layer;
+            // do not expose unrequested POS in this response or reuse stale tags.
+            delete stored.pos;
+            try {
+              const tags = candidate("pos", reply.payload);
+              convertItems("pos", tags, chunk.text, valid.segmentation);
+              stored.pos = tags;
+            } catch {
+              // Missing/invalid optional tags must not invalidate correct segmentation.
+            }
           }
+        } catch (error) {
+          if (["providerAuthentication", "providerRateLimited"].includes(error.code))
+            blockedProvider = error.code;
+          for (const task of attempted)
+            failures[task] = error.code || "providerUnavailable";
+          if (!reply) accountUsage(error.log);
         }
-      } catch (error) {
-        if (["providerAuthentication", "providerRateLimited"].includes(error.code))
-          blockedProvider = error.code;
-        for (const task of missing)
-          failures[task] = error.code || "providerUnavailable";
-        if (!reply) accountUsage(error.log);
       }
+      if (repair) {
+        counters.repairedChunkLayers += attempted.filter(task => valid[task] && !failures[task]).length;
+        break;
+      }
+      if (!repairBudget || blockedProvider) break;
+      const failed = attempted.filter(task => failures[task] && !valid[task]);
+      if (!failed.length) break;
+      // Do not replay a transport error, rate limit, refusal or timeout. Entirely
+      // malformed payloads are worth one more try only for a small task pack.
+      const small = modelTasks.length <= 3;
+      const malformed = failed.every(task => ["invalidJson", "emptyCompletion"].includes(failures[task]));
+      if (reply ? !small && failed.length === attempted.length : !small || !malformed) break;
+      repairBudget--;
+      counters.repairCalls++;
+      for (const task of failed) { delete failures[task]; delete assertionChecks[task]; }
+      attempted = failed;
+      repair = true;
     }
-    if (useCache && (promote || reply)) {
+    if (valid.ner && pinnedWords.size) stored.nerPinned = 1;
+    if (useCache && (promote || receivedPayload)) {
       try { await atomicJson(cachePath, stored); }
       catch { counters.cacheWriteFailures = (counters.cacheWriteFailures || 0) + 1; }
     }
@@ -713,14 +1079,23 @@ export async function annotate(
       completedChunks: counters.chunks,
       totalChunks,
     });
-    return { valid, failures, starts: chunk.starts, review };
+    return { valid, failures, starts: chunk.starts, review, assertionChecks };
   }
-  const localParts = [], entityIssues = {};
+  const localParts = [], entityIssues = {}, assertionIssues = {};
   let rejectedEntities = 0, entityReview;
   for (const result of completed) {
     for (const task of remoteTasks) {
       if (result.failures[task] || !result.valid[task]) {
         failures[task] ||= result.failures[task] || "missingLayer";
+        const notes=result.assertionChecks?.[task];
+        if(notes){
+          const copies=result.starts.length;
+          const totals=(counters.assertionDiagnostics??={})[task]??={verified:0,rejected:0,uninspected:0};
+          for(const key of ["verified","rejected","uninspected"]) totals[key]+=notes[key]*copies;
+          const reasonCounts=assertionIssues[task]??={};
+          for(const [code,count] of Object.entries(notes.issues))
+            reasonCounts[code]=(Object.hasOwn(reasonCounts,code)?reasonCounts[code]:0)+count*copies;
+        }
         if (task === "ner" && result.review) {
           rejectedEntities += result.review.rejected * result.starts.length;
           for (const [code, count] of Object.entries(result.review.issues))
@@ -758,11 +1133,17 @@ export async function annotate(
           ),
           request.text,
         );
+      else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
       else items = mergeItems(task, parts[task], request.text);
-      if (task === "ner") {
+      if (task === "ner" && mode === "hybrid") {
         const evidence = name => failures[name] ? [] :
           layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
         items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+      }
+      // Only successful new layers, after chunk offsets are known. Retained
+      // snapshots, manual edits and failures are never filled in or relabelled.
+      if (task === "ner" || assertionTasks.has(task)) {
+        if (judgment) items = judgment(task, items);
       }
       if (task === "pos") {
         requireValue(
@@ -799,7 +1180,7 @@ export async function annotate(
     } catch (error) {
       layers[task].status = "failed";
       layers[task].result = null;
-      if (task === "ner" && parts.ner.length) {
+      if (task === "ner" && parts.ner?.length) {
         const items = mergeItems("ner", parts.ner, request.text);
         const rows = toRaw("ner", items, request.text);
         if (rows.length) entityReview = { rows, rejected: rejectedEntities };
@@ -812,6 +1193,7 @@ export async function annotate(
       layers[task].error = {
         code: error.code || "invalidAnnotation",
         ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
+        ...(Object.keys(assertionIssues[task]??{}).length ? {issues:assertionIssues[task]} : {}),
         message: "该层未通过原文或模型校验，请检查后显式重试。",
         retryable: true,
       };
@@ -819,7 +1201,7 @@ export async function annotate(
     layers[task].attempts.push({
       attemptId: randomUUID(),
       provider: config?.id || "local",
-      model: config?.model || "localParagraphs",
+      model: config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
       resolvedModel: resolvedModels.size === 1 ? [...resolvedModels][0] : null,
       adapterVersion,
       promptVersion,
@@ -865,7 +1247,8 @@ export async function annotate(
       providerRequestIds: [...requestIds],
       resolvedModels: [...resolvedModels],
       durationMs: Math.round(performance.now() - start),
-      strategy: "jointChunked",
+      strategy: mode === "local" ? "localNlp" : "jointChunked",
+      mode,
       adapterVersion,
     },
   };

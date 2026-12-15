@@ -1,4 +1,5 @@
 <script setup>
+import {version} from "../package.json";
 import {
   computed,
   nextTick,
@@ -10,7 +11,7 @@ import {
 } from "vue";
 import { selectionMap } from "./selectionRange.js";
 import AnnotationCanvas from "./components/AnnotationCanvas.vue";
-import { rawFromLayers, captureEdit, restoreEdit, parseWords, selectedItem } from "./manualDraft.js";
+import { rawFromLayers, captureEdit, restoreEdit, parseWords, selectedItem, sourceDraftChanged } from "./manualDraft.js";
 import AppIcon from "./components/AppIcon.vue";
 import Hint from "./components/Hint.vue";
 import StatisticsView from "./components/StatisticsView.vue";
@@ -28,21 +29,28 @@ import ToastStack from "./components/ToastStack.vue";
 import TextInsights from "./components/TextInsights.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
-import FrequencyDetails from "./components/FrequencyDetails.vue";
+import LayerStatus from "./components/LayerStatus.vue";
+import { activeJob, groupJobs } from "./jobGroups.js";
+import DatasetDialog from "./components/DatasetDialog.vue";
+import SaveMenu from "./components/SaveMenu.vue";
+import { alreadySaved, draftSignature, saveAction } from "./workbenchActions.js";
 import DashboardView from "./components/DashboardView.vue";
 import CollaborationView from "./components/CollaborationView.vue";
 import { sessionUser } from "./session.js";
-import deepseekLogo from "./assets/deepseek.svg";
 import {
   request,
   send,
+  createJobListPublisher,
   taskNames,
   entityNames,
   stateNames,
   labelNames,
 } from "./api.js";
-import { createRequestId } from "./requestIdentity.js";
+import { createRequestId, createAnnotationSubmitter } from "./requestIdentity.js";
 import {
+  annotationRetryPlan,
+  effectiveAnnotationTasks,
+  sameHistoryView,
   resolveDisplayLayers,
   chooseCandidate,
   executionSummary,
@@ -87,20 +95,30 @@ const graphFocus = ref(null);
 const accountBusy = ref(false);
 const settingsSearch = ref("");
 const settingEntries = computed(() => [
-  ["general", "通用"],
-  ["appearance", "外观"],
-  ["notifications", "通知"],
-  ["shortcuts", "快捷键"],
-  ["model", "模型 API"], ["usage", "使用统计"],
+  ["general", "通用", "模型 默认 开发者 退出 账户"],
+  ["appearance", "外观", "深色 浅色 主题 纸张 字体 字号 紧凑 动效"],
+  ["notifications", "通知", "任务 完成 提醒"],
+  ["shortcuts", "快捷键", "键盘 撤销 实体 选区"],
+  ["model", "模型 API", "供应商 密钥 key deepseek 阿里云 超时 token"],
+  ["usage", "使用统计", "日志 缓存 费用 token 统计"],
 ]);
+const filteredSettingEntries = computed(() => {
+  const q = settingsSearch.value.trim().toLowerCase();
+  if (!q) return settingEntries.value;
+  return settingEntries.value.filter(([, label, keywords]) =>
+    `${label} ${keywords}`.toLowerCase().includes(q),
+  );
+});
 async function switchAccount() {
-  if (accountBusy.value) return;
+  if (accountBusy.value || !leaveDraft()) return;
   accountBusy.value = true;
   try {
+    settingsTab.value = "general";
+    settingsSearch.value = "";
     await send("/auth/logout", {});
     location.reload();
   } catch (error) {
-    settingsError.value = message(error);
+    actionError.value = message(error);
   } finally {
     accountBusy.value = false;
   }
@@ -162,7 +180,7 @@ const conflictPending = ref(false),
   draftBaseSnapshotId = ref(null);
 const editorDialog = ref(null),
   modelDialog = ref(null),
-  importInput = ref(null);
+  datasetDialog = ref(null);
 const editor = reactive({
   id: null,
   rowVersion: null,
@@ -177,12 +195,30 @@ const editorError = ref(""),
   editorBusy = ref(false);
 const editorConflict = ref(false),
   editorLatest = ref(null);
+const expandedTargets=ref(false);
 const modelTargets = ref([]),
   remoteConsent = ref(false),
+  autoRepair = ref(false),
   provider = ref("deepseek"),
+  annotationMode = ref("hybrid"),
   modelBusy = ref(false),
   retryTarget = ref(null);
-const selectedTasks = ref(Object.keys(taskNames));
+const automaticLayers = Object.fromEntries(Object.entries(taskNames).filter(([id])=>id!=="segmentation"));
+const selectedTasks = ref(Object.keys(automaticLayers));
+const localLayerKeys = new Set(["segmentation","keywords","pos","ner","paragraphs"]);
+const enabledLayerKeys = computed(()=>Object.keys(automaticLayers).filter(key=>annotationMode.value!=="local"||localLayerKeys.has(key)));
+const localOnly=computed(()=>retryTarget.value
+  ? retryPlan.value?.localOnly
+  : annotationMode.value === "local" || (selectedTasks.value.length===1 && selectedTasks.value[0]==="paragraphs"));
+function changeAnnotationMode(mode) {
+  annotationMode.value = mode;
+  remoteConsent.value = false;
+  autoRepair.value = false;
+  modelError.value = "";
+  if (mode==="local") selectedTasks.value = selectedTasks.value.filter(task=>localLayerKeys.has(task));
+}
+const annotationModeLabels={local:"仅本地 NLP",hybrid:"本地 NLP + 第三方大模型",model:"仅第三方大模型"};
+const submission=ref(null), recentImports=ref([]);
 const extraEditIndices = reactive({}),
   pendingExtraForms = reactive(new Set());
 const extraEditIndex = computed({
@@ -191,28 +227,6 @@ const extraEditIndex = computed({
     extraEditIndices[activeLayer.value] = value;
   },
 });
-const detailTaskNames = computed(() =>
-  Object.fromEntries(
-    Object.entries(taskNames).filter(
-      ([task]) =>
-        editing.value ||
-        ![
-          "segmentation",
-          "paragraphs",
-          "relations",
-          "events",
-          "semantic",
-        ].includes(task),
-    ),
-  ),
-);
-const detailAllowed = computed(
-  () =>
-    editing.value || Object.hasOwn(detailTaskNames.value, activeLayer.value),
-);
-const detailLayer = computed(() =>
-  detailAllowed.value ? activeLayer.value : "ner",
-);
 const frequencyMap = computed(() =>
   displayItems.value.reduce((map, item) => {
     const key = JSON.stringify([item.itemText, item.label]);
@@ -256,9 +270,10 @@ function sortJobs(field) {
   jobDirection.value = jobOrder.value === field ? -jobDirection.value : 1;
   jobOrder.value = field;
 }
+const batches=computed(()=>groupJobs(jobs.value));
 const visibleJobs = computed(() =>
-  jobs.value.filter(
-    (job) => (job.state === "success") === (jobTab.value === "completed"),
+  batches.value.filter(
+    (job) => (!activeJob(job)) === (jobTab.value === "completed"),
   ).sort((a,b) => jobDirection.value * String(a[jobOrder.value]).localeCompare(String(b[jobOrder.value]),"zh-CN",{numeric:true})),
 );
 const displayText = computed(
@@ -286,10 +301,7 @@ const visibleLayers = computed(() =>
     current.value?.snapshot,
   ),
 );
-const displayItems = computed(() => {
-  if (editing.value) return draftItems(activeLayer.value);
-  return visibleLayers.value[detailLayer.value]?.result?.items || [];
-});
+const displayItems = computed(() => editing.value ? draftItems(activeLayer.value) : []);
 const displayRevisionNumber = computed(
   () =>
     historicalSnapshot.value?.revision.revisionNumber ??
@@ -312,10 +324,6 @@ const currentState = computed(() =>
             ? "已保存快照"
             : "尚未标注",
 );
-const currentJob = computed(
-  () =>
-    candidate.value && jobs.value.find((job) => job.id === candidate.value.id),
-);
 
 function message(error) {
   return error?.message || "操作未完成，请重试。";
@@ -333,18 +341,23 @@ function timestamp(value) {
 function shortId(value) {
   return value?.slice(0, 8);
 }
+const beginJobRead = createJobListPublisher(rows => { jobs.value = rows; });
 async function refresh() {
   const sequence = ++refreshSequence;
+  const publishJobs = beginJobRead();
   refreshBusy.value = true;
   try {
-    const results = await Promise.all([
+    const [rows, nextJobs, stats, info] = await Promise.all([
       request("/documents?page=1&size=16").then(data => data.rows),
       request("/jobs"),
       request("/statistics"),
       request("/meta"),
     ]);
     if (sequence !== refreshSequence) return;
-    [documents.value, jobs.value, statistics.value, meta.value] = results;
+    publishJobs(nextJobs);
+    documents.value = rows;
+    statistics.value = stats;
+    meta.value = info;
     loadError.value = "";
   } catch (error) {
     if (sequence === refreshSequence) loadError.value = message(error);
@@ -356,16 +369,14 @@ async function refresh() {
   }
 }
 function leaveDraft() {
-  const sourceDirty =
-    sourceEditing.value &&
-    (editor.text !== editor.originalText ||
-      editor.title !== editor.originalTitle);
+  const sourceDirty = sourceEditing.value && sourceDraftChanged(editor);
   return (
     (!editing.value && !sourceDirty) ||
     window.confirm("修改尚未保存，确定放弃本次修改？")
   );
 }
 const preview=ref(null), hiddenTags=ref([]);
+const reportTask = ref(null);
 const reportDocument=computed(()=>{
   const version=historicalSnapshot.value;
   if(!version)return current.value;
@@ -376,7 +387,14 @@ function selectPreview(row){
   documentSequence++;
   preview.value=row;
 }
+function viewFrequencies(task) {
+  // Never discard an active draft or present a candidate as a saved report.
+  if (editing.value || sourceEditing.value || candidate.value || !reportDocument.value?.snapshot) return;
+  reportTask.value = task;
+  navigate("insights");
+}
 function navigate(destination) {
+  if (destination !== "insights") reportTask.value = null;
   if(["insights","workspace"].includes(destination) && page.value==="library" && preview.value) {
     openDocument(preview.value.id,false,null,destination,preview.value);
     return;
@@ -393,6 +411,20 @@ function navigate(destination) {
   actionError.value = "";
   selection.value = null;
   if (destination === "statistics") refresh();
+}
+function displayDocument(document, restored = null, destination = "workspace") {
+  current.value = document;
+  candidate.value = restored;
+  historicalSnapshot.value = null;
+  focusedIds.value = [];
+  editing.value = false;
+  editSession++;
+  conflictPending.value = false;
+  conflictReviewed.value = true;
+  allowPartial.value = false;
+  selection.value = null;
+  hiddenTags.value = [];
+  page.value = destination;
 }
 async function openDocument(id, recover = true, preferredJob = null,destination="workspace",expected=null) {
   if (archiveBusy.value) return false;
@@ -426,18 +458,7 @@ async function openDocument(id, recover = true, preferredJob = null,destination=
       }
       if (sequence !== documentSequence || session !== editSession) return false;
     }
-    current.value = document;
-    candidate.value = restored;
-    historicalSnapshot.value = null;
-    focusedIds.value = [];
-    editing.value = false;
-    editSession++;
-    conflictPending.value = false;
-    conflictReviewed.value = true;
-    allowPartial.value = false;
-    selection.value = null;
-    hiddenTags.value=[];
-    page.value = destination;
+    displayDocument(document, restored, destination);
     return true;
   } catch (error) {
     actionError.value = message(error);
@@ -446,16 +467,8 @@ async function openDocument(id, recover = true, preferredJob = null,destination=
 }
 async function openSubmittedSnapshot(documentId, snapshotId) {
   if (!(await openDocument(documentId, false))) return;
-  const sequence = documentSequence;
-  try {
-    const snapshot = await request(
-      `/documents/${documentId}/snapshots/${snapshotId}`,
-    );
-    if (sequence === documentSequence && current.value?.id === documentId)
-      historicalSnapshot.value = snapshot;
-  } catch (error) {
-    actionError.value = message(error);
-  }
+  // Submitted snapshots and the history panel compete for the same preview.
+  await viewHistory(snapshotId);
 }
 async function openCandidate(id) {
   if (!leaveDraft()) return;
@@ -501,8 +514,7 @@ function openEditor(document = null) {
 function closeEditor() {
   if (editorBusy.value) return;
   if (
-    (editor.title !== editor.originalTitle ||
-      editor.text !== editor.originalText) &&
+    sourceDraftChanged(editor) &&
     !window.confirm("文本尚未保存，确定关闭？")
   )
     return;
@@ -511,12 +523,25 @@ function closeEditor() {
 }
 async function saveText() {
   if (editorBusy.value) return;
+  const trimmedTitle = editor.title.trim();
+  if (!trimmedTitle || Array.from(trimmedTitle).length > 200) {
+    editorError.value = "标题需为 1–200 个字符。";
+    return;
+  }
+  if (!editor.text.trim()) {
+    editorError.value = "正文不能为空。";
+    return;
+  }
+  if (Array.from(editor.text).length > 10000) {
+    editorError.value = "正文不能超过 10,000 个字符。";
+    return;
+  }
   const savedId = editor.id,
     session = editorSession,
     documentSession = documentSequence,
     wasInline = sourceEditing.value;
   const body = {
-    title: editor.title,
+    title: trimmedTitle,
     text: editor.text,
     rowVersion: editor.rowVersion,
   };
@@ -571,13 +596,9 @@ function dropImportFiles(event) {
   if (!dragHasFiles(event)) return;
   event.preventDefault();
   importDragDepth.value = 0;
-  void importFiles(Array.from(event.dataTransfer.files));
+  datasetDialog.value.open(Array.from(event.dataTransfer.files));
 }
-function selectImportFiles(event) {
-  const files = Array.from(event.target.files || []);
-  event.target.value = "";
-  void importFiles(files);
-}
+
 const importDialog = ref(null),
   importChoice = ref(null),
   importProgress = ref(null);
@@ -640,9 +661,11 @@ async function uploadFile(file, limit) {
     } finally {
       pending = false;
     }
-  }, 180);
+  }, 600);
   try {
-    return await request("/imports", { method: "POST", body: form });
+    const response=await request("/imports", { method: "POST", body: form });
+    recentImports.value=[file.name,...recentImports.value].slice(0,5);
+    return response;
   } finally {
     clearInterval(poll);
     controller.abort();
@@ -685,7 +708,8 @@ async function importFiles(files) {
           ? await chooseCsvLimit(file)
           : undefined;
         if (limit === null) continue;
-        const result = await uploadFile(file, limit);
+        const source = /\.pdf$/i.test(file.name) ? await (await import("./pdf.js")).extractPdf(file) : file;
+        const result = await uploadFile(source, limit);
         imported += result.importedCount;
         skipped += result.skippedCount;
         completed++;
@@ -719,6 +743,16 @@ async function archiveDocuments(rows) {
     await refresh();
   } finally { archiveBusy.value = false; }
 }
+function onPurged(id) {
+  documentSequence++;
+  if(current.value?.id===id) {
+    returnCurrent();
+    current.value=null;
+    editing.value=sourceEditing.value=false;
+    if(["workspace","insights"].includes(page.value)) navigate("library");
+  }
+  refresh();
+}
 async function archiveDocument(document, archived) {
   if (archiveBusy.value || !leaveDraft()) return;
   archiveBusy.value = true;
@@ -739,7 +773,9 @@ async function archiveDocument(document, archived) {
     actionError.value = message(error);
   } finally { archiveBusy.value = false; }
 }
+let submitAnnotation;
 function showModel(targets, retryJob = null) {
+  if(modelBusy.value) return;
   if (
     current.value &&
     targets.some((item) => item.id === current.value.id) &&
@@ -754,15 +790,18 @@ function showModel(targets, retryJob = null) {
     actionError.value = "请先保存或取消人工草稿。";
     return;
   }
+  submitAnnotation = createAnnotationSubmitter(send, request);
   modelTargets.value = targets;
+  expandedTargets.value=false;
   retryTarget.value = retryJob;
   remoteConsent.value = false;
+  autoRepair.value = false;
   modelError.value = "";
   modelDialog.value.showModal();
 }
 async function startModel() {
   if (modelBusy.value) return;
-  if (!remoteConsent.value) {
+  if (!localOnly.value && !remoteConsent.value) {
     modelError.value = "请先确认这些文本允许发送到所选模型。";
     return;
   }
@@ -770,48 +809,47 @@ async function startModel() {
     modelError.value = "请选择至少一项任务。";
     return;
   }
-  const tasks = [...selectedTasks.value], chosenProvider = provider.value;
+  const tasks = [...new Set(selectedTasks.value.includes("pos") ? ["segmentation",...selectedTasks.value] : selectedTasks.value)], chosenProvider = annotationMode.value === "local" ? "local" : provider.value;
+  const repairRequested = !retryTarget.value && autoRepair.value && !localOnly.value;
   modelBusy.value = true;
+  modelDialog.value.close();
+  submission.value={start:Date.now(),total:modelTargets.value.length,count:0};
   modelError.value = "";
   const failures = [],
     submittedIds = [];
+  let unconfirmed = false;
   try {
-    if (retryTarget.value) {
-      const job = await send(`/jobs/${retryTarget.value.id}/retry`, {
-        requestId: createRequestId(),
-        remoteConsent: true,
-      });
-      submittedIds.push(job.id);
-    } else {
-      for (const document of modelTargets.value) {
-        try {
-          const job = await send("/jobs", {
-            requestId: createRequestId(),
-            documentId: document.id,
-            revisionId: document.currentRevisionId,
-            tasks,
-            provider: chosenProvider,
-            remoteConsent: true,
-          });
-          submittedIds.push(job.id);
-        } catch (error) {
-          failures.push(`${document.title}：${message(error)}`);
-        }
+    for (const document of modelTargets.value) {
+      try {
+        submittedIds.push(await submitAnnotation({
+          documentId: document.id, revisionId: document.currentRevisionId,
+          tasks, provider: chosenProvider, previousJobId: retryTarget.value?.id,
+          autoRepair: repairRequested, mode: annotationMode.value, remoteConsent: !localOnly.value && remoteConsent.value,
+        }));
+      } catch (error) {
+        if (error.code === "unconfirmedSubmission") unconfirmed = true;
+        failures.push(`${document.title}：${message(error)}`);
       }
+      submission.value.count++;
     }
     await refresh();
+    if (unconfirmed) {
+      modelError.value = `已确认 ${submittedIds.length} 个任务。${failures.join("；")} 请先核对任务队列，或在本窗口保持相同选项再次提交，沿用原请求编号。`;
+      return;
+    }
     if (!submittedIds.length) {
       modelError.value = failures.join("；") || "未提交任务。";
       return;
     }
-    modelDialog.value.close();
+    if (submittedIds.length === 1 && page.value==="workspace" && current.value?.id===modelTargets.value[0]?.id && !editing.value && !sourceEditing.value) await openCandidate(submittedIds[0]);
+
     notice.value = `已提交 ${submittedIds.length} 个任务；完成后请审阅并保存候选。${failures.length ? ` ${failures.length} 个未提交：${failures.join("；")}` : ""}`;
-    if (submittedIds.length === 1) await openCandidate(submittedIds[0]);
-    else page.value = "jobs";
   } catch (error) {
     modelError.value = message(error);
   } finally {
+    submission.value=null;
     modelBusy.value = false;
+    if(modelError.value && !modelDialog.value.open) modelDialog.value.showModal();
   }
 }
 const entityReview = computed(() => {
@@ -834,6 +872,9 @@ function importEntityReview() {
     ? "已带入本地候选，模型未确认，请逐条核对后再保存。"
     : "已带入能定位的实体，请核对类别并补齐遗漏后保存。";
 }
+// Compare only at save time, not on every keystroke. An unpublished candidate
+// remains eligible for explicit review even when its items were not altered.
+let savedDraft = null;
 function beginEditing(task = "ner") {
   if (!canAnnotate.value) return;
   if (
@@ -854,7 +895,10 @@ function beginEditing(task = "ner") {
   conflictPending.value = false;
   conflictReviewed.value = true;
   draftBaseSnapshotId.value = current.value.currentSnapshotId;
-  draftLayers.value = rawFromLayers(visibleLayers.value, displayText.value);
+  const draft = rawFromLayers(visibleLayers.value, displayText.value);
+  savedDraft = current.value.snapshot && (!candidate.value || candidate.value.id === current.value.snapshot.jobId)
+    ? draftSignature(draft) : null;
+  draftLayers.value = draft;
   segmentationInput.value = (draftLayers.value.segmentation || [])
     .map((item) => item.itemText)
     .join("\n");
@@ -878,13 +922,8 @@ function draftItems(task) {
   const text = Array.from(displayText.value);
   return raw.map((item, index) => {
     let spans = [];
-    if (task === "segmentation" || task === "paragraphs") {
-      while (
-        task !== "paragraphs" &&
-        cursor < text.length &&
-        /\s/u.test(text[cursor])
-      )
-        cursor++;
+    if (task === "segmentation") {
+      while (cursor < text.length && /\s/u.test(text[cursor])) cursor++;
       const end = cursor + Array.from(item.itemText).length;
       if (text.slice(cursor, end).join("") === item.itemText)
         spans = [{ start: cursor, end, surfaceText: item.itemText }];
@@ -1040,6 +1079,8 @@ function changeLabel(task, index, label) {
 function cancelDraft() {
   if (saving.value || !leaveDraft()) return;
   editing.value = false;
+  conflictPending.value = false;
+  conflictReviewed.value = true;
   clearSelection();
   focusedIds.value = [];
   actionError.value = "";
@@ -1077,7 +1118,7 @@ function createPos() {
   );
 }
 async function saveAnnotation(automatic = false) {
-  if (saving.value || !current.value) return;
+  if (!current.value || primarySave.value.kind !== (automatic ? "candidate" : "manual")) return;
   if (!automatic && (anchor.value !== null || (selection.value && ["ner","keywords"].includes(activeLayer.value)))) {
     actionError.value = "当前选区尚未添加。请先添加标注或取消选区。";
     return;
@@ -1101,6 +1142,10 @@ async function saveAnnotation(automatic = false) {
     actionError.value = "请先核对最新原文及各层草稿，再确认保存。";
     return;
   }
+  if (!automatic && savedDraft !== null && draftSignature(draftLayers.value) === savedDraft) {
+    notice.value = alreadySaved;
+    return;
+  }
   const count = automatic ? completedLayers.value : draftLayerCount.value;
   if (count < Object.keys(taskNames).length && !allowPartial.value) {
     if (!window.confirm(`本次有 ${count} 个有效图层。仅保存这些图层为新快照？已有版本仍可在历史中查看。`)) return;
@@ -1111,6 +1156,11 @@ async function saveAnnotation(automatic = false) {
     session = editSession,
     revisionId = current.value.currentRevisionId;
   const savedTitle = current.value.title;
+  const origin = { documentSequence, historySequence, editorSession };
+  const ownsSave = () => current.value?.id === id && current.value.currentRevisionId === revisionId &&
+    editSession === session && documentSequence === origin.documentSequence &&
+    historySequence === origin.historySequence && editorSession === origin.editorSession &&
+    page.value === "workspace";
   savingDocumentIds.add(id);
   try {
     const body = {
@@ -1124,26 +1174,48 @@ async function saveAnnotation(automatic = false) {
       body.baseSnapshotId = draftBaseSnapshotId.value;
       if (candidate.value) body.candidateJobId = candidate.value.id;
     }
-    await send(`/documents/${id}/snapshots`, body);
+    const published = await send(`/documents/${id}/snapshots`, body);
+    const confirmed = published?.id === id && published.revision?.id === revisionId &&
+      published.currentRevisionId === revisionId && published.currentSnapshotId &&
+      published.currentSnapshotId === published.snapshot?.id;
+    // Use the server's complete receipt while independently reading the durable
+    // version back. A failed read must never turn a committed POST into a retry.
+    let owner = null;
+    if (ownsSave() && confirmed) {
+      displayDocument(published);
+      owner = historyView();
+    }
     await refresh();
-    if (
-      current.value?.id === id &&
-      editSession === session &&
-      current.value.currentRevisionId === revisionId &&
-      page.value === "workspace"
-    ) {
+    if (owner && sameHistoryView(owner, historyView())) {
+      try {
+        const fresh = await request(`/documents/${id}`);
+        if (sameHistoryView(owner, historyView())) {
+          if (fresh.id === id && fresh.currentRevisionId === revisionId &&
+              fresh.currentSnapshotId === published.currentSnapshotId &&
+              fresh.snapshot?.id === published.currentSnapshotId) current.value = fresh;
+          else actionError.value = "快照已保存，但当前版本有变化。请重新打开文本核对。";
+        }
+      } catch {
+        if (sameHistoryView(owner, historyView()))
+          actionError.value = "快照已保存，暂时无法重新读取。请稍后重新打开文本核对。";
+      }
+    } else if (!confirmed && ownsSave()) {
       editing.value = false;
       await openDocument(id, false);
     }
-    notice.value = `“${savedTitle}”快照已保存；统计与 JSON 导出已使用这一版本。`;
+    notice.value = `“${savedTitle}”快照已保存。`;
   } catch (error) {
-    if (current.value?.id === id && editSession === session) {
-      actionError.value = message(error);
-      if (error.status === 409 && error.code !== "partialConfirmationRequired") conflictPending.value = true;
+    if (ownsSave()) {
+      conflictPending.value = error.status === 409 && error.code !== "partialConfirmationRequired";
+      actionError.value = conflictPending.value ? "" : message(error);
     }
   } finally {
     savingDocumentIds.delete(id);
   }
+}
+function historyView() {
+  if (page.value !== "workspace" || !current.value || editing.value || sourceEditing.value) return null;
+  return { documentId: current.value.id, documentSequence, editSession, editorSession, historySequence };
 }
 async function viewHistory(snapshotId) {
   if (!leaveDraft()) return;
@@ -1151,24 +1223,18 @@ async function viewHistory(snapshotId) {
   sourceEditing.value = false;
   editorSession++;
   extraEditIndex.value = null;
-  const id = current.value.id,
-    sequence = documentSequence,
-    session = editSession,
-    historyRequest = ++historySequence;
+  historySequence++;
+  const owner = historyView();
+  if (!owner) return;
   try {
-    const result = await request(`/documents/${id}/snapshots/${snapshotId}`);
-    if (
-      current.value?.id === id &&
-      documentSequence === sequence &&
-      editSession === session &&
-      historySequence === historyRequest &&
-      !editing.value
-    ) {
-      historicalSnapshot.value = result;
-      candidate.value = null;
-    }
+    const result = await request(`/documents/${owner.documentId}/snapshots/${snapshotId}`);
+    if (!sameHistoryView(owner, historyView())) return;
+    if (result.id !== snapshotId || result.documentId !== owner.documentId)
+      throw new Error("快照与当前文档不匹配，请重新打开。");
+    historicalSnapshot.value = result;
+    candidate.value = null;
   } catch (error) {
-    actionError.value = message(error);
+    if (sameHistoryView(owner, historyView())) actionError.value = message(error);
   }
 }
 async function reloadKeepingDraft() {
@@ -1179,7 +1245,11 @@ async function reloadKeepingDraft() {
     const fresh = await request(`/documents/${id}`);
     if (current.value?.id !== id || session !== editSession) return;
     const changed = fresh.currentRevisionId !== current.value.currentRevisionId;
+    savedDraft = fresh.snapshot
+      ? draftSignature(rawFromLayers(fresh.snapshot.layers, fresh.revision.textBody))
+      : null;
     current.value = fresh;
+    actionError.value = "";
     conflictPending.value = false;
     if (changed) {
       resetHistory();
@@ -1208,6 +1278,8 @@ async function reloadTextVersion() {
     )
       return;
     editor.rowVersion = fresh.rowVersion;
+    editor.originalTitle = fresh.title;
+    editor.originalText = fresh.revision.textBody;
     editorLatest.value = fresh;
     editorConflict.value = false;
     editorError.value =
@@ -1235,16 +1307,26 @@ function viewRevision(revision) {
 function returnCurrent() {
   historySequence++;
   historicalSnapshot.value = null;
+  conflictPending.value = false;
   candidate.value = null;
 }
 let pollingJobs = false;
+let pollCount = 0;
 async function pollJobs() {
   if (pollingJobs || document.hidden) return;
   pollingJobs = true;
-  progressNow.value = Date.now();
   try {
     if (!runningJobs.value.length && !processing.value) return;
-    jobs.value = await request("/jobs");
+    const publishJobs = beginJobRead();
+    const ids = runningJobs.value.map(job => job.id);
+    // Keep occasional full reads for tasks submitted by other team members.
+    if (ids.length && ids.length <= 50 && ++pollCount % 12) {
+      const changes = await request("/jobs?ids=" + ids.join(","));
+      const updates = new Map(changes.map(row => [row.id, row]));
+      if (updates.size === ids.length && changes.some(activeJob))
+        publishJobs(jobs.value.map(job => updates.get(job.id) || job));
+      else publishJobs(await request("/jobs"));
+    } else publishJobs(await request("/jobs"));
     if (
       candidate.value &&
       ["queued", "running"].includes(candidate.value.state)
@@ -1281,7 +1363,7 @@ onUnmounted(() => {
   window.removeEventListener("beforeunload", beforeUnload);
 });
 
-watch(provider, () => { remoteConsent.value = false; });
+watch(provider, () => { remoteConsent.value = false; autoRepair.value = false; });
 const sourceEditing = ref(false),
   settingsDialog = ref(null),
   settingsTab = ref("general"),
@@ -1296,8 +1378,7 @@ const overlayTasks = [
   "paragraphs",
   "errors",
 ];
-const enabledLayers = ref(["ner","pos","sentiment","intent","paragraphs"]),
-  exportFormat = ref("json");
+const enabledLayers = ref(["ner","pos","sentiment","intent","paragraphs"]);
 const defaultPreferences = {
   fontFamily: "system-ui, sans-serif",
   fontSize: 19,
@@ -1332,6 +1413,7 @@ watch(jobs, (next, previous) => {
 const modelPreferences = ref({ provider: "aliyun", providers: [] });
 const modelSettingsDraft = ref({ provider: "aliyun", providers: [] });
 let settingsSequence = 0;
+const writableSettings=ref(false);
 watch(
   preferences,
   (value) => {
@@ -1354,17 +1436,6 @@ const combinedItems = computed(() =>
 const processing = computed(
   () =>
     candidate.value && ["queued", "running"].includes(candidate.value.state),
-);
-const progressNow = ref(Date.now());
-const jobElapsed = computed(() =>
-  Math.max(
-    0,
-    Math.floor(
-      (progressNow.value -
-        Date.parse(candidate.value?.createdAt || new Date().toISOString())) /
-        1000,
-    ),
-  ),
 );
 const draftLayerCount = computed(() => Object.keys(draftLayers.value).length);
 const completedLayers = computed(
@@ -1399,15 +1470,8 @@ const failedLayers = computed(() => Object.entries(candidate.value?.response?.la
       (failureHints[code] || "未通过校验") + " " + count + " 条");
     return { task, reason: counts.join("，") || failureHints[layer.error?.code] || layer.error?.message || "校验失败" };
   }));
-const effectiveTasks = computed(() => {
-  const tasks =
-    candidate.value?.response?.effectiveTasks ||
-    candidate.value?.request?.tasks ||
-    [];
-  return [
-    ...new Set([...tasks, ...(tasks.includes("pos") ? ["segmentation"] : [])]),
-  ];
-});
+const effectiveTasks = computed(() => effectiveAnnotationTasks(candidate.value));
+const retryPlan = computed(() => annotationRetryPlan(retryTarget.value, modelPreferences.value.providers));
 const settledLayers = computed(
   () =>
     effectiveTasks.value.filter((task) =>
@@ -1481,7 +1545,7 @@ const sourceEvidence = computed(() => {
     focusedIds.value.includes(item.itemId),
   )?.spans?.[0];
 });
-function focusInsight({ task, itemId, locateSource = false }) {
+function focusInsight({ task, itemId, locateSource = false, focusStart = null }) {
   if (["relations", "events"].includes(task) && !locateSource) {
     graphFocus.value = { task, itemId };
     activeLayer.value = task;
@@ -1493,7 +1557,7 @@ function focusInsight({ task, itemId, locateSource = false }) {
   if(target) hiddenTags.value=hiddenTags.value.filter(key=>key!==task+":"+target.label);
   activeLayer.value = task;
   focusedIds.value = itemId ? [itemId] : [];
-  revealAnnotation(task, itemId, sourceEvidence.value?.start ?? null);
+  revealAnnotation(task, itemId, focusStart ?? sourceEvidence.value?.start ?? null);
 }
 function focusInspector(item) {
   if (focusedIds.value.includes(item.itemId) && item.focusStart === undefined) {
@@ -1501,7 +1565,7 @@ function focusInspector(item) {
     return;
   }
   focusedIds.value = [item.itemId];
-  revealAnnotation(detailLayer.value, item.itemId, item.focusStart ?? null);
+  revealAnnotation(activeLayer.value, item.itemId, item.focusStart ?? null);
 }
 function addExtra(item) {
   remember(activeLayer.value);
@@ -1530,12 +1594,6 @@ function removeExtra(index) {
   extraEditIndex.value = null;
   focusedIds.value = [];
 }
-const focusItems = computed(() =>
-  displayItems.value.filter(
-    (item) =>
-      !focusedIds.value.length || focusedIds.value.includes(item.itemId),
-  ),
-);
 function toggleLayer(task) {
   enabledLayers.value = enabledLayers.value.includes(task)
     ? enabledLayers.value.filter((value) => value !== task)
@@ -1565,7 +1623,8 @@ function selectAnnotationRange(range) {
     selection.value = range;
 }
 function startSourceEditing() {
-  if (editing.value || editorBusy.value || archiveBusy.value) return;
+  if (editing.value || saving.value || editorBusy.value || archiveBusy.value ||
+      current.value?.permissions?.editSource === false || isHistorical.value || current.value?.archived) return;
   editorSession++;
   const document = current.value;
   Object.assign(editor, {
@@ -1584,8 +1643,8 @@ function startSourceEditing() {
 function cancelSourceEditing() {
   if (editorBusy.value) return;
   if (
-    editor.text !== editor.originalText &&
-    !window.confirm("放弃尚未保存的原文修改？")
+    sourceDraftChanged(editor) &&
+    !window.confirm("放弃尚未保存的标题或原文修改？")
   )
     return;
   sourceEditing.value = false;
@@ -1598,6 +1657,7 @@ async function loadModelPreferences() {
   } catch {}
 }
 async function openSettings() {
+  writableSettings.value=false;
   const sequence = ++settingsSequence;
   settingsError.value = "";
   settingsSearch.value = "";
@@ -1607,6 +1667,8 @@ async function openSettings() {
     const value = await request("/settings/model");
     if (sequence !== settingsSequence) return;
     modelPreferences.value = value;
+    writableSettings.value=true;
+    persisted=JSON.stringify(value);
     modelSettingsDraft.value = structuredClone(value);
     if (!value.providers.some(item => item.id === provider.value)) provider.value = value.provider;
   } catch (error) {
@@ -1615,31 +1677,41 @@ async function openSettings() {
     if (sequence === settingsSequence) settingsLoading.value = false;
   }
 }
+let settingsTimer, persisted="";
+function scheduleSettings(){
+  clearTimeout(settingsTimer);
+  if (writableSettings.value && !settingsLoading.value && JSON.stringify(modelSettingsDraft.value)!==persisted)
+    settingsTimer=setTimeout(saveSettings,800);
+}
+watch(modelSettingsDraft,scheduleSettings,{deep:true});
 async function saveSettings() {
-  if (settingsLoading.value || settingsBusy.value) return;
-  if (settingsTab.value !== "model") {
-    settingsDialog.value.close();
-    notice.value = "界面设置已保存。";
-    return;
-  }
-  settingsBusy.value = true;
-  settingsError.value = "";
+  clearTimeout(settingsTimer);
+  if (!writableSettings.value || settingsLoading.value || settingsBusy.value) return;
+  const payload=JSON.stringify(modelSettingsDraft.value);
+  if(payload===persisted) return;
+  settingsBusy.value=true;
+  settingsError.value="";
   try {
-    modelPreferences.value = await send(
-      "/settings/model",
-      modelSettingsDraft.value,
-      "PUT",
-    );
-    modelSettingsDraft.value = JSON.parse(
-      JSON.stringify(modelPreferences.value),
-    );
-    provider.value = modelPreferences.value.provider;
+    const result=await send("/settings/model",JSON.parse(payload),"PUT");
+    modelPreferences.value=result;
+    persisted=JSON.stringify(result);
+    provider.value=result.provider;
+    if(JSON.stringify(modelSettingsDraft.value)===payload) modelSettingsDraft.value=structuredClone(result);
+    else scheduleSettings();
+  } catch(error) { settingsError.value=message(error); }
+  finally { settingsBusy.value=false; }
+}
+async function closeSettings(){
+  if(settingsBusy.value) return;
+  if(!settingsLoading.value) await saveSettings();
+  if(!writableSettings.value || !settingsError.value || settingsLoading.value || JSON.stringify(modelSettingsDraft.value)===persisted){
+    settingsSequence++;
+    writableSettings.value=false;
     settingsDialog.value.close();
-    notice.value = "设置已保存。";
-  } catch (error) {
-    settingsError.value = message(error);
-  } finally {
-    settingsBusy.value = false;
+  } else if(window.confirm("设置未保存。放弃修改并关闭？")) {
+    clearTimeout(settingsTimer);
+    writableSettings.value=false;
+    settingsDialog.value.close();
   }
 }
 async function locateSaved(target) {
@@ -1650,23 +1722,43 @@ async function locateSaved(target) {
     focusInsight(target);
   }
 }
-function exportUrl() {
-  const snapshot = historicalSnapshot.value
-    ? historicalSnapshot.value.id
-    : current.value?.currentSnapshotId;
-  return snapshot
-    ? `/api/v1/documents/${current.value.id}/exports/${snapshot}?format=${exportFormat.value}`
-    : "#";
+const exportBase = computed(() => {
+  // Never substitute the current snapshot for a historical text without one.
+  const snapshot = historicalSnapshot.value?.id || (!isHistorical.value && current.value?.currentSnapshotId);
+  return snapshot ? `/api/v1/documents/${current.value.id}/exports/${snapshot}` : "";
+});
+const primarySave = computed(() => saveAction({
+  document: current.value,
+  historical: isHistorical.value,
+  sourceEditing: sourceEditing.value,
+  sourceChanged: sourceEditing.value && (editor.title.trim() !== editor.originalTitle || editor.text !== editor.originalText),
+  sourceConflict: editorConflict.value,
+  editing: editing.value,
+  draftCount: draftLayerCount.value,
+  conflictReviewed: conflictReviewed.value && !conflictPending.value,
+  candidate: candidate.value,
+  completedLayers: completedLayers.value,
+  busy: saving.value || (sourceEditing.value && editorBusy.value),
+}));
+const candidateLink = computed(() =>
+  !candidate.value && !editing.value && !sourceEditing.value &&
+  !isHistorical.value && !current.value?.archived && availableJob.value,
+);
+function saveCurrent() {
+  const action = primarySave.value;
+  if (action.kind === "notice") {
+    notice.value = action.text;
+    return;
+  }
+  if (action.kind === "source") return saveText();
+  return saveAnnotation(action.kind === "candidate");
 }
-function canExport() {
-  return historicalSnapshot.value
-    ? Boolean(historicalSnapshot.value.id)
-    : Boolean(
-        !candidate.value &&
-          !editing.value &&
-          !sourceEditing.value &&
-          current.value?.currentSnapshotId,
-      );
+function discardChanges() {
+  if (saving.value || editorBusy.value) return;
+  if (sourceEditing.value) return cancelSourceEditing();
+  if (editing.value) return cancelDraft();
+  if (candidate.value) return returnCurrent();
+  notice.value = "没有需要放弃的修改。";
 }
 </script>
 
@@ -1680,7 +1772,7 @@ function canExport() {
     <TopNavigation
       v-model:provider="provider"
       :providers="modelPreferences.providers"
-      @create="openEditor()"
+      @create="datasetDialog.open()"
       @configure="settingsTab = 'model'; openSettings()"
       :page="page"
       :documents="documents"
@@ -1694,7 +1786,7 @@ function canExport() {
       :has-document="page==='library' ? Boolean(preview) : Boolean(current)" :current-job="candidate" :progress="importProgress" :importing="importBusy"
       @navigate="navigate"
       @settings="openSettings"
-      @exit="openExit"
+      :submission="submission" :recent-imports="recentImports" @exit="sessionUser?.authEnabled ? switchAccount() : openExit()"
     />
     <div class="app-layout">
       <main
@@ -1714,9 +1806,9 @@ function canExport() {
               <span>{{ loadError }}</span
               ><button class="text-action" @click="refresh">重新连接</button>
             </div>
-            <div v-if="conflictPending && editing" class="feedback">
-              <span>检测到其他页面的修改，草稿已保留。</span
-              ><button class="text-action" @click="reloadKeepingDraft">
+            <div v-if="page === 'workspace' && conflictPending && (editing || candidate)" class="feedback" role="alert">
+              <span>{{ editing ? "检测到其他页面的修改，草稿已保留。" : "文本已更新，请先载入最新版本再选择候选。" }}</span
+              ><button class="text-action" @click="editing ? reloadKeepingDraft() : openDocument(current.id)">
                 载入最新版本
               </button>
             </div>
@@ -1731,26 +1823,7 @@ function canExport() {
               </button>
             </div>
 
-            <div
-              v-if="importProgress"
-              class="surface import-progress"
-              role="status"
-            >
-              <strong>正在导入 {{ importProgress.name }}</strong>
-              <progress
-                v-if="importProgress.total"
-                :value="importProgress.completed"
-                :max="importProgress.total"
-                aria-label="导入进度"
-              ></progress>
-              <progress v-else aria-label="正在上传和检查文件"></progress>
-              <span v-if="importProgress.total"
-                >{{ importProgress.completed.toLocaleString() }} /
-                {{ importProgress.total.toLocaleString() }} 份，提交后完成</span
-              >
-              <span v-else>正在上传和检查文件…</span>
-            </div>
-            <Skeleton v-if="loading"/>
+            <Skeleton v-if="loading" :layout="page"/>
             <div v-else-if="loadError && !meta" class="empty-state">
               <h2>暂时无法读取工作空间</h2>
               <p>请检查服务连接后重试。</p>
@@ -1773,16 +1846,8 @@ function canExport() {
               @dragleave="leaveImportZone"
               @drop="dropImportFiles"
             >
-              <input
-                ref="importInput"
-                class="visually-hidden"
-                type="file"
-                multiple
-                accept=".txt,.md,.csv,.docx"
-                aria-label="导入文本文件"
-                @change="selectImportFiles"
-              />
-              <TextLibrary @select="selectPreview"
+
+              <TextLibrary @purged="onPurged" @notice="notice=$event" @select="selectPreview"
                 :jobs="jobs"
                 :pending-count="Math.max(0, activeCount - (statistics?.savedCount || 0))"
                 :archived-batch="archivedBatch" :removed-row="removedRow"
@@ -1790,13 +1855,13 @@ function canExport() {
                 :busy="importBusy || archiveBusy"
                 @open="openDocument"
                 @create="openEditor()"
-                @import="importInput.click()"
+                @import="datasetDialog.open()"
                 @archive="archiveDocument"
                 @bulk-archive="archiveDocuments"
                 @batch="showModel"
               />
             </div>
-            <TextInsights @locate="locateSaved" v-else-if="page==='insights' && current" :doc="reportDocument" @back="navigate('workspace')"/>
+            <TextInsights @locate="locateSaved" v-else-if="page==='insights' && current" :doc="reportDocument" :initial-task="reportTask" @back="navigate('workspace')"/>
             <template v-else-if="page === 'workspace' && current">
               <section class="workspace-heading studio-heading">
                 <div>
@@ -1814,17 +1879,19 @@ function canExport() {
                   </div>
                 </div>
                 <div class="button-row">
-                  <HoverCard :key="current.id" label="版本历史">
+                  <HoverCard :key="current.id" center label="版本历史">
                     <h2>更改历史</h2>
+                    <button v-if="isHistorical" class="text-action" @click="returnCurrent">回到当前版本</button>
+                    <button v-else-if="candidateLink" class="revision-entry" @click="openCandidate(candidateLink.id)">查看自动候选 <small class="draft-pill">{{activeJob(candidateLink) ? stateNames[candidateLink.state] : "待保存"}}</small></button>
                     <DocumentHistory :document-id="current.id" external-preview @revision="viewRevision" @snapshot="viewHistory" />
                   </HoverCard>
                   <button v-if="!editing && !sourceEditing && canAnnotate && !current.archived"
-                    class="utility-button studio-manual" :disabled="processing || isHistorical"
+                    class="utility-button studio-manual" :disabled="saving || processing || isHistorical"
                     @click="beginEditing()">人工标注</button>
                   <button
                     v-if="!current.archived && canAnnotate && !editing && !sourceEditing"
                     class="btn btn-primary"
-                    :disabled="editing || sourceEditing || processing"
+                    :disabled="saving || editing || sourceEditing || processing || isHistorical"
                     @click="showModel([current])"
                   >
                     <AppIcon name="play" />{{
@@ -1843,67 +1910,8 @@ function canExport() {
                 </button>
               </div>
 
-              <div v-if="isHistorical" class="feedback">
-                <span>正在查看历史修订</span
-                ><button class="text-action" @click="returnCurrent">
-                  回到当前版本
-                </button>
-              </div>
-              <section
-                v-if="!candidate && availableJob && !editing && !sourceEditing && !isHistorical && !current.archived"
-                class="feedback"
-              >
-                <span>此修订还有自动标注任务</span>
-                <button class="text-action" @click="openCandidate(availableJob.id)">查看自动候选</button>
-              </section>
-              <section
-                v-if="candidate && !editing && !sourceEditing"
-                class="inference-progress studio-progress"
-                :class="{ 'is-processing': processing }"
-              >
-                <div class="compact-progress-label">
-                  <span>{{
-                    processing
-                      ? candidate.state === "queued"
-                        ? "等待标注"
-                        : candidate.progress?.phase === "validating"
-                          ? "正在校验标注"
-                          : "正在分析文本"
-                      : stateNames[candidate.state]
-                  }}</span
-                  ><strong
-                    >{{
-                      Math.round(
-                        (settledLayers / Math.max(1, totalLayers)) * 100,
-                      )
-                    }}%</strong
-                  >
-                </div>
-                <div
-                  class="progress"
-                  role="progressbar"
-                  aria-label="标注进度"
-                  :aria-valuenow="
-                    Math.round((settledLayers / Math.max(1, totalLayers)) * 100)
-                  "
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                >
-                  <div
-                    class="progress-bar"
-                    :style="{
-                      width:
-                        (settledLayers / Math.max(1, totalLayers)) * 100 + '%',
-                    }"
-                  ></div>
-                </div>
-                <p v-if="executionNote" class="caption muted mt-2 mb-0">{{ executionNote }}</p>
-                <button class="text-action caption" @click="returnCurrent">
-                  {{ current.snapshot ? '返回当前保存版本' : '仅查看原文' }}
-                </button>
-                <span v-if="!processing && !isHistorical && completedLayers" class="caption">
-                  已保留 {{ completedLayers }} 层候选，保存后计入统计和导出。
-                </span>
+
+              <section v-if="candidate && !editing && !sourceEditing && !processing && candidate.state!=='success'" class="candidate-recovery">
                 <p v-if="entityReview" class="caption mt-2 mb-0">
                   <span v-if="entityReview.source === 'local'">
                     模型返回的实体均未通过校验。本地有 {{ entityReview.rows.length }} 条候选，需逐条核对。
@@ -2009,10 +2017,12 @@ function canExport() {
                         v-if="!sourceEditing && !editing"
                         class="tool-button"
                         :disabled="
+                          saving ||
                           editing ||
                           processing ||
                           isHistorical ||
-                          current.archived
+                          current.archived ||
+                          current.permissions?.editSource === false
                         "
                         @click="startSourceEditing"
                       >
@@ -2020,38 +2030,26 @@ function canExport() {
                       ><button v-if="!editing && !sourceEditing" type="button" class="tool-button"
                         :aria-pressed="focusReading" @click="focusReading = !focusReading">
                         {{ focusReading ? '退出专注' : '专注阅读' }}</button
-                      ><button
-                        v-if="editing"
-                        class="tool-button"
-                        :disabled="saving"
-                        @click="cancelDraft"
                       >
-                        取消草稿</button
-                      ><button
-                        v-if="sourceEditing"
-                        class="tool-button"
-                        :disabled="editorBusy"
-                        @click="cancelSourceEditing"
-                      >
-                        取消修改
-                      </button>
-                      <template v-if="!sourceEditing && !editing && canExport()">
-                        <select
-                          v-model="exportFormat"
-                          class="form-select form-select-sm"
-                          aria-label="导出格式"
-                        >
-                          <option value="json">JSON</option>
-                          <option value="md">Markdown</option>
-                          <option value="txt">TXT</option>
-                        </select>
-                        <a
-                          class="tool-button text-action"
-                          :href="exportUrl()"
-                          download
-                          >导出结果 ↗</a
-                        >
-                      </template>
+                      <div v-if="editing || (candidate && (saving || primarySave.kind === 'candidate'))"
+                        class="save-context">
+                        <span v-if="editing" class="draft-count" role="status">
+                          {{ saving ? '保存中' : historyLocked ? '有条目待处理' : '未保存' }}
+                          · {{ draftLayerCount }}/{{ Object.keys(taskNames).length }} 层
+                        </span>
+                        <label v-if="(editing ? draftLayerCount : completedLayers) < Object.keys(taskNames).length"
+                          class="caption checkbox-label">
+                          <input v-model="allowPartial" type="checkbox" :disabled="saving" />
+                          {{ editing ? "仅保存已有图层" : "保存成功层" }}
+                        </label>
+                        <label v-if="editing && !conflictReviewed" class="caption checkbox-label">
+                          <input v-model="conflictReviewed" type="checkbox" />已核对最新原文
+                        </label>
+                      </div>
+                      <SaveMenu :key="current.id" :busy="saving || (sourceEditing && editorBusy)"
+                        :editing="editing || sourceEditing"
+                        :export-base="exportBase" @save="saveCurrent" @discard="discardChanges"
+                        @notice="notice = $event" />
                     </div>
                   </div>
 
@@ -2185,89 +2183,19 @@ function canExport() {
                       :disabled="saving || !selectionInfo.item" @click="useSelection">添加关键词</button>
                     <button v-else class="text-action" @click="$refs.inspector.scrollIntoView({block:'start'})">填写{{ taskNames[activeLayer] }}条目 →</button>
                   </div>
-                  <footer
-                    v-if="
-                      editing ||
-                      sourceEditing ||
-                      (candidate &&
-                        !processing &&
-                        ['success', 'partialFailure'].includes(
-                          candidate.state,
-                        ) &&
-                        !isHistorical)
-                    "
-                    class="editor-statusbar"
-                  >
-                    <span v-if="editing" class="draft-count" role="status">
-                      {{ historyLocked && !saving ? '有条目待处理' : '未保存' }} · {{ draftLayerCount }}/{{ Object.keys(taskNames).length }} 层
-                    </span>
-                    <div class="button-row">
-                      <template v-if="sourceEditing"
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="editorBusy"
-                          @click="saveText"
-                        >
-                          {{ editorBusy ? "保存中…" : "保存原文" }}
-                        </button></template
-                      ><template v-else-if="editing"
-                        ><label
-                          v-if="draftLayerCount < Object.keys(taskNames).length"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="allowPartial"
-                            type="checkbox"
-                          />仅保存已有图层</label
-                        ><label
-                          v-if="!conflictReviewed"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="conflictReviewed"
-                            type="checkbox"
-                          />已核对最新原文</label
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="saving || !draftLayerCount || !conflictReviewed"
-                          @click="saveAnnotation(false)"
-                        >
-                          {{ saving ? "保存中…" : "保存人工标注" }}
-                        </button></template
-                      ><template
-                        v-else-if="
-                          candidate &&
-                          !processing &&
-                          ['success', 'partialFailure'].includes(
-                            candidate.state,
-                          ) &&
-                          !isHistorical
-                        "
-                        ><label
-                          v-if="completedLayers < Object.keys(taskNames).length"
-                          class="caption checkbox-label"
-                          ><input
-                            v-model="allowPartial"
-                            type="checkbox"
-                          />保存成功层</label
-                        ><button
-                          class="btn btn-primary"
-                          :disabled="saving"
-                          @click="saveAnnotation(true)"
-                        >
-                          保存标注结果
-                        </button></template
-                      >
-                    </div>
-                  </footer>
+
                   </div>
                 </section>
                 <ExtractionRail v-model:hidden="hiddenTags"
+                  :show-report="!candidate && !editing && Boolean(reportDocument.snapshot)"
+                  @report="viewFrequencies"
                   v-if="!sourceEditing"
-                  :tasks="['ner', 'pos', 'sentiment', 'intent']"
+                  :tasks="['ner','pos','sentiment','intent']"
                   :layers="insightLayers"
                   side="right"
                   @activate="activeLayer = $event"
                   :active-task="activeLayer"
-                  :processing="Boolean(processing)"
+                  :job-state="editing ? null : candidate?.state"
                   :selected-tasks="effectiveTasks"
                   :source="currentState"
                   @focus="focusInsight"
@@ -2281,34 +2209,11 @@ function canExport() {
                   :active-task="activeLayer"
                   @focus="focusInsight"
                 />
-                <aside v-if="!sourceEditing" ref="inspector" class="annotation-inspector">
+                <aside v-if="editing" ref="inspector" class="annotation-inspector">
                   <fieldset :disabled="saving" class="inspector-controls">
                     <header>
-                      <h2>
-                        {{ editing ? taskNames[activeLayer] + " · 条目" : "标注详情"
-                        }}<span>{{ displayItems.length }}</span>
-                      </h2>
+                      <h2>{{ taskNames[activeLayer] }} · 条目<span>{{ displayItems.length }}</span></h2>
                     </header>
-                    <div
-                      v-if="!editing" class="inspector-tabs"
-                      role="tablist"
-                      aria-label="编辑图层"
-                    >
-                      <button
-                        v-for="(name, task) in detailTaskNames"
-                        :key="task"
-                        role="tab"
-                        :aria-selected="detailLayer === task"
-                        :class="{ selected: detailLayer === task }"
-                        @click="
-                          activeLayer = task;
-                          focusedIds = [];
-                          clearSelection();
-                        "
-                      >
-                        {{ name }}
-                      </button>
-                    </div>
                     <button v-if="editing && activeLayer === 'ner' && entityReview && !draftLayers.ner && !selection"
                       type="button" class="text-action" @click="importEntityReview">
                       带入 {{ entityReview.rows.length }} 条{{ entityReview.source === 'local' ? '本地候选（待核对）' : '已定位实体' }}
@@ -2337,12 +2242,6 @@ function canExport() {
                         @cancel="extraEditIndex = null; clearSelection()"
                         @pending="pendingExtra"
                     /></KeepAlive>
-                    <p
-                      v-if="!editing && visibleLayers[detailLayer]?.error"
-                      class="inline-error"
-                    >
-                      {{ visibleLayers[detailLayer].error.message }}
-                    </p>
                     <template v-if="editing && activeLayer === 'segmentation'"
                       ><label class="caption" for="segmentationEditor"
                         >每行一个词，按原文顺序</label
@@ -2384,44 +2283,18 @@ function canExport() {
                           :aria-label="`词性 ${index + 1}`"
                         >
                           <option disabled value="">选择词性</option>
-                          <option v-for="label in meta?.posLabels" :key="label">
-                            {{ label }}
+                          <option v-for="label in meta?.posLabels" :key="label" :value="label">
+                            {{ labelNames[label] || label }}
                           </option>
                         </select></label
                       ></template
                     >
                     <template v-else
                       ><div v-if="!displayItems.length" class="inspector-empty">
-                        <AppIcon name="layers" /><strong>{{
-                          processing ? "等待这一层返回" : "还没有标注"
-                        }}</strong
-                        ><span>{{
-                          editing
-                            ? (['ner','keywords'].includes(activeLayer) ? "在正文选取文字，添加实体或关键词。" : "选择原文证据，填写上方条目。")
-                            : "开始自动标注，或进入人工标注。"
-                        }}</span
-                        ><button
-                          v-if="
-                            canAnnotate &&
-                            !editing &&
-                            !sourceEditing &&
-                            !isHistorical &&
-                            !processing &&
-                            !current.archived
-                          "
-                          class="text-action"
-                          @click="beginEditing()"
-                        >
-                          开始人工标注
-                        </button>
+                        <AppIcon name="layers" /><strong>还没有标注</strong>
+                        <span>{{ ['ner','keywords'].includes(activeLayer)
+                          ? "在正文选取文字，添加实体或关键词。" : "选择原文证据，填写上方条目。" }}</span>
                       </div>
-                      <FrequencyDetails
-                        v-if="!editing"
-                        :rows="detailRows"
-                        :task="detailLayer"
-                        :focused-ids="focusedIds"
-                        @focus="focusInspector"
-                      />
                       <div v-if="editing && (displayItems.length > 3 || rowQuery)" class="row-search">
                         <input v-model="rowQuery" type="search" class="form-control form-control-sm"
                           aria-label="筛选标注条目" placeholder="按词语或标签筛选" />
@@ -2447,8 +2320,14 @@ function canExport() {
                                 item.label
                               }}</small
                               ><small
-                                >{{ activeLayer === "ner" ? "第 " + (item.spans[0].start + 1) + " 字起" : itemFrequency(item) + " 次出现" }}</small
-                              ></span
+                                >{{
+                                  activeLayer === "ner"
+                                    ? item.spans.length
+                                      ? "第 " + (item.spans[0].start + 1) + " 字起"
+                                      : "原文未找到"
+                                    : itemFrequency(item) + " 次出现"
+                                }}</small
+                              ></span>
                             ><span
                               v-if="activeLayer !== 'ner'" class="annotation-tag"
                               :class="`tag-${item.label || activeLayer}`"
@@ -2517,7 +2396,7 @@ function canExport() {
                       </div>
                       <span v-if="activeLayer !== 'ner'"
                         >{{ taskNames[activeLayer] }} ·
-                        {{ editing ? "人工草稿" : "当前版本" }}</span
+                        人工草稿</span
                       >
                     </footer>
                   </fieldset>
@@ -2529,7 +2408,7 @@ function canExport() {
                 <div>
                   <h1>标注任务</h1>
                   <p class="muted">
-                    {{ runningJobs.length }} 个进行中 · {{ jobs.length }} 个任务
+                    {{ batches.filter(j=>["running","queued"].includes(j.state)).length }} 个进行中 · {{ batches.length }} 个任务
                   </p>
                 </div>
                 <button
@@ -2555,8 +2434,8 @@ function canExport() {
                 >
                   <button
                     v-for="[id, label] in [
-                      ['pending', '待处理'],
-                      ['completed', '已完成'],
+                      ['pending', '进行中'],
+                      ['completed', '已结束'],
                     ]"
                     :key="id"
                     class="nav-link"
@@ -2566,9 +2445,9 @@ function canExport() {
                   >
                     {{ label }}
                     <small>{{
-                      jobs.filter(
+                      batches.filter(
                         (job) =>
-                          (job.state === "success") === (id === "completed"),
+                          (!activeJob(job)) === (id === "completed"),
                       ).length
                     }}</small>
                   </button>
@@ -2589,30 +2468,20 @@ function canExport() {
                     <tbody>
                       <tr v-for="job in visibleJobs" :key="job.id">
                         <td>
-                          <button
-                            class="table-title"
-                            @click="openCandidate(job.id)"
-                          >
-                            {{ job.title }}
-                          </button>
+                          <details v-if="job.items.length>1" class="task-batch">
+                            <summary><AppIcon name="jobs"/> {{job.title}} · {{job.done}}/{{job.items.length}}</summary>
+                            <div v-for="item in job.items" :key="item.id">
+                              <i class="sheet-icon"/><button class="table-title" @click="openCandidate(item.id)">{{item.title}}</button>
+                              <LayerStatus :job="item"/>
+                            </div>
+                          </details>
+                          <button v-else class="table-title" @click="openCandidate(job.id)"><i class="sheet-icon"/>{{job.title}}</button>
                         </td>
-                        <td>{{ timestamp(job.createdAt) }}</td>
-                        <td>{{ job.provider }}</td>
-                        <td>
-                          <span
-                            class="quiet-badge" :data-state="job.state"
-                            :class="{ 'is-saved': job.state === 'success' }"
-                            >{{ stateNames[job.state] }}</span
-                          >
-                        </td>
-                        <td>
-                          <button
-                            class="text-action"
-                            @click="openCandidate(job.id)"
-                          >
-                            查看 →
-                          </button>
-                        </td>
+                        <td>{{ timestamp(job.createdAt) }}</td><td>{{ job.provider }}</td>
+                        <td><LayerStatus v-if="job.items.length===1" :job="job"/>
+                          <span v-else class="quiet-badge" :data-state="job.state">{{stateNames[job.state]}}</span></td>
+                        <td><button v-if="job.items.length===1" class="text-action" @click="openCandidate(job.id)">查看 →</button>
+                          <progress v-else max="100" :value="job.percent"/></td>
                       </tr>
                     </tbody>
                   </table>
@@ -2633,7 +2502,7 @@ function canExport() {
       class="workspace-dialog"
       @cancel.prevent="closeEditor"
     >
-      <form @submit.prevent="saveText">
+      <form novalidate @submit.prevent="saveText">
         <header>
           <div>
             <h2>{{ editor.id ? "编辑文本" : "新建文本" }}</h2>
@@ -2700,6 +2569,7 @@ function canExport() {
         </footer>
       </form>
     </dialog>
+    <DatasetDialog ref="datasetDialog" :busy="importBusy" @upload="importFiles"/>
     <dialog
       ref="modelDialog"
       class="workspace-dialog model-dialog"
@@ -2721,32 +2591,34 @@ function canExport() {
           </button>
         </header>
         <div class="dialog-body annotation-dialog-body">
-          <div class="annotation-dialog-summary">
-            <AppIcon name="layers" />
-            <div>
-              <strong>{{ modelTargets.length }} 份文本</strong>
-              <p>
-                {{
-                  retryTarget
-                    ? retryTarget.response
-                      ? "保留成功层，只重试失败层。"
-                      : "没有完整回执，将重新调用全部所选层，可能重复计费。"
-                    : `已选 ${selectedTasks.length} 个标注图层` + (selectedTasks.includes("pos") && !selectedTasks.includes("segmentation") ? "，另需分词" : "")
-                }}
-              </p>
-            </div>
+          <div class="selected-files">
+            <button type="button" :disabled="modelTargets.length<2" :aria-expanded="expandedTargets" @click="expandedTargets=!expandedTargets">
+              <i class="sheet-icon" :class="{stacked:modelTargets.length>1}"/>{{modelTargets.length>1?'已选 '+modelTargets.length+' 个文本':modelTargets[0]?.title}}
+              <span v-if="modelTargets.length>1">{{expandedTargets?'⌃':'⌄'}}</span>
+            </button>
+            <div class="selected-list" :class="{unfold:expandedTargets}"><div>
+              <div class="job-line" v-for="item in modelTargets" :key="item.id"><i class="sheet-icon"/>{{item.title}}</div>
+            </div></div>
+            <small v-if="retryPlan">{{retryPlan.summary}}</small>
           </div>
           <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
-            <legend>标注图层</legend>
-            <div class="task-presets">
-              <button type="button" class="text-action" @click="selectedTasks = ['segmentation','keywords','pos','ner']">基础四层</button>
-              <button type="button" class="text-action" @click="selectedTasks = Object.keys(taskNames)">全选</button>
+            <legend>标注方式</legend>
+            <select :value="annotationMode" class="form-select" aria-label="标注方式" @change="changeAnnotationMode($event.target.value)">
+              <option v-for="(label, key) in annotationModeLabels" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </fieldset>
+          <p v-else class="caption">沿用原标注方式：{{ annotationModeLabels[retryTarget.request?.mode || "hybrid"] }}</p>
+          <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
+            <legend class="visually-hidden">标注图层</legend>
+            <div class="task-presets"><strong>标注图层 · {{selectedTasks.length}}</strong>
+              <button type="button" class="text-action" @click="selectedTasks = ['keywords','pos','ner']">快速</button>
+              <button type="button" class="text-action" @click="selectedTasks = [...enabledLayerKeys]">全选</button>
               <button type="button" class="text-action" @click="selectedTasks = []">清空</button>
-              <span>按需选层，优先复用本地结果</span>
+
             </div>
             <div class="task-options">
               <label
-                v-for="(name, task) in taskNames"
+                v-for="(name, task) in automaticLayers"
                 :key="task"
                 class="checkbox-label"
                 ><input
@@ -2754,53 +2626,32 @@ function canExport() {
                   type="checkbox"
                   class="form-check-input"
                   :value="task"
+                  :disabled="!enabledLayerKeys.includes(task)"
                 /><AppIcon :name="task" />{{ name }}</label
               >
             </div>
           </fieldset>
-          <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
+          <fieldset v-if="!retryTarget && !localOnly" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>模型供应商</legend>
             <p v-if="!modelPreferences.providers.length" class="muted">
               请先在设置中配置模型供应商。
             </p>
-            <div class="annotation-provider-options">
-              <label
-                v-for="item in modelPreferences.providers"
-                :key="item.id"
-                class="annotation-provider-option"
-              >
-                <input
-                  v-model="provider"
-                  type="radio"
-                  name="annotation-provider"
-                  :value="item.id"
-                  required
-                  class="form-check-input"
-                />
-                <span class="provider-icon">
-                  <img
-                    v-if="item.id === 'deepseek'"
-                    :src="deepseekLogo"
-                    alt=""
-                  />
-                  <template v-else>{{ item.name.slice(0, 1) }}</template>
-                </span>
-                <span
-                  ><strong>{{ item.name }}</strong
-                  ><small>{{ item.model }}</small></span
-                >
-              </label>
-            </div>
+            <ModelPicker v-model="provider" :providers="modelPreferences.providers" @configure="modelDialog.close();settingsTab='model';openSettings()"/>
           </fieldset>
-          <div class="consent-panel">
-            <strong>文本将发送到所选模型。</strong
+          <p v-if="localOnly" class="caption">仅在服务端本地处理，原文不会发送到第三方模型。</p>
+          <div v-else class="consent-panel">
+            <strong v-if="retryPlan?.destination">{{ retryPlan.destination }}</strong
             ><label class="checkbox-label caption"
               ><input
                 v-model="remoteConsent" :disabled="modelBusy"
                 type="checkbox"
                 class="form-check-input"
-              />我确认有权发送这些文本。</label
+              />同意向所选模型发送文本</label
             >
+            <label v-if="!retryTarget && selectedTasks.some(task => task !== 'paragraphs')" class="checkbox-label caption">
+              <input v-model="autoRepair" :disabled="modelBusy" type="checkbox" class="form-check-input" />
+              校验失败时补跑一次，可能额外计费
+            </label>
           </div>
           <p v-if="modelError" class="inline-error" role="alert">
             {{ modelError }}
@@ -2817,7 +2668,7 @@ function canExport() {
           ><button
             class="btn btn-primary"
             :disabled="
-              modelBusy || (!retryTarget && !modelPreferences.providers.length)
+              modelBusy || (!localOnly && !retryTarget && !modelPreferences.providers.length)
             "
           >
             {{
@@ -2830,7 +2681,7 @@ function canExport() {
     <dialog
       ref="settingsDialog"
       class="workspace-dialog settings-dialog"
-      @cancel="settingsBusy && $event.preventDefault()"
+      @cancel.prevent="closeSettings"
     >
       <div class="settings-form">
         <header>
@@ -2843,14 +2694,14 @@ function canExport() {
             type="button"
             aria-label="关闭设置"
             :disabled="settingsBusy"
-            @click="settingsDialog.close()"
+            @click="closeSettings"
           >
             ×
           </button>
         </header>
         <div class="dialog-body settings-body">
           <nav class="settings-tabs" aria-label="设置导航">
-            <div class="settings-links"><a href="/" target="_blank">Semanote ↗</a><a href="https://github.com/Ceeyu-iooi/Semanote-Agent" target="_blank" rel="noopener">GitHub ↗</a></div><label class="settings-search"
+            <div class="settings-links"><a href="/" target="_blank">Smark · v{{version}}</a><span role="status" v-if="settingsBusy">保存中</span><a href="https://github.com/Ceeyu-iooi/Semanote-Agent" aria-label="GitHub 项目主页" target="_blank" rel="noopener"><svg width="18" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.5 15.6c.4.1.55-.17.55-.39v-1.5c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.88.32-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.87 3.75-3.66 3.95.29.25.55.74.55 1.5v2.2c0 .22.15.49.55.39A8 8 0 0 0 8 0"/></svg></a></div><label class="settings-search"
               ><span class="visually-hidden">搜索设置</span
               ><input
                 v-model="settingsSearch"
@@ -2858,9 +2709,7 @@ function canExport() {
                 placeholder="搜索设置"
             /></label>
             <button
-              v-for="[id, label] in settingEntries.filter(([, label]) =>
-                label.toLowerCase().includes(settingsSearch.trim().toLowerCase()),
-              )"
+              v-for="[id, label] in filteredSettingEntries"
               :key="id"
               type="button"
               :class="{ selected: settingsTab === id }"
@@ -2869,6 +2718,9 @@ function canExport() {
             >
               <AppIcon :name="({general:'settings',appearance:'sun',notifications:'bell',shortcuts:'keyboard',model:'code',usage:'chart'})[id]" :size="18" />{{ label }}
             </button>
+            <p v-if="!filteredSettingEntries.length" class="muted settings-empty">
+              无匹配设置
+            </p>
           </nav>
           <div class="settings-content" :key="settingsTab">
 
@@ -2888,15 +2740,7 @@ function canExport() {
                     }}
                   </p>
                 </div>
-                <button
-                  v-if="sessionUser?.authEnabled"
-                  type="button"
-                  class="button secondary"
-                  :disabled="accountBusy"
-                  @click="switchAccount"
-                >
-                  {{ accountBusy ? "正在退出…" : "切换账户" }}</button
-                ><span v-else class="muted">本机单人模式</span>
+
               </div>
               <AvatarPicker/>
               <div class="settings-row">
@@ -2906,22 +2750,7 @@ function canExport() {
                 </div>
                 <a class="button secondary" href="/developer">打开开发者中心</a>
               </div>
-              <div v-if="!sessionUser?.authEnabled" class="settings-row">
-                <div>
-                  <strong>本机服务</strong>
-                  <p>退出时停止本项目本地服务</p>
-                </div>
-                <button
-                  type="button"
-                  class="button secondary"
-                  @click="
-                    settingsDialog.close();
-                    openExit();
-                  "
-                >
-                  退出工作区
-                </button>
-              </div>
+
             </div>
             <div
               v-else-if="settingsTab === 'shortcuts'"
@@ -3000,7 +2829,7 @@ function canExport() {
             <fieldset
               v-else-if="settingsTab === 'model'"
               class="settings-fields model-preferences-fields"
-              :disabled="settingsLoading || settingsBusy"
+              :disabled="!writableSettings || settingsLoading || settingsBusy"
             >
               <ModelProviders v-model="modelSettingsDraft" />
             </fieldset>
@@ -3009,24 +2838,7 @@ function canExport() {
             </p>
           </div>
         </div>
-        <footer>
-          <button
-            type="button"
-            class="btn btn-outline-primary"
-            :disabled="settingsBusy"
-            @click="settingsDialog.close()"
-          >
-            关闭</button
-          ><button
-            class="btn btn-primary"
-            type="button"
-            v-if="settingsTab === 'model'"
-            @click="saveSettings"
-            :disabled="settingsBusy || settingsLoading"
-          >
-            {{ settingsBusy ? "保存中…" : "保存模型设置" }}
-          </button>
-        </footer>
+
       </div>
     </dialog>
   </div>

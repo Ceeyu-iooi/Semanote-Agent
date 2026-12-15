@@ -1,6 +1,8 @@
 <script setup>
-import { onMounted, ref, onUnmounted, useId } from "vue";
-defineProps({label:String});
+import { ref, onUnmounted, useId } from "vue";
+const props=defineProps({label:String,center:Boolean});
+const emit=defineEmits(["opened"]);
+defineExpose({show,close});
 const trigger = ref(), panel = ref(), open = ref(false), id = useId();
 const pinned = ref(false);
 let timer;
@@ -9,6 +11,7 @@ function show(fixed) {
   cancel();
   pinned.value ||= fixed;
   if (!panel.value.matches(":popover-open")) panel.value.showPopover();
+  if (!open.value) { listen(); emit("opened"); }
   open.value = true;
   place();
 }
@@ -17,9 +20,11 @@ function place() {
   const r = trigger.value.getBoundingClientRect(), el = panel.value;
   const below = innerHeight-r.bottom-20;
   const above = below < 260 && r.top > below;
+  el.classList.toggle("above",above);
   el.style.maxHeight = Math.min(480,above ? r.top-20 : below)+"px";
-  el.style.left = Math.max(8,Math.min(innerWidth-el.offsetWidth-8,r.right-el.offsetWidth))+"px";
-  el.style.top = (above ? r.top-el.offsetHeight-8 : r.bottom+8)+"px";
+  el.style.left = Math.max(8,Math.min(innerWidth-el.offsetWidth-8,props.center ? r.left+(r.width-el.offsetWidth)/2 : r.right-el.offsetWidth))+"px";
+  el.style.setProperty("--tip",r.left+r.width/2-parseFloat(el.style.left)+"px");
+  el.style.top = (above ? r.top-el.offsetHeight-8 : r.bottom+14)+"px";
 }
 function preview(event) {
   if (event.pointerType !== "mouse") return;
@@ -32,6 +37,7 @@ function leave() {
 }
 function close() {
   cancel();
+  detach();
   panel.value?.hidePopover();
   pinned.value = open.value = false;
 }
@@ -40,24 +46,27 @@ function outside(event) {
 }
 function escape(event) { if (event.key === "Escape" && open.value) { close(); trigger.value.focus(); } }
 const resize = new ResizeObserver(place);
-onMounted(() => resize.observe(panel.value));
+function listen(){
+  resize.observe(panel.value);
 document.addEventListener("pointerdown",outside,true);
 document.addEventListener("keydown",escape);
 window.addEventListener("resize",place);
 window.addEventListener("scroll",place,true);
-onUnmounted(() => {
+}
+function detach() {
   resize.disconnect();
   cancel();
   document.removeEventListener("pointerdown",outside,true);
   document.removeEventListener("keydown",escape);
   window.removeEventListener("resize",place);
   window.removeEventListener("scroll",place,true);
-});
+}
+onUnmounted(detach);
 </script>
 <template>
   <button ref="trigger" :aria-label="label" class="utility-button" :aria-expanded="open" :aria-controls="id"
     @pointerenter="preview" @pointerleave="leave" @click="pinned ? close() : show(true)"><slot name="trigger">{{label}}</slot></button>
-  <div :id="id" ref="panel" popover="manual" class="history-flyout" @pointerenter="cancel" @pointerleave="leave" @focusin="pinned=true">
+  <div :id="id" ref="panel" popover="manual" class="history-flyout" :class="{speech:center}" @pointerenter="cancel" @pointerleave="leave" @focusin="pinned=true">
     <slot v-if="open" :close="close"/>
   </div>
 </template>

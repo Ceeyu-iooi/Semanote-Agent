@@ -34,10 +34,16 @@ GitHub Actions 工作流在 `develop` 更新时触发，并串行执行部署：
 
 `deploy/nginx.conf.example` 只是样例，线上反代由 1Panel 管理，站点配置为 `/opt/1panel/www/conf.d/semanote.conf`，不随代码发布。为允许开发者中心同源内嵌，本轮把该文件的 `X-Frame-Options` 从 `DENY` 改为 `SAMEORIGIN`（改前备份 `semanote.conf.bak-20261210`），`docker exec <openresty 容器> nginx -t` 通过后 `nginx -s reload`。修改该文件需要管理员通道，不在 Actions 权限范围内。
 
-首次部署及后续运维凭据保存在本地受忽略资料中，不放入本文件。管理员使用页面「协作任务」创建其他成员。当前没有自助注册、邮件找回密码或组织隔离。
+首次部署及后续运维凭据保存在本地受忽略资料中，不放入本文件。服务器开放自助注册，注册者直接加入共享团队并可读写全部文本及调用模型。公网实例只能放可公开数据。没有邮件找回密码或组织隔离。
 
 ## 测试和恢复
 
 `tools/verify-collaboration.mjs` 仅允许带 `SEMANOTE_ISOLATED_TEST=true` 的隔离环境执行。它会创建合成文本和测试账号，因此不得指向实际工作数据库。可选 `--remote` 仅发送脚本内原创合成文本。
 
 本机开发依赖恢复：`npm ci --prefix frontend`。构建后保留 `frontend/dist`、后端 JAR、锁文件与许可，再执行 `npm prune --omit=dev --prefix frontend`。服务器用已保留镜像回退应用；源码恢复使用现有 Git 基线与提交，先检查新改动，不使用硬重置。
+
+## HanLP 2 与 UIE Base 候选服务
+
+生产叠加 deploy/compose.uie.yaml，Web 通过 SEMANOTE_UIE_HINTS=1 和 SEMANOTE_DUAL_NLP=1 启用。服务仅监听共享网络命名空间的 127.0.0.1:8089，无数据库挂载、密钥或公网端口。构建下载并校验权重，先在无外网的独立容器验证人名、地名、机构、时间、金额，再切换 Web 并重复验证。需至少 1.5 GiB 可用内存及 4 GiB Docker 磁盘。切换后探针失败恢复旧 Web 并关闭可选服务。可用基础 compose.yaml 单独启动 Web 回退。
+
+实体、关系、事件任务共享候选。每篇最多 1280 码点，一次回环请求，80 码点以内使用双模型，更长文本仅用 HanLP 2，按标点切为最多 220 码点，硬切时重叠 50。进程内按全文摘要缓存最近 256 篇的位置与类别，不存原文。交互请求最多等待 500 毫秒，超时后服务可继续计算并留存位置供后续请求复用。发布探针单独允许 30 秒冷推理，并用正式时限核验重复请求，忙碌、超时或不可用时退回原路径。原始 Java HanLP 保留，新增候选不直接写入结果。见 [模型来源与限制](../tools/uie/README.md)。

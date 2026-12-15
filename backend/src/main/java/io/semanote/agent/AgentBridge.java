@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.io.ByteArrayOutputStream;
@@ -17,6 +19,7 @@ import io.semanote.api.ApiFailure;
 /** Executes a fixed local program, with JSON through pipes and no command shell. */
 @Component
 public class AgentBridge {
+    private static final ExecutorService IO_POOL = Executors.newVirtualThreadPerTaskExecutor();
     private final ObjectMapper mapper;
     private final Path projectRoot;
     private final String node;
@@ -37,7 +40,8 @@ public class AgentBridge {
         try {
             if (remote) {
                 com.fasterxml.jackson.databind.node.ObjectNode input = mapper.valueToTree(envelope);
-                LocalMentions.enrich(input);
+                String mode = input.path("request").path("mode").asText("hybrid");
+                if (!"model".equals(mode)) LocalMentions.enrich(input);
                 envelope = input;
             }
             process = new ProcessBuilder(node, "agent/bridge.mjs")
@@ -58,9 +62,16 @@ public class AgentBridge {
                     }
                     if (line.size() > 0) result = line.toByteArray();
                     return result;
-                } catch (Exception exception) { throw new IllegalStateException(exception); }
-            });
-            try (var input = process.getOutputStream()) { input.write(mapper.writeValueAsBytes(envelope)); }
+                } catch (Exception exception) {
+                    activeProcess.destroyForcibly();
+                    throw new IllegalStateException(exception);
+                }
+            }, IO_POOL);
+            try (var input = process.getOutputStream()) {
+                input.write(mapper.writeValueAsBytes(envelope));
+            } catch (IOException ignored) {
+                // Child may exit early with a structured JSON error on stdout (e.g. inputTooLarge).
+            }
             if (!process.waitFor(remote ? 4000 : 20, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new ApiFailure(503, "agentTimeout", "调用超时，未自动重发；请核对后显式重试。");

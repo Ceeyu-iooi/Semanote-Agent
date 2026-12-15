@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseCandidate, documentStatus, executionSummary } from "../src/annotationPresentation.js";
-import { rawFromLayers } from "../src/manualDraft.js";
+import { annotationRetryPlan, sameHistoryView, chooseCandidate, documentStatus, executionSummary } from "../src/annotationPresentation.js";
+import { createJobListPublisher } from "../src/api.js";
+import { rawFromLayers, sourceDraftChanged } from "../src/manualDraft.js";
 
 const doc = { id: "a", currentRevisionId: "r" };
 
@@ -59,4 +60,112 @@ test("only an explicitly opened failed NER job can be restored for manual review
 test("local suggestions are separate from accepted labels and input token reuse", () => {
   assert.match(executionSummary({localNlp:{engine:"hanlp-portable-1.8.6",hit:true,offered:2}}),/本地复用 · 提供 2 条候选/);
   assert.match(executionSummary({localNlp:{engine:"unavailable"}}),/不可用/);
+});
+
+test("title-only source edits require the same discard confirmation as text edits", () => {
+  const editor = { originalTitle: "旧标题", title: "旧标题", originalText: "原文", text: "原文" };
+  assert.equal(sourceDraftChanged(editor), false);
+  assert.equal(sourceDraftChanged({ ...editor, title: "新标题" }), true);
+  assert.equal(sourceDraftChanged({ ...editor, text: "新原文" }), true);
+});
+
+test("late history responses cannot reclaim a document after editing or selecting another view", () => {
+  const owner = { documentId: "a", documentSequence: 1, historySequence: 3, editSession: 1, editorSession: 2 };
+  assert.equal(sameHistoryView(owner, { ...owner }), true);
+  assert.equal(sameHistoryView(owner, null), false);
+  assert.equal(sameHistoryView(owner, { ...owner, documentId: "b" }), false);
+  for (const field of ["documentSequence", "historySequence", "editSession", "editorSession"])
+    assert.equal(sameHistoryView(owner, { ...owner, [field]: owner[field] + 1 }), false, field);
+});
+
+test("重试确认列出保留层、失败层和原供应商，不把进度当成最终结果", () => {
+  const original = {
+    ...job, provider: "origin", request: { tasks: ["pos", "ner"] },
+    progress: { layers: { ner: { status: "success" } } },
+    response: {
+      effectiveTasks: ["segmentation", "pos", "ner"],
+      layers: { segmentation: { status: "success" }, pos: { status: "failed" },
+        ner: { status: "failed" }, keywords: { status: "notRequested" } },
+    },
+  };
+  const plan = annotationRetryPlan(original, [{ id: "other", name: "当前选择" }, { id: "origin", name: "供应商甲" }]);
+  assert.equal(plan.summary, "上次部分失败。保留：分词。重试：词性、命名实体。");
+  assert.match(plan.destination, /供应商甲/);
+  assert.doesNotMatch(plan.destination, /当前选择/);
+  assert.match(annotationRetryPlan(original).destination, /origin/);
+  assert.equal(annotationRetryPlan(null), null);
+});
+
+test("全失败不假称保留成功层，无回执包括分词依赖并提醒重复计费", () => {
+  const failed = { ...job, state: "failed", request: { tasks: ["ner"] },
+    response: { layers: { ner: { status: "failed" } } } };
+  assert.equal(annotationRetryPlan(failed).summary, "上次失败。重试：命名实体。");
+  const interrupted = { ...job, state: "interrupted", request: { tasks: ["pos"] } };
+  const plan = annotationRetryPlan(interrupted);
+  assert.match(plan.summary, /没有完整回执/);
+  assert.match(plan.summary, /词性、分词/);
+  assert.match(plan.summary, /可能重复计费/);
+});
+
+test("只剩分段时明确本地重试，不误报远程发送", () => {
+  const plan = annotationRetryPlan({ ...job, request: { tasks: ["ner", "paragraphs"] },
+    response: { layers: { ner: { status: "success" }, paragraphs: { status: "failed" } } } });
+  assert.match(plan.summary, /保留：命名实体。重试：原文分段/);
+  assert.match(plan.destination, /本地/);
+  assert.doesNotMatch(plan.destination, /发送至/);
+});
+
+test("置顶摘要只显示本篇当前修订的任务状态", () => {
+  const pinned = { ...doc, title: "旧置顶", currentSnapshotId: null, rowVersion: 2 };
+  const older = { ...job, revisionId: "previous" };
+  assert.equal(documentStatus(pinned, [older]), "待标注");
+  for (const state of ["queued", "running"])
+    assert.equal(documentStatus(pinned, [older, { ...job, state }]), "标注中");
+  for (const state of ["success", "partialFailure"])
+    assert.equal(documentStatus(pinned, [older, { ...job, state }]), "候选待保存");
+  assert.equal(documentStatus({ ...pinned, currentSnapshotId: "snapshot" }, [job]), "已保存");
+});
+
+test("慢轮询和慢刷新都不能覆盖更新的运行中任务", async () => {
+  const active = { ...job, id: "new", state: "running" };
+  const previous = { ...job, state: "success" };
+  for (const slowRefresh of [true, false]) {
+    const writes = [];
+    const begin = createJobListPublisher(rows => writes.push(rows));
+    const delayed = Promise.withResolvers();
+    async function refresh(rows, meta) {
+      const publish = begin();
+      const [list] = await Promise.all([rows, meta]);
+      publish(list);
+    }
+    async function poll(rows) {
+      const publish = begin();
+      publish(await rows);
+    }
+    const first = slowRefresh ? refresh([previous], delayed.promise) : poll(delayed.promise);
+    if (slowRefresh) await poll([active, previous]);
+    else await refresh([active, previous]);
+    delayed.resolve([previous]);
+    await first;
+    assert.deepEqual(writes, [[active, previous]]);
+    assert.equal(documentStatus(doc, writes.at(-1)), "标注中");
+  }
+});
+
+test("任务列表回包异常保留可用列表，后续轮询仍能恢复", () => {
+  const writes = [];
+  const begin = createJobListPublisher(rows => writes.push(rows));
+  const earlier = begin();
+  assert.throws(() => begin()({}), /任务列表不完整/);
+  earlier([job]);
+  assert.deepEqual(writes, [[job]]);
+  begin()([]);
+  assert.deepEqual(writes, [[job], []]);
+});
+
+test("UIE candidates have a distinct count rather than being counted twice",()=>{
+  const summary=executionSummary({localNlp:{engine:"hanlp-portable-1.8.6",offered:5,uie:{state:"ready",offered:2}}});
+  assert.match(summary,/HanLP 本地分析 · 提供 3 条候选/);
+  assert.match(summary,/UIE 候选 2 条/);
+  assert.doesNotMatch(summary,/5 条/);
 });

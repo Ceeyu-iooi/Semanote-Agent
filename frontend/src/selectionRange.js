@@ -37,14 +37,28 @@ export function hitCharacter(canvas, event) {
   const span = node.parentElement.closest("[data-start]");
   if (!span) return null;
   const probe = document.createRange();
-  for (let i of [offset, offset - 1]) {
-    if (i < 0 || i >= node.length) continue;
-    if (/[\uDC00-\uDFFF]/u.test(node.data[i])) i--;
-    probe.setStart(node, i);
-    probe.setEnd(node, i + (node.data.codePointAt(i) > 65535 ? 2 : 1));
+  const segments = Array.from(graphemes.segment(node.data));
+  const candidates = [];
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
+    const segEnd = seg.index + seg.segment.length;
+    if (offset >= seg.index && offset < segEnd) {
+      candidates.push(seg);
+      if (idx > 0) candidates.push(segments[idx - 1]);
+      break;
+    }
+    if (offset === segEnd) {
+      if (idx + 1 < segments.length) candidates.push(segments[idx + 1]);
+      candidates.push(seg);
+      break;
+    }
+  }
+  for (const seg of candidates) {
+    probe.setStart(node, seg.index);
+    probe.setEnd(node, seg.index + seg.segment.length);
     const rect = probe.getBoundingClientRect();
     if (rect.width && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)
-      return Number(span.dataset.start) + Array.from(node.data.slice(0, i)).length;
+      return Number(span.dataset.start) + Array.from(node.data.slice(0, seg.index)).length;
   }
   return null;
 }
