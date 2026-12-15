@@ -11,9 +11,40 @@ function ud(tag, word) {
   return ({a:"ADJ",b:"ADJ",c:"CCONJ",d:"ADV",e:"INTJ",h:"X",i:"X",j:"NOUN",
     m:"NUM",n:"NOUN",p:"ADP",q:"NOUN",r:"PRON",t:"NOUN",u:"PART",v:"VERB",y:"PART",z:"ADJ"})[tag[0]] ?? "X";
 }
+// Project vocabulary is not a local-model prediction. Keep it source-bound and
+// conservative: “武汉族谱” is not a standalone ethnic group mention.
+function ethnonymRanges(text) {
+  const chars = Array.from(text);
+  return new Map(positions(text, "汉族").filter(start =>
+    chars[start-1] !== "武" && chars[start+2] !== "谱").map(start => [start,start+2]));
+}
+
+function protectLocalTokens(text, words, ethnonyms) {
+  // Reuse the same strict segmentation converter that checks full coverage,
+  // so dictionary joining cannot jump over punctuation or whitespace.
+  const grounded = convertItems("segmentation", words, text);
+  if (!ethnonyms.size) return words;
+  const corrected = [];
+  for (let i=0; i<grounded.length; i++) {
+    const item = grounded[i], first = item.spans[0];
+    const end = ethnonyms.get(first.start);
+    if (end !== undefined && first.end === end) {
+      corrected.push({itemText:item.itemText,label:"NOUN"});
+    } else if (end !== undefined && item.itemText==="汉" &&
+               grounded[i+1]?.itemText==="族" &&
+               grounded[i+1].spans[0].start===first.end &&
+               grounded[i+1].spans[0].end===end) {
+      corrected.push({itemText:"汉族",label:"NOUN"});
+      i++;
+    } else corrected.push(words[i]);
+  }
+  return corrected;
+}
+
 export function localItems(task, text, nlp, tokens = []) {
   requireValue(localTasks.has(task), "localTaskUnsupported");
   const han = nlp?.engine === "hanlp-portable-1.8.6";
+  const ethnonyms = ["ner","pos","segmentation"].includes(task) ? ethnonymRanges(text) : new Map();
   if (task === "ner") {
     requireValue(han || nlp?.uie?.state === "ready", "localNlpUnavailable");
     // Use bounded windows so the hint cap does not truncate long documents.
@@ -25,7 +56,12 @@ export function localItems(task, text, nlp, tokens = []) {
       for (const {row,occurrence} of hints) {
         const [word,label]=row;
         const localStart = positions(sentence.itemText,word)[occurrence];
-        const index = positions(text,word).indexOf(start+localStart);
+        const absoluteStart = start+localStart, absoluteEnd = absoluteStart+Array.from(word).length;
+        if (label==="LOCATION" && [absoluteStart,absoluteStart-1].some(at => {
+          const end = ethnonyms.get(at);
+          return end !== undefined && absoluteEnd<=end;
+        })) continue;
+        const index = positions(text,word).indexOf(absoluteStart);
         if(index>=0)rows.set(JSON.stringify([word,label,index]),{itemText:word,label,occurrence:index});
       }
     }
@@ -41,7 +77,8 @@ export function localItems(task, text, nlp, tokens = []) {
     return convertItems(task, words.slice(0,maxKeywordCount).map(itemText=>({itemText})),text);
   }
   requireValue(Array.isArray(nlp.tokens) && nlp.tokens.length, "localNlpUnavailable");
-  const words = nlp.tokens.flatMap(([word,tag]) => (word.match(/[^\p{P}\s]+|\p{P}/gu) || []).map(itemText=>({itemText,label:ud(tag,itemText)})));
+  const rawWords = nlp.tokens.flatMap(([word,tag]) => (word.match(/[^\p{P}\s]+|\p{P}/gu) || []).map(itemText=>({itemText,label:ud(tag,itemText)})));
+  const words = ethnonyms.size ? protectLocalTokens(text,rawWords,ethnonyms) : rawWords;
   if (task === "segmentation") return convertItems(task,words,text);
   const fresh = convertItems("segmentation",words,text);
   requireValue(fresh.length === tokens.length && fresh.every((w,i)=>w.itemText===tokens[i].itemText &&

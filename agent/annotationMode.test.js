@@ -68,3 +68,29 @@ test("long pure-local keyword output is grounded and ranked before the 10-item c
   assert.equal(result.layers.keywords.result.items[0].spans.length,2);
   assert.equal(result.execution.networkCalls,0);
 });
+
+test("local POS treats 汉族 as one noun and does not label the noun or either character as a place",async()=>{
+  const text="🌿汉族居民住在北京。";
+  const request={...req(["ner","pos"],"local"),text};
+  const nlp={...local,
+    tokens:[["🌿","x"],["汉","ns"],["族","ns"],["居民","n"],["住","v"],["在","p"],["北京","ns"],["。","w"]],
+    rows:[[1,2,"LOCATION"],[2,3,"LOCATION"],[1,3,"LOCATION"],[7,9,"LOCATION"]],
+  };
+  const result=await annotate(request,null,{mode:"local",localNlp:nlp,providerCall:()=>assert.fail("remote forbidden")});
+  validateResponse(request,result);
+  assert.deepEqual(result.layers.segmentation.result.items.slice(0,3).map(x=>x.itemText),["🌿","汉族","居民"]);
+  assert.equal(result.layers.pos.result.items[1].label,"NOUN");
+  assert.deepEqual(result.layers.ner.result.items.map(x=>x.itemText),["北京"]);
+  assert.equal(result.execution.networkCalls,0);
+});
+
+test("local vocabulary does not modify 武汉族谱 or remove a longer place with 汉族 in its name",async()=>{
+  const text="武汉族谱。石桥汉族乡。汉 族。";
+  const request={...req(["pos","ner"],"local"),text};
+  const nlp={...local,tokens:[["武汉","ns"],["族谱","n"],["。","w"],["石桥","ns"],["汉族","ns"],["乡","n"],["。","w"],["汉","n"],["族","n"],["。","w"]],rows:[[0,2,"LOCATION"],[5,10,"LOCATION"]]};
+  const result=await annotate(request,null,{mode:"local",localNlp:nlp});
+  validateResponse(request,result);
+  assert.deepEqual(result.layers.segmentation.result.items.map(x=>x.itemText),["武汉","族谱","。","石桥","汉族","乡","。","汉","族","。"]);
+  assert.equal(result.layers.pos.result.items[4].label,"NOUN");
+  assert.deepEqual(result.layers.ner.result.items.map(x=>x.itemText),["武汉","石桥汉族乡"]);
+});
