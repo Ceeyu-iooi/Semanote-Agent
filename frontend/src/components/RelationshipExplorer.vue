@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { entityNames } from "../api.js";
 import {
-  relationshipGraph, orderedEvents, eventContext, directedRelationships, judgmentIndex, judgmentLink,
+  relationshipGraph, orderedEvents, eventContext, directedRelationships, judgmentIndex, judgmentLink, judgmentSharedNames,
 } from "../graphPresentation.js";
 import { workspaceDiagram } from "../archifyWorkspace.js";
 
@@ -61,6 +61,8 @@ const judgments = computed(() => ({
   relations: judgmentIndex(graph.value.edges, "relations"),
 }));
 const sources = computed(() => judgments.value[tab.value].sources);
+const sharedNames = computed(() => judgmentSharedNames(graph.value.edges));
+const sharedNameNote = "同名节点按原文称谓合并，不能据此确认是同一人。";
 const relationModel = computed(() => {
   const firstMention = new Map();
   for (const item of items("ner"))
@@ -75,6 +77,7 @@ const relationModel = computed(() => {
       id: ids.get(node.id), label: node.name,
       kind: entityNames[node.label] || "关系端点", glyph: node.label || "ENDPOINT", tone: tones[node.label] || "blue",
       sublabel: (entityNames[node.label] || "关系端点") + (node.facts.length ? " · " + node.facts.length + " 条" : ""),
+      sharedName: sharedNames.value.has(node.name),
       entries: [
         ...node.facts.map(fact => ({ title: fact.text, task: "relations", itemId: fact.itemId })),
         ...node.evidence.map(text => ({ title: "原文提及", text })),
@@ -347,6 +350,7 @@ onUnmounted(() => {
         {{ source.name }} <span>{{ source.count }}</span>
       </span>
       <span v-if="tab === 'events'" class="judgment-note">时间顺序不代表因果关系</span>
+      <span v-else-if="sharedNames.size" class="judgment-note">{{ sharedNameNote }}</span>
     </div>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
     <ol v-else-if="showList" class="workspace-graph-stage graph-list" :class="{ 'judgment-list': sources.length }" :aria-label="model.title + '列表'">
@@ -374,6 +378,7 @@ onUnmounted(() => {
       <header tabindex="0" aria-label="移动证据面板，可使用方向键"
         @pointerdown="startDrag" @pointermove="moveDrag" @lostpointercapture="finishDrag" @keydown="moveEvidenceByKey">
         <strong>{{ active.title || active.label }}</strong><button ref="closeButton" type="button" class="archify-evidence-close" aria-label="关闭标注证据" @click.stop="closeEvidence(true)">×</button></header>
+      <p v-if="active.sharedName" class="judgment-note">{{ sharedNameNote }}</p>
       <ul>
         <li v-for="(entry, index) in evidenceRows" :key="entry.itemId + '-' + index">
           <strong>{{ entry.title }}</strong>

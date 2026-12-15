@@ -7,6 +7,7 @@ import {
   directedRelationships,
   judgmentIndex,
   judgmentLink,
+  judgmentSharedNames,
 } from "../src/graphPresentation.js";
 
 test("judgment sources require exact labels, not words in evidence or loose prefixes", () => {
@@ -42,6 +43,18 @@ test("mixed judgment captions keep every original label, source, direction and e
   assert.deepEqual(judgmentLink(ordinary, byId), {});
   const [mixed] = directedRelationships([records[0], record("g", "转账")]);
   assert.equal(judgmentLink(mixed, byId).caption, "多类标注");
+});
+
+test("only distinct judicial introductions flag shared node names, not ordinary mentions", () => {
+  const text = "原告：许某。被告：许某。许某收件。";
+  const intro = (role, start, label = "诉讼身份") => ({
+    label, subject: { itemText: "许某", spans: [{ start, end: start + 2 }] }, object: { itemText: role },
+  });
+  const plaintiff = intro("原告", text.indexOf("许某"));
+  const second = text.indexOf("许某", 6);
+  assert.deepEqual([...judgmentSharedNames([plaintiff, intro("被告", second)])], ["许某"]);
+  assert.deepEqual([...judgmentSharedNames([plaintiff, intro("原告", second)])], ["许某"]);
+  assert.equal(judgmentSharedNames([plaintiff, plaintiff, intro("收件", text.lastIndexOf("许某"), "联系")]).size, 0);
 });
 
 test("opposite relationships share one link without losing evidence", () => {

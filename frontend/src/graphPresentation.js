@@ -52,6 +52,24 @@ export function judgmentLink(edge, byId) {
   };
 }
 
+/** Multiple explicit introductions can share a node name without resolving who is who. */
+export function judgmentSharedNames(relations) {
+  const names = new Map();
+  for (const relation of relations) {
+    if (relation.label !== "诉讼身份") continue;
+    const name = relation.subject?.itemText, role = relation.object?.itemText;
+    if (!name || !role) continue;
+    if (!names.has(name)) names.set(name, { roles: new Set(), spans: new Set() });
+    const mentions = names.get(name);
+    mentions.roles.add(role);
+    for (const { start, end } of relation.subject.spans || [])
+      if (Number.isInteger(start) && Number.isInteger(end) && end > start)
+        mentions.spans.add(start + ":" + end);
+  }
+  return new Set([...names].filter(([, { roles, spans }]) => roles.size > 1 || spans.size > 1)
+    .map(([name]) => name));
+}
+
 /** Group opposite directions into one visual link while retaining every evidence record. */
 export function groupRelationships(relations) {
   const groups = new Map();
