@@ -1,0 +1,49 @@
+import { convertItems, requireValue, positions } from "./contract.js";
+import { buildMentions } from "./hybrid.js";
+import { sourceSentences } from "./grounding.js";
+
+export const localTasks = new Set(["segmentation", "pos", "keywords", "ner", "paragraphs"]);
+function ud(tag, word) {
+  if (/^\p{P}$/u.test(word) || tag.startsWith("w")) return "PUNCT";
+  if (/^\p{S}+$/u.test(word)) return "SYM";
+  if (/^(?:nr|ns|nt|nz)/u.test(tag)) return "PROPN";
+  if (/^(?:an|vn)/u.test(tag)) return "NOUN";
+  return ({a:"ADJ",b:"ADJ",c:"CCONJ",d:"ADV",e:"INTJ",h:"X",i:"X",j:"NOUN",
+    m:"NUM",n:"NOUN",p:"ADP",q:"NOUN",r:"PRON",t:"NOUN",u:"PART",v:"VERB",y:"PART",z:"ADJ"})[tag[0]] ?? "X";
+}
+export function localItems(task, text, nlp, tokens = []) {
+  requireValue(localTasks.has(task), "localTaskUnsupported");
+  const han = nlp?.engine === "hanlp-portable-1.8.6";
+  if (task === "ner") {
+    requireValue(han || nlp?.uie?.state === "ready", "localNlpUnavailable");
+    // Use bounded windows so the hint cap does not truncate long documents.
+    const rows = new Map();
+    for (const sentence of sourceSentences(text)) {
+      // Use global occurrence offsets, also when the same sentence repeats.
+      const start = sentenceStart(text,sentence);
+      const hints = buildMentions({text:sentence.itemText,starts:[start]},[{...sentence,occurrence:0}],nlp);
+      for (const {row,occurrence} of hints) {
+        const [word,label]=row;
+        const localStart = positions(sentence.itemText,word)[occurrence];
+        const index = positions(text,word).indexOf(start+localStart);
+        if(index>=0)rows.set(JSON.stringify([word,label,index]),{itemText:word,label,occurrence:index});
+      }
+    }
+    return convertItems(task,[...rows.values()],text);
+  }
+  requireValue(han, "localNlpUnavailable");
+  if (task === "keywords") {
+    requireValue(Array.isArray(nlp.keywords), "localNlpUnavailable");
+    return convertItems(task,[...new Set(nlp.keywords.filter(w=>typeof w==="string" && w.trim() && text.includes(w)))].map(itemText=>({itemText})),text);
+  }
+  requireValue(Array.isArray(nlp.tokens) && nlp.tokens.length, "localNlpUnavailable");
+  const words = nlp.tokens.flatMap(([word,tag]) => (word.match(/[^\p{P}\s]+|\p{P}/gu) || []).map(itemText=>({itemText,label:ud(tag,itemText)})));
+  if (task === "segmentation") return convertItems(task,words,text);
+  const fresh = convertItems("segmentation",words,text);
+  requireValue(fresh.length === tokens.length && fresh.every((w,i)=>w.itemText===tokens[i].itemText &&
+    w.spans[0].start===tokens[i].spans[0].start && w.spans[0].end===tokens[i].spans[0].end), "posDependencyMismatch");
+  return convertItems(task,words.map(({label},tokenIndex)=>({label,tokenIndex})),text,tokens);
+}
+function sentenceStart(text,{itemText,occurrence}) {
+  return positions(text,itemText)[occurrence];
+}

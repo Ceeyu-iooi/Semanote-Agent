@@ -195,11 +195,24 @@ const modelTargets = ref([]),
   remoteConsent = ref(false),
   autoRepair = ref(false),
   provider = ref("deepseek"),
+  annotationMode = ref("hybrid"),
   modelBusy = ref(false),
   retryTarget = ref(null);
 const automaticLayers = Object.fromEntries(Object.entries(taskNames).filter(([id])=>id!=="segmentation"));
 const selectedTasks = ref(Object.keys(automaticLayers));
-const localOnly=computed(()=>!retryTarget.value && selectedTasks.value.length===1 && selectedTasks.value[0]==="paragraphs");
+const localLayerKeys = new Set(["segmentation","keywords","pos","ner","paragraphs"]);
+const enabledLayerKeys = computed(()=>Object.keys(automaticLayers).filter(key=>annotationMode.value!=="local"||localLayerKeys.has(key)));
+const localOnly=computed(()=>retryTarget.value
+  ? retryPlan.value?.localOnly
+  : annotationMode.value === "local" || (selectedTasks.value.length===1 && selectedTasks.value[0]==="paragraphs"));
+function changeAnnotationMode(mode) {
+  annotationMode.value = mode;
+  remoteConsent.value = false;
+  autoRepair.value = false;
+  modelError.value = "";
+  if (mode==="local") selectedTasks.value = selectedTasks.value.filter(task=>localLayerKeys.has(task));
+}
+const annotationModeLabels={local:"仅本地 NLP",hybrid:"本地 NLP + 第三方大模型",model:"仅第三方大模型"};
 const submission=ref(null), recentImports=ref([]);
 const extraEditIndices = reactive({}),
   pendingExtraForms = reactive(new Set());
@@ -792,7 +805,7 @@ async function startModel() {
     modelError.value = "请选择至少一项任务。";
     return;
   }
-  const tasks = selectedTasks.value.includes("pos") ? ["segmentation",...selectedTasks.value] : [...selectedTasks.value], chosenProvider = provider.value;
+  const tasks = [...new Set(selectedTasks.value.includes("pos") ? ["segmentation",...selectedTasks.value] : selectedTasks.value)], chosenProvider = annotationMode.value === "local" ? "local" : provider.value;
   const repairRequested = !retryTarget.value && autoRepair.value && !localOnly.value;
   modelBusy.value = true;
   modelDialog.value.close();
@@ -807,7 +820,7 @@ async function startModel() {
         submittedIds.push(await submitAnnotation({
           documentId: document.id, revisionId: document.currentRevisionId,
           tasks, provider: chosenProvider, previousJobId: retryTarget.value?.id,
-          autoRepair: repairRequested,
+          autoRepair: repairRequested, mode: annotationMode.value, remoteConsent: !localOnly.value && remoteConsent.value,
         }));
       } catch (error) {
         if (error.code === "unconfirmedSubmission") unconfirmed = true;
@@ -2605,10 +2618,20 @@ function saveCurrent() {
             </div>
           </div>
           <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
+            <legend>标注方式</legend>
+            <select :value="annotationMode" class="form-select" aria-label="标注方式" @change="changeAnnotationMode($event.target.value)">
+              <option v-for="(label, key) in annotationModeLabels" :key="key" :value="key">{{ label }}</option>
+            </select>
+            <p v-if="annotationMode==='local'" class="caption">原文不发给第三方。支持分词、关键词、词性、命名实体和分段。</p>
+            <p v-else-if="annotationMode==='model'" class="caption">不使用本地 NLP 候选，只保留原文位置校验和分段排版。</p>
+            <p v-else class="caption">本地 NLP 提供候选，由第三方大模型完成标注。</p>
+          </fieldset>
+          <p v-else class="caption">沿用原标注方式：{{ annotationModeLabels[retryTarget.request?.mode || "hybrid"] }}</p>
+          <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>标注图层</legend>
             <div class="task-presets">
               <button type="button" class="text-action" @click="selectedTasks = ['keywords','pos','ner']">基础三层</button>
-              <button type="button" class="text-action" @click="selectedTasks = Object.keys(automaticLayers)">全选</button>
+              <button type="button" class="text-action" @click="selectedTasks = [...enabledLayerKeys]">全选</button>
               <button type="button" class="text-action" @click="selectedTasks = []">清空</button>
 
             </div>
@@ -2622,18 +2645,19 @@ function saveCurrent() {
                   type="checkbox"
                   class="form-check-input"
                   :value="task"
+                  :disabled="!enabledLayerKeys.includes(task)"
                 /><AppIcon :name="task" />{{ name }}</label
               >
             </div>
           </fieldset>
-          <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
+          <fieldset v-if="!retryTarget && !localOnly" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>模型供应商</legend>
             <p v-if="!modelPreferences.providers.length" class="muted">
               请先在设置中配置模型供应商。
             </p>
             <ModelPicker v-model="provider" :providers="modelPreferences.providers" @configure="modelDialog.close();settingsTab='model';openSettings()"/>
           </fieldset>
-          <p v-if="localOnly" class="caption">在本机分段，原文不会发送到模型。</p>
+          <p v-if="localOnly" class="caption">仅在服务端本地处理，原文不会发送到第三方模型。</p>
           <div v-else class="consent-panel">
             <strong>{{ retryPlan?.destination || "文本将发送到所选模型。" }}</strong
             ><label class="checkbox-label caption"

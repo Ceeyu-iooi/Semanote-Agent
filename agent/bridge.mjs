@@ -22,12 +22,20 @@ try {
   else if (envelope.action === "validateAutomatic")
     result = validateResponse(envelope.request, envelope.response);
   else {
+    const mode = envelope.request?.mode ?? "hybrid";
+    requireValue(["local","hybrid","model"].includes(mode), "invalidAnnotationMode");
+    const tasks = envelope.request?.tasks;
+    const effective = Array.isArray(tasks) ? new Set(tasks) : new Set();
+    if (effective.has("pos")) effective.add("segmentation");
+    const previousLayers = envelope.previousResponse?.layers;
+    const paragraphsOnly = Array.isArray(tasks) && tasks.length > 0 && [...effective].every(task=>
+      task==="paragraphs" || previousLayers?.[task]?.status==="success");
     requireValue(
-      envelope.action === "annotate" && envelope.remoteConsent === true,
+      envelope.action === "annotate" && (mode === "local" || paragraphsOnly || envelope.remoteConsent === true),
       "remoteConsentRequired",
     );
-    let config = envelope.providerConfig;
-    if (!config) {
+    let config = mode === "local" || paragraphsOnly ? null : envelope.providerConfig;
+    if (mode !== "local" && !paragraphsOnly && !config) {
       const settings = JSON.parse(
         await readFile(resolve(runtimeRoot, "model-providers.json"), "utf8"),
       );
@@ -36,9 +44,10 @@ try {
       );
     }
     result = await annotate(envelope.request, config, {
+      mode,
       previousResponse: envelope.previousResponse,
       autoRepair: envelope.autoRepair === true,
-      localNlp: await enrichUieHints(envelope.request, envelope.localNlp, {previousResponse:envelope.previousResponse}),
+      localNlp: mode === "model" ? null : await enrichUieHints(envelope.request, envelope.localNlp, {previousResponse:envelope.previousResponse}),
       onProgress: (event) => {
         if (envelope.streamProgress)
           process.stdout.write(JSON.stringify(event) + "\n");

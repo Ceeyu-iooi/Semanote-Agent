@@ -40,7 +40,8 @@ public class AgentBridge {
         try {
             if (remote) {
                 com.fasterxml.jackson.databind.node.ObjectNode input = mapper.valueToTree(envelope);
-                LocalMentions.enrich(input);
+                String mode = input.path("request").path("mode").asText("hybrid");
+                if (!"model".equals(mode)) LocalMentions.enrich(input);
                 envelope = input;
             }
             process = new ProcessBuilder(node, "agent/bridge.mjs")
