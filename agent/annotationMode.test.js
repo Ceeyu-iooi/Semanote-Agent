@@ -56,3 +56,15 @@ test("nonlocal annotating requires consent at Node bridge",()=>{
     assert.equal(JSON.parse(p.stdout).error.code,"remoteConsentRequired");
   }
 });
+
+test("long pure-local keyword output is grounded and ranked before the 10-item cap",async()=>{
+  const ranked=["天线","传感器","实验","信道","数据","功率","带宽","噪声","频谱","模型","算法","滤波器","放大器","电路","电压"];
+  const request={...req(["keywords"],"local"),text:ranked.join("、")+"。天线。"};
+  const nlp={...local,keywords:["无关词","天线","天线",...ranked.slice(1)]};
+  const result=await annotate(request,null,{mode:"local",localNlp:nlp,providerCall:()=>assert.fail("remote forbidden")});
+  validateResponse(request,result);
+  assert.equal(result.layers.keywords.status,"success");
+  assert.deepEqual(result.layers.keywords.result.items.map(x=>x.itemText),ranked.slice(0,10));
+  assert.equal(result.layers.keywords.result.items[0].spans.length,2);
+  assert.equal(result.execution.networkCalls,0);
+});

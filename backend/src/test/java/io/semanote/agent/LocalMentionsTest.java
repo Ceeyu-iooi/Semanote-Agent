@@ -42,4 +42,23 @@ class LocalMentionsTest {
         assertTrue(output.path("layers").path("pos").path("result").path("items").size()>0);
         assertTrue(output.path("layers").path("keywords").path("result").path("items").size()>0);
     }
+    @Test void localKeywordOnlyCapsActualHanlpOutputWithoutLosingTheLayer() {
+        var mapper = new ObjectMapper();
+        var input = mapper.createObjectNode().put("action", "annotate").put("remoteConsent", false);
+        var request = input.putObject("request").put("mode","local").put("requestId","long-keywords")
+                .put("revisionId","keyword-revision").put("text",
+                    "科研团队在实验室调试卫星天线、光纤传感器和数据采集系统，记录振动、温度与辐射。"
+                    + "工程师在控制中心检查频谱、信道、误差和噪声，分析算法、模型、通信、信号、带宽、功率及延迟。"
+                    + "学生整理实验报告、建立数据库、比较滤波器和放大器，观察电路、电流、电压及电阻。");
+        request.putArray("tasks").add("keywords");
+        LocalMentions.enrich(input);
+        assertTrue(input.path("localNlp").path("keywords").size() > 10,"fixture must reproduce tooManyKeywords");
+        var project = java.nio.file.Path.of("").toAbsolutePath();
+        if (!java.nio.file.Files.exists(project.resolve("agent/bridge.mjs"))) project = project.getParent();
+        var output = new AgentBridge(mapper,project.toString(),"node").invoke(input,true);
+        var layer = output.path("layers").path("keywords");
+        assertEquals("success",layer.path("status").asText(),output.toPrettyString());
+        assertEquals(10,layer.path("result").path("items").size());
+        assertEquals(0,output.path("execution").path("networkCalls").asInt(-1));
+    }
 }
