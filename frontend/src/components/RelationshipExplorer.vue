@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { entityNames } from "../api.js";
-import { relationshipGraph, eventTime, eventContext, groupRelationships } from "../graphPresentation.js";
+import { relationshipGraph, orderedEvents, eventContext, directedRelationships } from "../graphPresentation.js";
 import { workspaceDiagram } from "../archifyWorkspace.js";
 
 const props = defineProps({ layers: Object, text: String, activeTask: String, graphFocus: Object });
@@ -10,6 +10,8 @@ const tab = ref("events"), selection = ref(null), template = ref(""), loadError 
 const frame = ref(null), panel = ref(null), detailPosition = ref(null);
 const closeButton = ref(null), evidence = ref(null);
 const expanded = ref(false), expandButton = ref(null);
+const listMode = ref(null);
+const tones = { PERSON: "person", LOCATION: "place", ORGANIZATION: "organization", MONEY: "rose", TIME: "amber" };
 function toggleView() {
   const viewer = panel.value;
   closeEvidence();
@@ -30,9 +32,9 @@ function dismiss(event) {
 }
 function locate(entry) {
   if (expanded.value) toggleView();
+  else closeEvidence();
   emit("focus", { task: entry.task, itemId: entry.itemId, locateSource: true });
 }
-watch(panel, viewer => { if (!viewer) expanded.value = false; });
 let drag;
 let evidenceTrigger;
 const theme = ref(document.documentElement.dataset.theme || "light");
@@ -48,39 +50,44 @@ function syncPreferences() {
 }
 const items = task => props.layers?.[task]?.status === "success"
   ? props.layers[task].result.items : [];
-const events = computed(() => items("events").map((item, index) => ({ item, index, ...eventTime(item) }))
-  .sort((a, b) => (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity) || a.index - b.index));
-const graph = computed(() => relationshipGraph(items("relations"), items("ner"), props.text));
-const relationships = computed(() => groupRelationships(graph.value.edges));
+const events = computed(() => orderedEvents(items("events")));
+const characters = computed(() => Array.from(props.text || ""));
+const graph = computed(() => relationshipGraph(items("relations"), items("ner"), characters.value));
+const relationships = computed(() => directedRelationships(graph.value.edges));
 const relationModel = computed(() => {
+  const firstMention = new Map();
+  for (const item of items("ner"))
+    if (!firstMention.has(item.itemText)) firstMention.set(item.itemText, item);
+  const eventNames = events.value.map(({ item }) => ({
+    item, names: new Set(Object.values(item.roles || {}).flat().map(role => role.itemText)),
+  }));
   const ids = new Map(graph.value.nodes.map((node, i) => [node.id, "entity-" + i]));
   return {
-    title: "实体关系图",
+    title: "实体关系图", narrow: narrow.value,
     nodes: graph.value.nodes.map(node => ({
-      id: ids.get(node.id), label: node.name, sublabel: entityNames[node.label] || "关系端点",
+      id: ids.get(node.id), label: node.name,
+      kind: entityNames[node.label] || "关系端点", glyph: node.label || "ENDPOINT", tone: tones[node.label] || "blue",
+      sublabel: (entityNames[node.label] || "关系端点") + (node.facts.length ? " · " + node.facts.length + " 条" : ""),
       entries: [
         ...node.facts.map(fact => ({ title: fact.text, task: "relations", itemId: fact.itemId })),
         ...node.evidence.map(text => ({ title: "原文提及", text })),
-        ...items("ner").filter(item => item.itemText === node.name)
-          .slice(0, 1).map(item => ({ title: "首处实体标注", task: "ner", itemId: item.itemId })),
+        ...(firstMention.has(node.name)
+          ? [{ title: "首处实体标注", task: "ner", itemId: firstMention.get(node.name).itemId }] : []),
       ],
     })),
     links: relationships.value.map((edge, i) => {
       const from = edge.subject.itemText, to = edge.object.itemText;
-      const related = events.value.filter(({ item }) => {
-        const names = Object.values(item.roles || {}).flat().map(role => role.itemText);
-        return names.includes(from) && names.includes(to);
-      });
+      const related = eventNames.filter(({ names }) => from !== to && names.has(from) && names.has(to));
       return {
-        id: "relation-" + i, from: ids.get(from), to: ids.get(to), label: edge.records.length + " 条关系",
-        title: from + " · " + to,
+        id: "relation-" + i, from: ids.get(from), to: ids.get(to), label: edge.label, count: edge.records.length,
+        title: from + " → " + to,
         entries: [
           ...edge.records.map(item => ({
             title: item.subject.itemText + " → " + item.object.itemText + " · " + item.label,
             text: item.itemText, task: "relations", itemId: item.itemId,
           })),
           ...related.map(({ item }) => ({
-            title: item.label, text: item.itemText, task: "events", itemId: item.itemId,
+            title: "共同提及 · " + item.label, text: item.itemText, task: "events", itemId: item.itemId,
           })),
         ],
       };
@@ -89,21 +96,46 @@ const relationModel = computed(() => {
 });
 const eventModel = computed(() => ({
   title: "事件时间轴", timeline: true, narrow: narrow.value,
-  nodes: events.value.map(({ item, value }, i) => ({
+  nodes: events.value.map(({ item, value, timestamp }, i) => ({
     id: "event-" + i, label: item.label, sublabel: value,
+    timestamp, dated: timestamp !== null, kind: timestamp === null ? "日期待定" : "日期明确",
+    glyph: timestamp === null ? "UNKNOWN" : "EVENT", tone: timestamp === null ? "amber" : "teal",
+    tag: item.roles?.subject?.map(role => role.itemText).join("、"),
     entries: [{
       title: value, text: item.itemText, task: "events", itemId: item.itemId,
-      context: eventContext(props.text, item),
+      context: eventContext(characters.value, item),
       facts: Object.entries({ subject: "主体", object: "客体", location: "地点", cause: "原因", result: "结果" })
         .flatMap(([role, label]) => item.roles?.[role]?.length
           ? [{ label, text: item.roles[role].map(entry => entry.itemText).join("、") }] : []),
     }],
   })),
-  links: events.value.slice(1).map((_, i) => ({
-    id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1), label: "先后顺序",
-  })),
+  links: events.value.slice(1).flatMap(({ timestamp }, i) => {
+    if (timestamp === null) return [];
+    const sameDay = events.value[i].timestamp === timestamp;
+    return [{ id: "sequence-" + i, from: "event-" + i, to: "event-" + (i + 1), sameDay,
+      label: sameDay ? "同日 · 按原文排列" : "日期先后" }];
+  }),
 }));
 const model = computed(() => tab.value === "events" ? eventModel.value : relationModel.value);
+// A readable alternative for narrow viewports, dense graphs and keyboard-only review.
+const rows = computed(() => tab.value === "events" ? eventModel.value.nodes
+  : [...relationModel.value.links, ...relationModel.value.nodes]);
+const showList = computed(() => listMode.value ?? (narrow.value || model.value.nodes.length > 24 || model.value.links.length > 18));
+function toggleList() {
+  closeEvidence();
+  listMode.value = !showList.value;
+}
+function openRow(event, row) {
+  evidenceTrigger = event.currentTarget;
+  selection.value = row.id;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  const outer = panel.value.getBoundingClientRect();
+  detailPosition.value = { top: bounds.bottom - outer.top + 4 + "px", left: "12px" };
+  nextTick(() => {
+    placeEvidence(bounds.left - outer.left + 12, bounds.bottom - outer.top + 4);
+    if (!event.detail) closeButton.value?.focus({ preventScroll: true });
+  });
+}
 const rendered = computed(() => {
   if (!template.value || !model.value.nodes.length) return {source: '', error: false};
   try { return {source: workspaceDiagram(template.value, model.value, theme.value, reduced.value), error: false}; }
@@ -112,24 +144,28 @@ const rendered = computed(() => {
 const source = computed(() => rendered.value.source);
 const entries = computed(() => [...model.value.nodes, ...model.value.links]);
 const active = computed(() => entries.value.find(entry => entry.id === selection.value));
-watch(() => props.layers, () => { selection.value = null; detailPosition.value = null; });
+watch(() => props.layers, () => {
+  closeEvidence();
+  if (!model.value.nodes.length) tab.value = events.value.length ? "events" : "relations";
+}, { immediate: true });
 watch(() => props.activeTask, task => {
-  if (["events", "relations"].includes(task)) tab.value = task;
+  if (["events", "relations"].includes(task)) chooseTab(task);
 }, { immediate: true });
 watch(() => props.graphFocus, focus => {
   if (!focus || !["events", "relations"].includes(focus.task)) return;
-  tab.value = focus.task;
-  detailPosition.value = null;
+  chooseTab(focus.task);
+  detailPosition.value = { top: "64px", left: "12px" };
   selection.value = (focus.task === "relations" ? model.value.links : model.value.nodes)
-    .find(entry => entry.entries?.some(item => item.itemId === focus.itemId))?.id;
+    .find(entry => entry.entries?.some(item => item.task === focus.task && item.itemId === focus.itemId))?.id;
+  nextTick(() => { placeEvidence(panel.value?.clientWidth - 372, 64); highlightSelection(true); });
 });
 function chooseTab(value) {
   if (value === tab.value) return;
   tab.value = value;
-  selection.value = null;
-  detailPosition.value = null;
+  closeEvidence();
 }
 function closeEvidence(restoreFocus = false) {
+  if (selection.value) frame.value?.contentWindow?.Archify?.focus?.clear({ preserveView: true, updateUrl: false });
   selection.value = null;
   detailPosition.value = null;
   if (restoreFocus && evidenceTrigger?.isConnected) evidenceTrigger.focus({ preventScroll: true });
@@ -164,26 +200,52 @@ function moveEvidenceByKey(event) {
   const [x, y] = deltas[event.key];
   placeEvidence(popup.left - outer.left + x, popup.top - outer.top + y);
 }
+function highlightSelection(reveal = false) {
+  const doc = frame.value?.contentDocument;
+  if (!doc) return;
+  for (const entry of doc.querySelectorAll(".ws-node[data-selected], .ws-predicate[data-selected]")) entry.removeAttribute("data-selected");
+  if (!active.value) return;
+  const id = active.value.id;
+  // The selectors use local sequential IDs, never text from the document.
+  const target = doc.querySelector('.ws-node[data-node-id="' + id + '"], [data-workspace-edge="' + id + '"]');
+  target?.setAttribute("data-selected", "");
+  if (!reveal || !target) return;
+  const viewer = frame.value.contentWindow.Archify;
+  const ids = active.value.from ? [active.value.from, active.value.to] : [id];
+  viewer?.view?.reveal(ids, { reason: "focus" });
+}
+watch(selection, () => highlightSelection());
 function bindViewer() {
   const viewer = frame.value;
   const doc = viewer?.contentDocument;
   if (!doc) return;
   doc.documentElement.dataset.theme = theme.value;
   if (reduced.value) doc.documentElement.dataset.motion = "still";
+  highlightSelection(true);
   const open = event => {
+    if (doc.querySelector('[data-just-panned="true"], svg[data-route-picking]')) return;
     if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
-    const target = event.target.closest("[data-workspace-edge], [data-relationship-hit-key], [data-node-id]");
+    const target = event.target.closest("[data-workspace-edge], [data-relationship-hit-key], svg [data-node-id]");
     const id = target?.dataset.workspaceEdge || target?.dataset.relationshipId || target?.dataset.nodeId;
-    if (!id || !entries.value.some(entry => entry.id === id)) return;
+    if (!id) {
+      if (event.type === "click" && event.target.closest(".diagram-container > svg")) closeEvidence();
+      return;
+    }
+    if (!entries.value.some(entry => entry.id === id && entry.entries?.length)) return;
     if (event.type === "keydown") event.preventDefault();
+    if (target.hasAttribute("data-workspace-edge")) {
+      event.stopPropagation();
+      viewer.contentWindow.Archify?.focus?.inspectRelationshipById(id, { toggle: false, updateUrl: false });
+    }
     evidenceTrigger = target;
     const bounds = target.getBoundingClientRect();
     const outer = panel.value.getBoundingClientRect();
     const iframe = viewer.getBoundingClientRect();
     const x = event.type === "click" && event.detail ? event.clientX : bounds.left + bounds.width / 2;
     const y = event.type === "click" && event.detail ? event.clientY : bounds.bottom;
+    const offset = iframe.left - outer.left + x;
     detailPosition.value = {
-      left: Math.round(Math.max(12, Math.min(iframe.left - outer.left + x + 12, outer.width - Math.min(348, outer.width - 24) - 12))) + "px",
+      left: Math.round(Math.max(12, offset + 372 < outer.width ? offset + 16 : offset - 364)) + "px",
       top: Math.round(iframe.top - outer.top + Math.max(12, Math.min(y + 12, iframe.height - 360))) + "px",
     };
     selection.value = id;
@@ -203,12 +265,27 @@ function bindViewer() {
   });
 }
 let pending;
+const panelObserver = new ResizeObserver(() => {
+  if (detailPosition.value) placeEvidence(parseFloat(detailPosition.value.left), parseFloat(detailPosition.value.top));
+});
+watch(panel, viewer => {
+  panelObserver.disconnect();
+  if (viewer) panelObserver.observe(viewer);
+  else expanded.value = false;
+});
+watch(evidence, (viewer, previous) => {
+  if (previous) panelObserver.unobserve(previous);
+  if (viewer) panelObserver.observe(viewer);
+});
+// Do not download and parse the architecture runtime for an empty document or a list-only session.
+watch(() => model.value.nodes.length > 0 && !showList.value, visible => {
+  if (visible && !template.value && !pending && !loadError.value) loadTemplate();
+}, { immediate: true });
 onMounted(() => {
   syncPreferences();
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-motion"] });
   narrowScreen.addEventListener("change", syncPreferences);
   motion.addEventListener("change", syncPreferences);
-  loadTemplate();
 });
 async function loadTemplate() {
   loadError.value = false;
@@ -221,11 +298,12 @@ async function loadTemplate() {
     if (!documentText.includes('name="generator" content="archify')) throw new Error("viewer invalid");
     template.value = documentText;
   } catch { loadError.value = true; }
-  finally { clearTimeout(timeout); }
+  finally { clearTimeout(timeout); pending = null; }
 }
 onUnmounted(() => {
   pending?.abort();
   observer.disconnect();
+  panelObserver.disconnect();
   narrowScreen.removeEventListener("change", syncPreferences);
   motion.removeEventListener("change", syncPreferences);
 });
@@ -239,6 +317,11 @@ onUnmounted(() => {
         <button class="nav-link" :class="{ active: tab === 'events' }" :aria-pressed="tab === 'events'" @click="chooseTab('events')">事件时间轴 <span class="badge">{{ events.length }}</span></button>
         <button class="nav-link" :class="{ active: tab === 'relations' }" :aria-pressed="tab === 'relations'" @click="chooseTab('relations')">实体关系图 <span class="badge">{{ graph.nodes.length }}</span></button>
       </div>
+      <button v-if="model.nodes.length" type="button" class="graph-expand" :aria-pressed="showList" @click="toggleList">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path :d="showList ? 'M10 6H4v5h6zM20 14h-6v5h6zM10 8h7v6' : 'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11'"/>
+        </svg>{{ showList ? "图谱" : "列表" }}
+      </button>
       <button ref="expandButton" type="button" class="graph-expand" :aria-pressed="expanded" @click="toggleView">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path :d="expanded ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6'" />
@@ -247,6 +330,15 @@ onUnmounted(() => {
       </button>
     </header>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
+    <ol v-else-if="showList" class="workspace-graph-stage graph-list" :aria-label="model.title + '列表'">
+      <li v-for="row in rows" :key="row.id">
+        <button type="button" :aria-pressed="row.id === selection" @click="openRow($event, row)">
+          <span>{{ row.title || row.label }}</span>
+          <span class="row-type" :class="row.tone || 'blue'">{{ row.title ? row.label + " · " + row.count + " 条" : row.sublabel }}</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+      </li>
+    </ol>
     <p v-else-if="loadError || rendered.error" class="empty-state">无法加载图谱。<button class="text-action" @click="loadTemplate">重新加载</button></p>
     <div v-else-if="source" class="workspace-graph-stage">
       <Transition name="workspace-graph-fade" mode="out-in">
@@ -272,3 +364,86 @@ onUnmounted(() => {
     </section>
   </dialog>
 </template>
+
+<style scoped>
+.archify-workspace .panel-toolbar { gap: 8px; padding: 12px 16px; }
+.archify-workspace h3 { font-size: 18px; font-weight: 600; }
+.archify-workspace .graph-tabs {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--bg-muted);
+  flex-wrap: nowrap;
+}
+.archify-workspace .graph-tabs .nav-link {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text-2);
+  border-radius: 8px;
+}
+.archify-workspace .graph-tabs .nav-link.active {
+  color: var(--text);
+  background: var(--thumb);
+  box-shadow: var(--shadow-xs);
+}
+.graph-tabs .nav-link.active .badge {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.archify-workspace .graph-expand {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-2);
+  background: var(--bg);
+}
+.archify-workspace .graph-expand:is(:hover, :focus-visible, [aria-pressed=true]) {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+.archify-workspace .workspace-graph-stage { height: clamp(440px, 57vh, 700px); }
+.archify-workspace .graph-list { margin: 0; padding: 0 16px; overflow: auto; list-style: none; }
+.graph-list button {
+  width: 100%;
+  padding: 12px;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 40%) 16px;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.graph-list button:is(:hover, :focus-visible, [aria-pressed=true]) { background: var(--accent-soft); }
+.graph-list .row-type {
+  justify-self: end;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--tone) 58%, var(--text));
+  background: color-mix(in srgb, var(--tone) 10%, var(--bg));
+  --tone: var(--accent);
+}
+.graph-list :is(.person,.teal) { --tone: var(--stamp); }
+.graph-list .organization { --tone: var(--purple); }
+.graph-list .amber { --tone: var(--amber-text); }
+.graph-list .rose { --tone: var(--red); }
+.archify-evidence header strong { overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+.archify-evidence.anchored-evidence { box-shadow: var(--float); background: var(--raised); border-radius: 14px; }
+@media (max-width: 640px) {
+  .archify-workspace .panel-toolbar { padding: 10px 8px; gap: 6px; }
+  .archify-workspace h3 { font-size: 16px; }
+  .archify-workspace .graph-tabs .nav-link { flex: 1; padding-inline: 2px; }
+  .archify-workspace .graph-expand { padding: 8px; }
+  .archify-workspace .graph-list { padding-inline: 4px; }
+}
+@media (pointer: coarse) {
+  .archify-workspace .graph-tabs .nav-link, .archify-workspace .graph-expand { min-height: 44px; }
+}
+</style>
