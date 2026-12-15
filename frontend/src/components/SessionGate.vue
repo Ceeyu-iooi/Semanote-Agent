@@ -1,10 +1,10 @@
 <script setup>
-import { onMounted, ref } from "vue";
+import { defineAsyncComponent, onMounted, ref } from "vue";
 import { request, send } from "../api.js";
 import { sessionUser } from "../session.js";
 import OrbFace from "./OrbFace.vue";
-import App from "../App.vue";
-import DeveloperCenter from "./DeveloperCenter.vue";
+const App=defineAsyncComponent(()=>import("../App.vue"));
+const DeveloperCenter=defineAsyncComponent(()=>import("./DeveloperCenter.vue"));
 import logo from "../assets/semanote.svg";
 const ready = ref(false), username = ref(""), password = ref(""), error = ref(""), busy = ref(false);
 const developerPage = location.pathname.startsWith('/developer');
@@ -35,11 +35,14 @@ async function login() {
 onMounted(check);
 </script>
 <template>
-  <component :is="developerPage ? DeveloperCenter : App" v-if="sessionUser"/>
+  <Suspense v-if="sessionUser">
+    <component :is="developerPage ? DeveloperCenter : App"/>
+    <template #fallback><Skeleton :layout="developerPage ? 'list' : 'dashboard'"/></template>
+  </Suspense>
   <main v-else class="session-page aurora">
     <section v-if="ready" class="entry-card">
       <form novalidate @submit.prevent="login">
-        <header><img :src="logo" width="34" alt=""/> Semanote</header>
+        <header><img :src="logo" width="34" alt=""/> Smark</header>
         <h1>欢迎回来</h1>
         <label>用户名<input class="form-control" id="login-username" v-model="username" autocomplete="username" maxlength="64" :aria-invalid="!!issues.username" @input="delete issues.username"/>
           <small role="alert">{{issues.username}}</small></label>

@@ -6,10 +6,9 @@ import AppIcon from "./AppIcon.vue";
 const props = defineProps({
   busy: Boolean,
   editing: Boolean,
-  hasCandidate: Boolean,
   exportBase: String,
 });
-const emit = defineEmits(["save", "discard", "candidate", "notice"]);
+const emit = defineEmits(["save", "discard", "notice"]);
 const more = ref(null), menu = ref(null), exportButton = ref(null), formats = ref(null);
 const expanded = ref(false), exporting = ref(false);
 const choices = panel => [...panel.querySelectorAll(":scope > [role=menuitem]:not(:disabled)")];
@@ -84,14 +83,11 @@ function keys(event) {
           :href="exportBase ? exportBase + '?format=' + format : null" :download="exportBase ? '' : null"
           :type="exportBase ? null : 'button'" @click="selectFormat">{{ name }}</component>
       </div>
-      <button type="button" role="menuitem" tabindex="-1" :disabled="busy" :class="{ 'danger-text': editing }"
+      <button type="button" role="menuitem" tabindex="-1" :disabled="busy" class="danger-text"
         @click="close(menu); emit('discard')">
         <AppIcon name="trash" :size="16" />放弃修改
       </button>
-      <button v-if="hasCandidate" type="button" role="menuitem" tabindex="-1" :disabled="busy"
-        @click="close(menu); emit('candidate')">
-        <AppIcon name="jobs" :size="16" />查看自动候选
-      </button>
+
     </div>
   </div>
 </template>

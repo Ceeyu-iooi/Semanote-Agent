@@ -57,18 +57,30 @@ export function organizationHints(text) {
 const weeklySchedule = /^每(?:周|星期)[一二三四五六日天](?:[、和及](?:周|星期)?[一二三四五六日天]){0,6}(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上|夜间)?$/u;
 
 export function maskedPeople(text) {
-  // Infer a numbered alias only when introduced in a person role. Match whole
+  // Infer an alias only when introduced in a person role. Match whole
   // numbers, so e.g. person 2 is never duplicated inside person 21.
-  const introductions=/(?:原告|被告|上诉人|申请人|被申请人|诉讼代理人|委托代理人)[：: ]*([\p{Script=Han}]某{1,2}[0-9]{1,4})(?=[，,、。；;：（(\s]|$)/gu;
+  const introductions=/(?:原告|被告|上诉人|申请执行人|被执行人|申请人|第三人|诉讼代理人|委托代理人|法定代理人|证人)[：: ]*([\p{Script=Han}]某{1,2}(?:[0-9]{1,4}|[甲乙丙丁])?)(?=[，,、。；;：（(\s]|$)/gu;
   const known=new Set(Array.from(text.matchAll(introductions),m=>m[1]));
   const rows=[];
   if (!known.size) return rows;
   let previous=0, start=0;
-  for (const match of text.matchAll(/[\p{Script=Han}]某{1,2}[0-9]{1,4}(?![0-9])/gu)) {
+  for (const match of text.matchAll(/[\p{Script=Han}]某{1,2}(?:[0-9]{1,4}|[甲乙丙丁])?(?![0-9某甲乙丙丁]|公司|集团|银行)/gu)) {
     if (!known.has(match[0])) continue;
     start+=Array.from(text.slice(previous,match.index)).length;
     previous=match.index;
     rows.push({start,end:start+Array.from(match[0]).length,word:match[0],label:"PERSON"});
+  }
+  return rows;
+}
+
+// Use only explicit residential addresses ending at an administrative boundary.
+export function residences(text) {
+  const rows=[];
+  const pattern=/(?:住址|住所地|现住|居住于|住)[：: ]*((?:[一-龥]{2,4}省)?[一-龥]{2,5}市[一-龥]{1,6}[区县])(?=[，,。；;\s]|$)/gu;
+  for (const m of text.matchAll(pattern)) {
+    if (/住|街道|公司|小区|社区|省.*省|市.*市/u.test(m[1])) continue;
+    const start=Array.from(text.slice(0,m.index+m[0].length-m[1].length)).length;
+    rows.push({start,end:start+Array.from(m[1]).length,word:m[1],label:"LOCATION"});
   }
   return rows;
 }
@@ -82,6 +94,7 @@ export function reconcileEntities(text, items, relations, events) {
   const key = (start, word) => start + ":" + word;
   const add = (start, word, label) => proposals.set(key(start, word), { start, word, label });
   const aliases = maskedPeople(text);
+  for(const row of residences(text)) add(row.start,row.word,row.label);
   for (const {start,word} of aliases) add(start,word,"PERSON");
   // A truncated same-start name must not block its explicitly introduced
   // numbered alias. Preserve complete names and conflicting categories.

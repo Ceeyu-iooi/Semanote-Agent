@@ -165,10 +165,26 @@ public class ModelLogService {
         }
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("rows",filtered.subList(start,Math.min(start+safeSize,filtered.size()))); result.put("total",filtered.size()); result.put("page",safePage); result.put("size",safeSize); Map<String,Object> summary = new LinkedHashMap<>(counts);
+        // Aggregate the full filtered set, independently of log pagination.
+        // Per weekday and hour: tokens, micro-CNY, milliseconds, requests, known counts by metric.
+        long[][] hourly = new long[168][7];
         long unpriced = 0;
         double equivalent = 0;
         for (JsonNode row : filtered) {
             var value = DeepSeekPricing.value(row);
+            if (!"local".equals(row.path("cache").asText())) {
+                try {
+                    var stamp = Instant.parse(row.path("startedAt").asText()).atZone(ZoneId.of("Asia/Shanghai"));
+                    long[] bin = hourly[24 * (stamp.getDayOfWeek().getValue() % 7) + stamp.getHour()];
+                    bin[0] += row.path("promptTokens").asLong() + row.path("completionTokens").asLong();
+                    if (value != null) bin[1] += Math.round(value * 1_000_000);
+                    bin[2] += row.path("durationMs").asLong();
+                    bin[3]++;
+                    if (row.path("promptTokens").isNumber() && row.path("completionTokens").isNumber()) bin[4]++;
+                    if (value != null) bin[5]++;
+                    if (row.path("durationMs").isNumber()) bin[6]++;
+                } catch (java.time.DateTimeException ignored) { /* A date alone has no hour. */ }
+            }
             if (value == null) unpriced++;
             else equivalent += value;
         }
@@ -187,6 +203,6 @@ public class ModelLogService {
         result.put("datasets",sets);
         result.put("summary",summary);
         result.put("providers",all.stream().map(row->row.path("provider").asText()).distinct().sorted().toList()); result.put("models",all.stream().map(row->row.path("model").asText()).distinct().sorted().toList());
-        result.put("unreadableCount",snapshot.unreadable()); result.put("taskSeries",taskSeries); result.put("dailySeries",dailySeries); return result;
+        result.put("unreadableCount",snapshot.unreadable()); result.put("taskSeries",taskSeries); result.put("hourlySeries",hourly); result.put("dailySeries",dailySeries); return result;
     }
 }

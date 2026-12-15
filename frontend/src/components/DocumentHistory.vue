@@ -120,7 +120,7 @@ const diff = computed(() => {
           :aria-pressed="selected?.id === entry.id"
           @click="choose(entry)"
         >
-          <strong>{{ entry.label }}</strong
+          <strong><small class="saved-pill">✓ 已保存</small>{{ entry.label }}</strong
           ><span>{{ entry.username || "作者未记录" }}</span
           ><time>{{
             entry.createdAt

@@ -47,8 +47,14 @@ public class JobService {
 
     public boolean busy() { return scheduled.get() > 0; }
 
-    public List<Map<String, Object>> list() {
-        var rows = repository.jdbc().queryForList("SELECT j.id,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + " ORDER BY j.createdAt DESC,j.id");
+    public List<Map<String, Object>> list(String ids) {
+        // Poll a bounded set of active jobs without reading historical request bodies.
+        String[] keys = ids.isEmpty() ? new String[0] : ids.split(",", -1);
+        if (keys.length > 50 || java.util.Arrays.stream(keys).anyMatch(key -> !key.matches("[A-Za-z0-9_-]{1,36}")))
+            throw new ApiFailure(400, "ids", "任务编号格式有误。");
+        String predicate = keys.length == 0 ? "" : " AND j.id IN (" +
+            String.join(",", java.util.Collections.nCopies(keys.length, "?")) + ")";
+        var rows = repository.jdbc().queryForList("SELECT j.id,j.requestJson->>'$.batchId' AS batchId,j.documentId,j.revisionId,j.previousJobId,j.provider,j.state,j.errorMessage,j.createdAt,j.updatedAt,d.title FROM annotationJob j JOIN textDocument d ON d.id=j.documentId WHERE " + (collaboration == null ? "1=1" : collaboration.scope("d")) + predicate + " ORDER BY j.createdAt DESC,j.id", (Object[]) keys);
         for (var row : rows) {
             var checkpoint = progress.get(row.get("id"));
             if (checkpoint != null && checkpoint.has("totalChunks"))
@@ -97,7 +103,9 @@ public class JobService {
         Map<String, Object> document = workspace.document(documentId);
         if (!revisionId.equals(document.get("currentRevisionId")) || Boolean.TRUE.equals(document.get("archived"))) throw new ApiFailure(409, "staleRevision", "请选择未归档文本的当前修订。");
         JsonNode revision = repository.parse(repository.json(document.get("revision")));
-        Map<String, Object> request = Map.of("requestId", jobId, "revisionId", revisionId, "text", revision.path("textBody").asText(), "tasks", tasks, "autoRepair", autoRepair, "mode", mode);
+        String batchId = body.path("batchId").asText(jobId);
+        if (body.has("batchId") && !batchId.matches("(?i)[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")) throw new ApiFailure(400,"batchId","请重新选择文本。");
+        Map<String, Object> request = Map.of("batchId",batchId,"requestId", jobId, "revisionId", revisionId, "text", revision.path("textBody").asText(), "tasks", tasks, "autoRepair", autoRepair, "mode", mode);
         return enqueue(jobId, documentId, revisionId, provider, request, null, null);
     }
 

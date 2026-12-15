@@ -94,7 +94,7 @@ function choose(id) {
     <header class="product-navigation developer-topbar">
       <a href="/" class="product-brand"
         ><img class="product-monogram" :src="logo" alt=""
-        ><span>Semanote<small>DEVELOPER STUDIO</small></span></a
+        ><span>Smark<small>DEVELOPER STUDIO</small></span></a
       >
 
       <nav v-slide class="developer-navigation nav nav-pills sliding-navigation" aria-label="开发者导航">

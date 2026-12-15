@@ -172,6 +172,6 @@ function showTip(segment, event) {
         (item.rank ? `第 ${item.rank} 位` : "词项")
       }}</b><small>{{ (item.spans || []).filter(span => span.start <= tip.start && span.end >= tip.end).map(span => `${span.start}–${span.end}`).join('、') }}</small>
     </div>
-    <small>点击定位条目</small></PointerTip
+    </PointerTip
   >
 </template>

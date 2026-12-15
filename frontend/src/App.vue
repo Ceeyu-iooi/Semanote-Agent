@@ -1,4 +1,5 @@
 <script setup>
+import {version} from "../package.json";
 import {
   computed,
   nextTick,
@@ -28,6 +29,9 @@ import ToastStack from "./components/ToastStack.vue";
 import TextInsights from "./components/TextInsights.vue";
 import TopNavigation from "./components/TopNavigation.vue";
 import ExtractionRail from "./components/ExtractionRail.vue";
+import LayerStatus from "./components/LayerStatus.vue";
+import { activeJob, groupJobs } from "./jobGroups.js";
+import DatasetDialog from "./components/DatasetDialog.vue";
 import SaveMenu from "./components/SaveMenu.vue";
 import { alreadySaved, draftSignature, saveAction } from "./workbenchActions.js";
 import DashboardView from "./components/DashboardView.vue";
@@ -176,7 +180,7 @@ const conflictPending = ref(false),
   draftBaseSnapshotId = ref(null);
 const editorDialog = ref(null),
   modelDialog = ref(null),
-  importInput = ref(null);
+  datasetDialog = ref(null);
 const editor = reactive({
   id: null,
   rowVersion: null,
@@ -191,6 +195,7 @@ const editorError = ref(""),
   editorBusy = ref(false);
 const editorConflict = ref(false),
   editorLatest = ref(null);
+const expandedTargets=ref(false);
 const modelTargets = ref([]),
   remoteConsent = ref(false),
   autoRepair = ref(false),
@@ -265,9 +270,10 @@ function sortJobs(field) {
   jobDirection.value = jobOrder.value === field ? -jobDirection.value : 1;
   jobOrder.value = field;
 }
+const batches=computed(()=>groupJobs(jobs.value));
 const visibleJobs = computed(() =>
-  jobs.value.filter(
-    (job) => (job.state === "success") === (jobTab.value === "completed"),
+  batches.value.filter(
+    (job) => (!activeJob(job)) === (jobTab.value === "completed"),
   ).sort((a,b) => jobDirection.value * String(a[jobOrder.value]).localeCompare(String(b[jobOrder.value]),"zh-CN",{numeric:true})),
 );
 const displayText = computed(
@@ -590,13 +596,9 @@ function dropImportFiles(event) {
   if (!dragHasFiles(event)) return;
   event.preventDefault();
   importDragDepth.value = 0;
-  void importFiles(Array.from(event.dataTransfer.files));
+  datasetDialog.value.open(Array.from(event.dataTransfer.files));
 }
-function selectImportFiles(event) {
-  const files = Array.from(event.target.files || []);
-  event.target.value = "";
-  void importFiles(files);
-}
+
 const importDialog = ref(null),
   importChoice = ref(null),
   importProgress = ref(null);
@@ -659,7 +661,7 @@ async function uploadFile(file, limit) {
     } finally {
       pending = false;
     }
-  }, 180);
+  }, 600);
   try {
     const response=await request("/imports", { method: "POST", body: form });
     recentImports.value=[file.name,...recentImports.value].slice(0,5);
@@ -706,7 +708,8 @@ async function importFiles(files) {
           ? await chooseCsvLimit(file)
           : undefined;
         if (limit === null) continue;
-        const result = await uploadFile(file, limit);
+        const source = /\.pdf$/i.test(file.name) ? await (await import("./pdf.js")).extractPdf(file) : file;
+        const result = await uploadFile(source, limit);
         imported += result.importedCount;
         skipped += result.skippedCount;
         completed++;
@@ -789,6 +792,7 @@ function showModel(targets, retryJob = null) {
   }
   submitAnnotation = createAnnotationSubmitter(send, request);
   modelTargets.value = targets;
+  expandedTargets.value=false;
   retryTarget.value = retryJob;
   remoteConsent.value = false;
   autoRepair.value = false;
@@ -1307,13 +1311,22 @@ function returnCurrent() {
   candidate.value = null;
 }
 let pollingJobs = false;
+let pollCount = 0;
 async function pollJobs() {
   if (pollingJobs || document.hidden) return;
   pollingJobs = true;
   try {
     if (!runningJobs.value.length && !processing.value) return;
     const publishJobs = beginJobRead();
-    publishJobs(await request("/jobs"));
+    const ids = runningJobs.value.map(job => job.id);
+    // Keep occasional full reads for tasks submitted by other team members.
+    if (ids.length && ids.length <= 50 && ++pollCount % 12) {
+      const changes = await request("/jobs?ids=" + ids.join(","));
+      const updates = new Map(changes.map(row => [row.id, row]));
+      if (updates.size === ids.length && changes.some(activeJob))
+        publishJobs(jobs.value.map(job => updates.get(job.id) || job));
+      else publishJobs(await request("/jobs"));
+    } else publishJobs(await request("/jobs"));
     if (
       candidate.value &&
       ["queued", "running"].includes(candidate.value.state)
@@ -1759,7 +1772,7 @@ function discardChanges() {
     <TopNavigation
       v-model:provider="provider"
       :providers="modelPreferences.providers"
-      @create="openEditor()"
+      @create="datasetDialog.open()"
       @configure="settingsTab = 'model'; openSettings()"
       :page="page"
       :documents="documents"
@@ -1810,7 +1823,7 @@ function discardChanges() {
               </button>
             </div>
 
-            <Skeleton v-if="loading"/>
+            <Skeleton v-if="loading" :layout="page"/>
             <div v-else-if="loadError && !meta" class="empty-state">
               <h2>暂时无法读取工作空间</h2>
               <p>请检查服务连接后重试。</p>
@@ -1833,15 +1846,7 @@ function discardChanges() {
               @dragleave="leaveImportZone"
               @drop="dropImportFiles"
             >
-              <input
-                ref="importInput"
-                class="visually-hidden"
-                type="file"
-                multiple
-                accept=".txt,.md,.csv,.docx"
-                aria-label="导入文本文件"
-                @change="selectImportFiles"
-              />
+
               <TextLibrary @purged="onPurged" @notice="notice=$event" @select="selectPreview"
                 :jobs="jobs"
                 :pending-count="Math.max(0, activeCount - (statistics?.savedCount || 0))"
@@ -1850,7 +1855,7 @@ function discardChanges() {
                 :busy="importBusy || archiveBusy"
                 @open="openDocument"
                 @create="openEditor()"
-                @import="importInput.click()"
+                @import="datasetDialog.open()"
                 @archive="archiveDocument"
                 @bulk-archive="archiveDocuments"
                 @batch="showModel"
@@ -1874,8 +1879,10 @@ function discardChanges() {
                   </div>
                 </div>
                 <div class="button-row">
-                  <HoverCard :key="current.id" label="版本历史">
+                  <HoverCard :key="current.id" center label="版本历史">
                     <h2>更改历史</h2>
+                    <button v-if="isHistorical" class="text-action" @click="returnCurrent">回到当前版本</button>
+                    <button v-else-if="candidateLink" class="revision-entry" @click="openCandidate(candidateLink.id)">查看自动候选 <small class="draft-pill">{{activeJob(candidateLink) ? stateNames[candidateLink.state] : "待保存"}}</small></button>
                     <DocumentHistory :document-id="current.id" external-preview @revision="viewRevision" @snapshot="viewHistory" />
                   </HoverCard>
                   <button v-if="!editing && !sourceEditing && canAnnotate && !current.archived"
@@ -1903,12 +1910,7 @@ function discardChanges() {
                 </button>
               </div>
 
-              <div v-if="isHistorical" class="feedback">
-                <span>正在查看历史修订</span
-                ><button class="text-action" @click="returnCurrent">
-                  回到当前版本
-                </button>
-              </div>
+
               <section v-if="candidate && !editing && !sourceEditing && !processing && candidate.state!=='success'" class="candidate-recovery">
                 <p v-if="entityReview" class="caption mt-2 mb-0">
                   <span v-if="entityReview.source === 'local'">
@@ -2045,9 +2047,9 @@ function discardChanges() {
                         </label>
                       </div>
                       <SaveMenu :key="current.id" :busy="saving || (sourceEditing && editorBusy)"
-                        :editing="editing || sourceEditing" :has-candidate="Boolean(candidateLink)"
+                        :editing="editing || sourceEditing"
                         :export-base="exportBase" @save="saveCurrent" @discard="discardChanges"
-                        @candidate="openCandidate(candidateLink.id)" @notice="notice = $event" />
+                        @notice="notice = $event" />
                     </div>
                   </div>
 
@@ -2188,7 +2190,7 @@ function discardChanges() {
                   :show-report="!candidate && !editing && Boolean(reportDocument.snapshot)"
                   @report="viewFrequencies"
                   v-if="!sourceEditing"
-                  :tasks="insightLayers.keywords?.status === 'success' || effectiveTasks.includes('keywords') ? ['ner', 'keywords', 'pos', 'sentiment', 'intent'] : ['ner', 'pos', 'sentiment', 'intent']"
+                  :tasks="['ner','pos','sentiment','intent']"
                   :layers="insightLayers"
                   side="right"
                   @activate="activeLayer = $event"
@@ -2406,7 +2408,7 @@ function discardChanges() {
                 <div>
                   <h1>标注任务</h1>
                   <p class="muted">
-                    {{ runningJobs.length }} 个进行中 · {{ jobs.length }} 个任务
+                    {{ batches.filter(j=>["running","queued"].includes(j.state)).length }} 个进行中 · {{ batches.length }} 个任务
                   </p>
                 </div>
                 <button
@@ -2432,8 +2434,8 @@ function discardChanges() {
                 >
                   <button
                     v-for="[id, label] in [
-                      ['pending', '待处理'],
-                      ['completed', '已完成'],
+                      ['pending', '进行中'],
+                      ['completed', '已结束'],
                     ]"
                     :key="id"
                     class="nav-link"
@@ -2443,9 +2445,9 @@ function discardChanges() {
                   >
                     {{ label }}
                     <small>{{
-                      jobs.filter(
+                      batches.filter(
                         (job) =>
-                          (job.state === "success") === (id === "completed"),
+                          (!activeJob(job)) === (id === "completed"),
                       ).length
                     }}</small>
                   </button>
@@ -2466,30 +2468,20 @@ function discardChanges() {
                     <tbody>
                       <tr v-for="job in visibleJobs" :key="job.id">
                         <td>
-                          <button
-                            class="table-title"
-                            @click="openCandidate(job.id)"
-                          >
-                            {{ job.title }}
-                          </button>
+                          <details v-if="job.items.length>1" class="task-batch">
+                            <summary><AppIcon name="jobs"/> {{job.title}} · {{job.done}}/{{job.items.length}}</summary>
+                            <div v-for="item in job.items" :key="item.id">
+                              <i class="sheet-icon"/><button class="table-title" @click="openCandidate(item.id)">{{item.title}}</button>
+                              <LayerStatus :job="item"/>
+                            </div>
+                          </details>
+                          <button v-else class="table-title" @click="openCandidate(job.id)"><i class="sheet-icon"/>{{job.title}}</button>
                         </td>
-                        <td>{{ timestamp(job.createdAt) }}</td>
-                        <td>{{ job.provider }}</td>
-                        <td>
-                          <span
-                            class="quiet-badge" :data-state="job.state"
-                            :class="{ 'is-saved': job.state === 'success' }"
-                            >{{ stateNames[job.state] }}</span
-                          >
-                        </td>
-                        <td>
-                          <button
-                            class="text-action"
-                            @click="openCandidate(job.id)"
-                          >
-                            查看 →
-                          </button>
-                        </td>
+                        <td>{{ timestamp(job.createdAt) }}</td><td>{{ job.provider }}</td>
+                        <td><LayerStatus v-if="job.items.length===1" :job="job"/>
+                          <span v-else class="quiet-badge" :data-state="job.state">{{stateNames[job.state]}}</span></td>
+                        <td><button v-if="job.items.length===1" class="text-action" @click="openCandidate(job.id)">查看 →</button>
+                          <progress v-else max="100" :value="job.percent"/></td>
                       </tr>
                     </tbody>
                   </table>
@@ -2577,6 +2569,7 @@ function discardChanges() {
         </footer>
       </form>
     </dialog>
+    <DatasetDialog ref="datasetDialog" :busy="importBusy" @upload="importFiles"/>
     <dialog
       ref="modelDialog"
       class="workspace-dialog model-dialog"
@@ -2598,33 +2591,27 @@ function discardChanges() {
           </button>
         </header>
         <div class="dialog-body annotation-dialog-body">
-          <div class="annotation-dialog-summary">
-            <AppIcon name="layers" />
-            <div>
-              <strong>{{ modelTargets.length }} 份文本</strong>
-              <p>
-                {{
-                  retryPlan
-                    ? retryPlan.summary
-                    : `已选 ${selectedTasks.length} 个标注图层` + (selectedTasks.includes("pos") && !selectedTasks.includes("segmentation") ? "，词性自动分词" : "")
-                }}
-              </p>
-            </div>
+          <div class="selected-files">
+            <button type="button" :disabled="modelTargets.length<2" :aria-expanded="expandedTargets" @click="expandedTargets=!expandedTargets">
+              <i class="sheet-icon" :class="{stacked:modelTargets.length>1}"/>{{modelTargets.length>1?'已选 '+modelTargets.length+' 个文本':modelTargets[0]?.title}}
+              <span v-if="modelTargets.length>1">{{expandedTargets?'⌃':'⌄'}}</span>
+            </button>
+            <div class="selected-list" :class="{unfold:expandedTargets}"><div>
+              <div class="job-line" v-for="item in modelTargets" :key="item.id"><i class="sheet-icon"/>{{item.title}}</div>
+            </div></div>
+            <small v-if="retryPlan">{{retryPlan.summary}}</small>
           </div>
           <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>标注方式</legend>
             <select :value="annotationMode" class="form-select" aria-label="标注方式" @change="changeAnnotationMode($event.target.value)">
               <option v-for="(label, key) in annotationModeLabels" :key="key" :value="key">{{ label }}</option>
             </select>
-            <p v-if="annotationMode==='local'" class="caption">原文不发给第三方。支持分词、关键词、词性、命名实体和分段。</p>
-            <p v-else-if="annotationMode==='model'" class="caption">不使用本地 NLP 候选，只保留原文位置校验和分段排版。</p>
-            <p v-else class="caption">本地 NLP 提供候选，由第三方大模型完成标注。</p>
           </fieldset>
           <p v-else class="caption">沿用原标注方式：{{ annotationModeLabels[retryTarget.request?.mode || "hybrid"] }}</p>
           <fieldset v-if="!retryTarget" :disabled="modelBusy" class="annotation-dialog-field">
-            <legend>标注图层</legend>
-            <div class="task-presets">
-              <button type="button" class="text-action" @click="selectedTasks = ['keywords','pos','ner']">基础三层</button>
+            <legend class="visually-hidden">标注图层</legend>
+            <div class="task-presets"><strong>标注图层 · {{selectedTasks.length}}</strong>
+              <button type="button" class="text-action" @click="selectedTasks = ['keywords','pos','ner']">快速</button>
               <button type="button" class="text-action" @click="selectedTasks = [...enabledLayerKeys]">全选</button>
               <button type="button" class="text-action" @click="selectedTasks = []">清空</button>
 
@@ -2653,17 +2640,17 @@ function discardChanges() {
           </fieldset>
           <p v-if="localOnly" class="caption">仅在服务端本地处理，原文不会发送到第三方模型。</p>
           <div v-else class="consent-panel">
-            <strong>{{ retryPlan?.destination || "文本将发送到所选模型。" }}</strong
+            <strong v-if="retryPlan?.destination">{{ retryPlan.destination }}</strong
             ><label class="checkbox-label caption"
               ><input
                 v-model="remoteConsent" :disabled="modelBusy"
                 type="checkbox"
                 class="form-check-input"
-              />我确认有权发送这些文本。</label
+              />同意向所选模型发送文本</label
             >
             <label v-if="!retryTarget && selectedTasks.some(task => task !== 'paragraphs')" class="checkbox-label caption">
               <input v-model="autoRepair" :disabled="modelBusy" type="checkbox" class="form-check-input" />
-              结果校验失败时尝试自动补跑。每篇最多额外调用一次同一模型，可能产生费用。
+              校验失败时补跑一次，可能额外计费
             </label>
           </div>
           <p v-if="modelError" class="inline-error" role="alert">
@@ -2714,7 +2701,7 @@ function discardChanges() {
         </header>
         <div class="dialog-body settings-body">
           <nav class="settings-tabs" aria-label="设置导航">
-            <div class="settings-links"><a href="/" target="_blank">Semanote ↗</a><a href="https://github.com/Ceeyu-iooi/Semanote-Agent" target="_blank" rel="noopener">GitHub ↗</a></div><label class="settings-search"
+            <div class="settings-links"><a href="/" target="_blank">Smark · v{{version}}</a><span role="status" v-if="settingsBusy">保存中</span><a href="https://github.com/Ceeyu-iooi/Semanote-Agent" aria-label="GitHub 项目主页" target="_blank" rel="noopener"><svg width="18" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.5 15.6c.4.1.55-.17.55-.39v-1.5c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.88.32-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.87 3.75-3.66 3.95.29.25.55.74.55 1.5v2.2c0 .22.15.49.55.39A8 8 0 0 0 8 0"/></svg></a></div><label class="settings-search"
               ><span class="visually-hidden">搜索设置</span
               ><input
                 v-model="settingsSearch"
@@ -2851,15 +2838,7 @@ function discardChanges() {
             </p>
           </div>
         </div>
-        <footer>
-          <button
-            type="button"
-            class="btn btn-outline-primary"
-            :disabled="settingsBusy"
-            @click="closeSettings"
-          >
-            关闭</button><span role="status" v-if="settingsBusy">正在保存…</span>
-        </footer>
+
       </div>
     </dialog>
   </div>

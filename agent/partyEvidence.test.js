@@ -25,3 +25,10 @@ test("currency context keeps the unit and rejects component counts",()=>{
   const rows=reconcileEntities("借款8万元，利息350元，编号21元件。",[],[],[]);
   assert.deepEqual(rows.map(r=>[r.itemText,r.label]),[["8万元","MONEY"],["350元","MONEY"]]);
 });
+
+test("role evidence preserves complete aliases and grounded addresses",()=>{
+  const text="🍃被执行人：卢某甲，现住临川市白石区。卢某甲签收。证人何某，何某到场。";
+  assert.deepEqual(maskedPeople(text).map(r=>r.word),["卢某甲","卢某甲","何某","何某"]);
+  assert.ok(reconcileEntities(text,[],[],[]).some(r=>r.itemText==="临川市白石区" && r.label==="LOCATION"));
+  assert.deepEqual(maskedPeople("被告李某公司。"),[]);
+});
