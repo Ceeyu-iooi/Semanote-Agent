@@ -6,6 +6,7 @@ import { computed, ref } from "vue";
 import { extractionLayerState } from "../annotationPresentation.js";
 import { taskNames, entityNames, labelNames } from "../api.js";
 const props = defineProps({
+  showReport: Boolean,
   tasks: Array,
   layers: Object,
   side: String,
@@ -14,7 +15,7 @@ const props = defineProps({
   source: String,
   selectedTasks: Array,
 });
-const emit = defineEmits(["focus", "activate"]);
+const emit = defineEmits(["focus", "activate", "report"]);
 const opened = ref(
   props.tasks?.includes(props.activeTask) ? props.activeTask : props.tasks?.[0],
 );
@@ -41,16 +42,26 @@ const cards = computed(() =>
     };
   }),
 );
+// Group by the original code, never by the translated caption. Different
+// codes can legitimately have the same translation, especially in drafts.
 function clusters(card) {
   const grouped = new Map();
   for (const item of card.items) {
-    const key = ['ner','pos','sentiment','intent','semantic','errors'].includes(card.task) ? label(item) || '其他' : card.task === 'events' ? item.label || '事件' : card.task === 'relations' ? item.label || '关系' : taskNames[card.task];
-    if (!grouped.has(key)) grouped.set(key, new Map());
-    const entries = grouped.get(key), text = previewText(card.task,item);
-    if (!entries.has(text)) entries.set(text,{item,text,count:0});
-    entries.get(text).count += item.spans?.length || 1;
+    const key = card.task + ":" + item.label;
+    if (!grouped.has(key)) grouped.set(key, {
+      key, code: item.label, name: label(item) || "待标注", entries: new Map(), count: 0,
+    });
+    const group = grouped.get(key);
+    const text = previewText(card.task, item);
+    if (!group.entries.has(text)) group.entries.set(text, { item, text, count: 0 });
+    group.entries.get(text).count += item.spans?.length || 1;
+    group.count++;
   }
-  return [...grouped].map(([name,entries])=>({name,entries:[...entries.values()].sort((a,b)=>b.count-a.count)}));
+  return [...grouped.values()].map(group => ({
+    ...group,
+    count: card.task === "pos" ? group.count : group.entries.size,
+    entries: [...group.entries.values()].sort((a,b) => b.count - a.count),
+  }));
 }
 const titles = { left: "词项与证据", right: "标注索引" };
 function label(item) {
@@ -124,33 +135,35 @@ function choose(card, item = null) {
         <Transition name="extract" mode="out-in"
           ><div :key="card.key" class="extraction-card-content">
             <template v-if="card.status === 'success'"
-              ><div v-if="card.items.length" class="extraction-groups"><section v-for="(group,i) in clusters(card)" :key="group.name" class="tag-group" :style="{'--hue':(216+i*79)%360}">
-                <input :aria-label="'显示'+group.name" type="checkbox"
-                  :checked="!hidden.includes(card.task+':'+group.entries[0].item.label)"
-                  @change="toggleTag(card.task+':'+group.entries[0].item.label)"/>
-                <HoverCard :label="group.name+' · '+group.entries.length">
-                  <strong>{{group.name}} · {{group.entries.length}} 项</strong>
-                  <button v-for="entry in group.entries" :key="entry.text" class="extraction-chip" @click="choose(card,entry.item)">
-                    <span>{{entry.text}}</span><small>{{entry.count}} 处</small>
-                  </button>
-                </HoverCard>
-              </section></div>
+              ><div v-if="card.items.length" class="extraction-groups">
+                <section v-for="(group, i) in clusters(card)" :key="group.key" class="tag-group"
+                  :style="{ '--hue': (216 + i * 79) % 360 }" :data-label="group.code">
+                  <input :aria-label="'显示' + group.name" type="checkbox"
+                    :checked="!hidden.includes(group.key)" @change="toggleTag(group.key)" />
+                  <HoverCard :label="group.name + ' · ' + group.count">
+                    <template v-if="card.task === 'pos'" #trigger>
+                      <span>{{ group.name }}</span><span class="tag-count">{{ group.count }}</span>
+                    </template>
+                    <template #default="{ close }">
+                      <strong>{{ group.name }} · {{ group.count }} 项</strong>
+                      <button v-for="entry in group.entries" :key="entry.text" class="extraction-chip"
+                        @click="close(); choose(card, entry.item)">
+                        <span>{{ entry.text }}</span><small>{{ entry.count }} 处</small>
+                      </button>
+                    </template>
+                  </HoverCard>
+                </section>
+              </div>
               <p v-else class="extraction-empty">
                 本篇未发现{{ taskNames[card.task] }}
               </p>
               <button
-                v-if="card.items.length"
+                v-if="showReport && card.items.length"
                 class="extraction-more"
-                @click="choose(card)"
+                @click="emit('report', card.task)"
               >
-                {{
-                  ["relations", "events"].includes(card.task)
-                    ? "打开交互图谱"
-                    : ["paragraphs", "semantic"].includes(card.task)
-                      ? "在正文查看此层"
-                      : `查看频次 · ${card.items.length} 项`
-                }}
-                <span>↗</span>
+                查看{{ taskNames[card.task] }}频次
+                <AppIcon name="arrow" :size="15" />
               </button></template
             >
             <p v-else-if="card.warning" class="extraction-error">{{ card.description }}</p>

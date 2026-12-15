@@ -70,13 +70,12 @@ body .developer-topbar .developer-return{margin:0;padding:11px 16px;color:var(--
 body .developer-topbar .developer-navigation .nav-link{background:none;border:0;color:var(--text-2);flex:none;box-shadow:none}
 body .developer-topbar .developer-navigation .nav-link.selected{color:var(--on-ink)}
 body .developer-topbar .theme-switch button{border-radius:50%;border:none}
-#member-actions,#save-options{position:fixed;inset:auto auto 78px 14px;margin:0;min-width:192px;border:1px solid var(--line);border-radius:16px;padding:6px;background:var(--raised);color:var(--text);box-shadow:0 12px 40px #161d3626}
-#save-options{inset:auto;max-height:210px}
+#member-actions,#save-options{position:fixed;inset:auto;margin:0;width:min(192px,calc(100vw - 16px));overflow:auto;border:1px solid var(--line);border-radius:16px;padding:6px;background:var(--raised);color:var(--text);box-shadow:0 12px 40px #161d3626}
 :is(#member-actions,#save-options) :is(button,a,summary){display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;border:0;border-radius:10px;background:none;text-decoration:none;color:inherit;font-size:14px;cursor:pointer}
 :is(#member-actions,#save-options) :is(button,a,summary):hover,button.brand[popovertarget]:hover{background:var(--bg-muted)}
 #save-options details a{padding:5px 32px}
 #save-options summary:after{content:"⌄";margin-left:auto}
-#save-options button{color:#d1524e}
+#save-options .danger-text{color:var(--bs-danger-text-emphasis)}
 .workspace-app .orb-anchor .speech{overflow:visible;padding:10px;box-shadow:0 16px 48px #4d55b522,0 0 22px #8379fa14}
 .speech:before{content:"";position:absolute;top:-8px;left:var(--tip);width:14px;height:14px;transform:translateX(-50%) rotate(45deg);border:solid #999dff77;border-width:1px 0 0 1px;background:var(--raised)}
 .speech:popover-open{animation:flow-in .24s}
@@ -97,15 +96,80 @@ body .annotation-dialog-body .task-options label:has(:checked){background:var(--
 body .annotation-dialog-body .consent-panel{border-radius:14px;background:var(--bg-muted);padding:14px;display:grid;gap:10px}
 .consent-panel .form-check-input:checked{background-color:#149c71;border-color:transparent}
 .annotation-dialog-body .agent-picker-trigger{width:100%;max-width:100%}
-.save-split,.inline-save,.inline-save .button-row{display:flex;gap:0;align-items:center}
-.save-split{margin-inline-start:auto}
-.inline-save .checkbox-label,.inline-save .draft-count{margin-right:10px;font-size:12px}
-body .save-split :is(.btn-primary,.save-more){height:36px;background:#3563ec;color:white;border:0;border-radius:12px 0 0 12px;padding:0 14px;box-shadow:none}
-body .save-split .save-more{padding:0 9px;border-radius:0 12px 12px 0;border-left:1px solid #ffffff45}
-body .save-split .save-more:first-child{border-radius:12px}
-.save-split .save-more:popover-open svg,.agent-picker-trigger[aria-expanded=true] svg:last-child{rotate:180deg}
-.agent-picker-trigger svg:last-child{transition:rotate .2s}
+.editor-toolbar > .tool-group,
+.save-context {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  max-width:100%;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.immersive-workspace .editor-toolbar > .tool-group:last-child {
+  justify-content:flex-end;
+  margin-inline-start:auto;
+}
+.save-context { gap:6px 12px; color:var(--text-2); font-size:12px; }
+.save-context :is(.checkbox-label,.draft-count) { font-size:inherit; margin:0; line-height:1.5; }
+.save-context .checkbox-label { align-items:center; gap:5px; cursor:pointer; }
+.save-context input { margin:0; }
+.save-split { display:inline-flex; flex:none; align-items:stretch; }
+body .save-split :is(.save-primary,.save-more) {
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  gap:4px;
+  min-height:36px;
+  padding:0 12px;
+  white-space:nowrap;
+  font-size:13px;
+  font-weight:550;
+  border:0;
+  border-radius:11px;
+  background:var(--ink-action);
+  color:var(--on-ink);
+  box-shadow:none;
+}
+body .save-split.has-menu .save-primary { border-radius:11px 0 0 11px; }
+body .save-split .save-primary:disabled {
+  opacity:1;
+  color:var(--text-2);
+  background:var(--bg-muted);
+}
+body .save-split .save-more {
+  padding:0 9px;
+  border-radius:0 11px 11px 0;
+  border-inline-start:1px solid color-mix(in srgb,var(--on-ink) 28%,transparent);
+}
+body .save-split .save-primary:disabled + .save-more {
+  border-color:var(--line);
+  color:var(--text);
+  background:var(--bg-muted);
+}
+body .save-split :is(.save-primary,.save-more):hover:enabled {
+  background:var(--primary);
+  color:white;
+  transform:none;
+}
+.save-split:has(:popover-open) .save-more svg,
+.agent-picker-trigger[aria-expanded=true] svg:last-child { rotate:180deg; }
+.save-more svg,.agent-picker-trigger svg:last-child { transition:rotate .2s; }
 body .editor-toolbar{flex-wrap:wrap;gap:8px}
+@media (max-width:480px) {
+  .immersive-workspace .editor-toolbar { padding:9px 10px; }
+  .immersive-workspace .editor-toolbar > .tool-group { gap:4px; width:100%; }
+  .immersive-workspace .editor-toolbar .form-select { min-width:0; padding-inline-start:6px; }
+  .immersive-workspace .editor-toolbar .tool-button { padding-inline:4px; }
+  .immersive-workspace .editor-toolbar .save-split { margin-inline-start:auto; }
+  .immersive-workspace .editor-toolbar .save-primary { padding-inline:10px; }
+  .immersive-workspace .editor-toolbar .save-context { flex:1 1 122px; }
+  .immersive-workspace .editor-toolbar .save-more { padding-inline:8px; }
+  .immersive-workspace .editor-toolbar > .tool-group:first-child { justify-content:space-between; }
+  .immersive-workspace .editor-toolbar .hint-wrap select { padding-inline-start:6px; }
+}
+@media (pointer:coarse) {
+  body .save-split :is(.save-primary,.save-more) { min-width:44px; min-height:44px; }
+}
 .candidate-recovery{padding:8px 16px;background:var(--bg-muted);border-radius:14px}
 .text-insights .frequency-details{height:clamp(370px,52vh,520px);overflow:auto;align-items:start}
 .text-insights .frequency-chart-column .frequency-donut-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(125px,1fr);align-items:center;gap:12px}

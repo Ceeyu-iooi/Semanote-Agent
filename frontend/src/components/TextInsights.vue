@@ -3,9 +3,9 @@ import { computed, ref, watch } from 'vue';
 import { taskNames, entityNames, labelNames } from '../api.js';
 import FrequencyDetails from './FrequencyDetails.vue';
 
-const props=defineProps({doc:Object});
+const props=defineProps({doc:Object, initialTask:String});
 defineEmits(['back','locate']);
-const filter=ref(''), page=ref(1), task=ref('ner');
+const filter=ref(''), page=ref(1), task=ref(props.initialTask || 'ner');
 const snapshot=computed(()=>props.doc.snapshot);
 const layers=computed(()=>Object.entries(snapshot.value?.layers||{}).filter(([,layer])=>layer.status==='success'));
 const rows=computed(()=>layers.value.flatMap(([key,layer])=>(layer.result?.items||[]).map(item=>({
@@ -36,7 +36,7 @@ function download(){
     <section class="surface" v-if="types.length">
       <h2>标注详情</h2>
       <div v-slide class="segments"><button v-for="key in types" :key="key" :aria-pressed="task===key" @click="task=key">{{taskNames[key]}}</button></div>
-      <FrequencyDetails :key="task" :task="task" :rows="details" :focused-ids="[]" @focus="$emit('locate',{task,itemId:$event.itemId})"/>
+      <FrequencyDetails :key="task" :task="task" :rows="details" :focused-ids="[]" @focus="$emit('locate',{task,itemId:$event.itemId,focusStart:$event.focusStart})"/>
     </section>
     <section class="surface">
       <header class="person-row"><h2>结构化结果 · {{visible.length}}</h2>

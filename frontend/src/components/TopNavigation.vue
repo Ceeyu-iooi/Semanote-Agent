@@ -1,6 +1,7 @@
 <script setup>
 // Vue port of Papilot src/web/main.tsx sidebar and task rows (MIT).
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
+import { vAttachedMenu } from "../attachedMenu.js";
 import { request } from "../api.js";
 import ActivityOrb from "./ActivityOrb.vue";
 import ModelPicker from "./ModelPicker.vue";
@@ -263,7 +264,7 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
       ><button class="icon-button" aria-label="设置" @click="settings">
         <AppIcon name="settings" :size="20" />
       </button>
-      <div popover="auto" id="member-actions" ref="memberMenu">
+      <div v-attached-menu:top popover="auto" id="member-actions" ref="memberMenu">
         <button @click="$refs.memberMenu.hidePopover();settings()"><AppIcon name="settings"/>设置</button>
         <a href="/developer"><AppIcon name="code"/>开发者中心</a>
         <button @click="$refs.memberMenu.hidePopover();emit('exit')"><AppIcon name="logout"/>{{sessionUser?.authEnabled?'退出登录':'退出工作区'}}</button>

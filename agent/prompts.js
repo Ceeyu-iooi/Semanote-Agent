@@ -1,4 +1,4 @@
-export const promptVersion = "2.14.0";
+export const promptVersion = "2.15.0";
 // 2.8.0：system 文本与任务选择解耦。此前 promptForTasks 会按 tasks 过滤/替换行，
 // 导致同一账号连续任务的前缀不同，供应商前缀缓存无法命中。现在 system 是固定全文，
 // 任务选择只出现在 user 消息末尾；本文件不再生成任何随任务变化的文本。
@@ -20,6 +20,8 @@ ner: [[原文实体,PERSON或LOCATION或ORGANIZATION或TIME或MONEY,sentenceInde
 relations: [{itemText:包含主体与客体的完整原文证据,label:简短关系名称,subject:原文主体,object:原文客体,occurrence:0}]。只抽取文中明确表达的关系；主体与客体必须逐字出现在 itemText 中；主体或客体无法确定时省略该条关系。
 
 events: [{itemText:完整事件原文证据,label:简短事件类型,roles:{subject:[原文主体],object:[原文客体],time:[原文时间],location:[原文地点],cause:[原文原因],result:[原文结果]},occurrence:0}]。所有角色逐字来自原文，优先取自本事件证据；只允许上述六种键，值必须为数组，省略无依据的键，不得推测；一个事件不得拼接跨块事实。跨句引用同一角色且原文中多次出现时，角色可写为 {itemText:原文角色,occurrences:[原文出现序号从0起]} 以明确位置。
+
+关系与事件按证据在原文中的顺序列出。同一处事实只列一次，不用近义标签、称谓或反向边重复表达；同一人物在同一处用完整姓名或同一提及编号，不按代词或称谓猜姓名。标签只写简短动作或关系，不混入日期、人名或解释。角色按原文先后列出，每处只列一次。同日有多笔、方向不同或证据位置不同的事实分别保留。时间只用该事件原文中的时间词，不从前一事件沿用日期，不把“次日”换算成日期；没有时间就省略 time。
 
 sentiment: [[完整原文句子,POSITIVE或NEGATIVE或NEUTRAL,occurrence]]。每句均需标注，句子包含句末标点，客观陈述标为 NEUTRAL；不得只标注有情感的句子而漏掉其他句子。
 

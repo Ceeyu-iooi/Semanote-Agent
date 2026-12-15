@@ -46,7 +46,16 @@ export const taskNames = {
   semantic: "语义",
   errors: "错误",
 };
+// Localize only display names. Server payloads, filter keys and exported IDs
+// use the unchanged Universal Dependencies labels.
+export const posNames = {
+  ADJ: "形容词", ADP: "介词", ADV: "副词", AUX: "助动词",
+  CCONJ: "并列连词", DET: "限定词", INTJ: "感叹词", NOUN: "名词",
+  NUM: "数词", PART: "助词", PRON: "代词", PROPN: "专有名词",
+  PUNCT: "标点", SCONJ: "从属连词", SYM: "符号", VERB: "动词", X: "其他",
+};
 export const labelNames = {
+  ...posNames,
   POSITIVE: "正面",
   NEGATIVE: "负面",
   NEUTRAL: "中性",
