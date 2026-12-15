@@ -14,6 +14,7 @@ export const taskTypes = [
   "semantic",
   "errors",
 ];
+export const maxKeywordCount = 10;
 export const posLabels = [
   "ADJ",
   "ADP",
@@ -271,7 +272,7 @@ export function convertItems(task, raw, text, tokens = []) {
     );
     return items;
   }
-  requireValue(task !== "keywords" || raw.length <= 10, "tooManyKeywords");
+  requireValue(task !== "keywords" || raw.length <= maxKeywordCount, "tooManyKeywords");
   const lookup = occurrenceLookup(text);
   const seen = new Set();
   return raw.map((value, index) => {
