@@ -32,6 +32,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
 
+import { judgmentReconciler } from "./judgmentEvidence.js";
 import { localItems } from "./localAnnotation.js";
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
@@ -44,7 +45,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.10.0";
+export const adapterVersion = "2.11.0";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -651,6 +652,8 @@ export async function annotate(
     ),
     remoteTasks = mode === "local" ? [] : pending.filter((task) => task !== "paragraphs");
   if (remoteTasks.length) validateProvider(config);
+  const judgment = pending.some(task => task === "ner" || assertionTasks.has(task))
+    ? judgmentReconciler(request.text, mode) : null;
   const parts = Object.fromEntries(remoteTasks.map((task) => [task, []])),
     failures = {};
   const counters = {
@@ -757,6 +760,10 @@ export async function annotate(
 
   async function processGroup(chunk, cachePaths, failures, sentences, hints) {
     const cachePath = cachePaths[0];
+    // A repeated chunk can follow different headings. Never let a bad
+    // assertion lock a failed layer into an endless cache-hit retry loop.
+    const cacheable = (task, items) => !judgment || !assertionTasks.has(task) || !items.length ||
+      chunk.starts.every(start => judgment.cacheable(task, mergeItems(task, [{ start, items }], request.text)));
     const matchCanonical = canonicalEntityMatcher();
     const semanticView = remoteTasks.includes("semantic") ? semanticSource(chunk.text) : null;
     let promote = false, review = null;
@@ -819,6 +826,7 @@ export async function annotate(
             if (expected) requireValue(isDeepStrictEqual(tokens.map(item => item.itemText), expected));
           }
           let { items, raw } = convertAutomatic(task, entry[task], chunk.text, tokens);
+          if (!cacheable(task, items)) continue;
           validateCoverage(task, items, chunk.text);
           if (task === "semantic") {
             const intact = preserveSemanticNumbers(items, semanticView.numeric, chunk.text);
@@ -998,7 +1006,8 @@ export async function annotate(
                 if (intact !== items) { items = intact; validated = toRaw(task, items, chunk.text); }
               }
               valid[task] = items;
-              stored[task] = validated;
+              if (!useCache || cacheable(task, items)) stored[task] = validated;
+              else delete stored[task];
             } catch (error) {
               failures[task] = error.code || "invalidAnnotation";
               if(assertionTasks.has(task)) {
@@ -1130,6 +1139,11 @@ export async function annotate(
         const evidence = name => failures[name] ? [] :
           layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
         items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+      }
+      // Only successful new layers, after chunk offsets are known. Retained
+      // snapshots, manual edits and failures are never filled in or relabelled.
+      if (task === "ner" || assertionTasks.has(task)) {
+        if (judgment) items = judgment(task, items);
       }
       if (task === "pos") {
         requireValue(

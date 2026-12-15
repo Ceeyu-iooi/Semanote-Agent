@@ -10,7 +10,7 @@ const nonAmountContext = /(?:编号|版本号?|标识(?:符)?|型号|代号|订�
 
 /** Offer only complete number + unit spellings. Unmarked 元 needs an
  * explicit money cue; malformed groups, IDs and signed ranges aren't inferred. */
-export function moneyEvidence(text) {
+export function moneyEvidence(text, { judgment = false } = {}) {
   const results=[];
   let converted=0, cp=0;
   for(const m of text.matchAll(explicit)){
@@ -20,7 +20,7 @@ export function moneyEvidence(text) {
        /[0-9](?:[.．,，]|[ \t]*[-－−–—~～至到][ \t]*)$/u.test(left) || nonAmountContext.test(left) ||
        /^[0-9A-Za-z]|^(?:器件|件|素|组|音|子)/u.test(right)) continue;
     if(!m[0].startsWith("人民币") && !namedUnit.test(m[0]) &&
-       !currencyContext.test(left)) continue;
+       !currencyContext.test(left) && !(judgment && /(?:收取|收到|给付|返还|归还|赔偿|赔付|转账|汇款|借入|借得|收受|罚金|罚款)(?:共计|合计|了|为)?[：: \t]*$/u.test(left))) continue;
     cp+=Array.from(text.slice(converted,m.index)).length;
     converted=m.index;
     results.push({word:m[0],start:cp,end:cp+Array.from(m[0]).length});
