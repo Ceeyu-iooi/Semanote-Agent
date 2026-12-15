@@ -1,4 +1,4 @@
-import { convertItems, requireValue, positions } from "./contract.js";
+import { convertItems, requireValue, positions, maxKeywordCount } from "./contract.js";
 import { buildMentions } from "./hybrid.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -34,7 +34,11 @@ export function localItems(task, text, nlp, tokens = []) {
   requireValue(han, "localNlpUnavailable");
   if (task === "keywords") {
     requireValue(Array.isArray(nlp.keywords), "localNlpUnavailable");
-    return convertItems(task,[...new Set(nlp.keywords.filter(w=>typeof w==="string" && w.trim() && text.includes(w)))].map(itemText=>({itemText})),text);
+    // HanLP can return 15; the persisted contract permits 10. Keep the
+    // highest-ranked grounded words, not the first 10 unchecked suggestions.
+    const words = [...new Set(nlp.keywords.filter(word => typeof word === "string" &&
+      word.isWellFormed() && word.trim() && positions(text, word).length))];
+    return convertItems(task, words.slice(0,maxKeywordCount).map(itemText=>({itemText})),text);
   }
   requireValue(Array.isArray(nlp.tokens) && nlp.tokens.length, "localNlpUnavailable");
   const words = nlp.tokens.flatMap(([word,tag]) => (word.match(/[^\p{P}\s]+|\p{P}/gu) || []).map(itemText=>({itemText,label:ud(tag,itemText)})));

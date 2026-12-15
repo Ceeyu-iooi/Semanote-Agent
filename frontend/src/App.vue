@@ -2194,7 +2194,7 @@ function saveCurrent() {
                   :show-report="!candidate && !editing && Boolean(reportDocument.snapshot)"
                   @report="viewFrequencies"
                   v-if="!sourceEditing"
-                  :tasks="['ner', 'pos', 'sentiment', 'intent']"
+                  :tasks="insightLayers.keywords?.status === 'success' || effectiveTasks.includes('keywords') ? ['ner', 'keywords', 'pos', 'sentiment', 'intent'] : ['ner', 'pos', 'sentiment', 'intent']"
                   :layers="insightLayers"
                   side="right"
                   @activate="activeLayer = $event"
