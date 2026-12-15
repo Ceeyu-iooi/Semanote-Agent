@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { entityNames } from "../api.js";
-import { relationshipGraph, orderedEvents, eventContext, directedRelationships } from "../graphPresentation.js";
+import {
+  relationshipGraph, orderedEvents, eventContext, directedRelationships, judgmentIndex, judgmentLink,
+} from "../graphPresentation.js";
 import { workspaceDiagram } from "../archifyWorkspace.js";
 
 const props = defineProps({ layers: Object, text: String, activeTask: String, graphFocus: Object });
@@ -54,6 +56,11 @@ const events = computed(() => orderedEvents(items("events")));
 const characters = computed(() => Array.from(props.text || ""));
 const graph = computed(() => relationshipGraph(items("relations"), items("ner"), characters.value));
 const relationships = computed(() => directedRelationships(graph.value.edges));
+const judgments = computed(() => ({
+  events: judgmentIndex(items("events"), "events"),
+  relations: judgmentIndex(graph.value.edges, "relations"),
+}));
+const sources = computed(() => judgments.value[tab.value].sources);
 const relationModel = computed(() => {
   const firstMention = new Map();
   for (const item of items("ner"))
@@ -80,6 +87,7 @@ const relationModel = computed(() => {
       const related = eventNames.filter(({ names }) => from !== to && names.has(from) && names.has(to));
       return {
         id: "relation-" + i, from: ids.get(from), to: ids.get(to), label: edge.label, count: edge.records.length,
+        ...judgmentLink(edge, judgments.value.relations.byId),
         title: from + " → " + to,
         entries: [
           ...edge.records.map(item => ({
@@ -99,7 +107,8 @@ const eventModel = computed(() => ({
   nodes: events.value.map(({ item, value, timestamp }, i) => ({
     id: "event-" + i, label: item.label, sublabel: value,
     timestamp, dated: timestamp !== null, kind: timestamp === null ? "日期待定" : "日期明确",
-    glyph: timestamp === null ? "UNKNOWN" : "EVENT", tone: timestamp === null ? "amber" : "teal",
+    glyph: timestamp === null ? "UNKNOWN" : "EVENT",
+    tone: judgments.value.events.byId.get(item.itemId)?.tone ?? (timestamp === null ? "amber" : "teal"),
     tag: item.roles?.subject?.map(role => role.itemText).join("、"),
     entries: [{
       title: value, text: item.itemText, task: "events", itemId: item.itemId,
@@ -144,6 +153,10 @@ const rendered = computed(() => {
 const source = computed(() => rendered.value.source);
 const entries = computed(() => [...model.value.nodes, ...model.value.links]);
 const active = computed(() => entries.value.find(entry => entry.id === selection.value));
+// A related event can have a different source from the relation it mentions.
+const evidenceRows = computed(() => active.value?.entries?.map(entry => ({
+  ...entry, source: judgments.value[entry.task]?.byId.get(entry.itemId),
+})));
 watch(() => props.layers, () => {
   closeEvidence();
   if (!model.value.nodes.length) tab.value = events.value.length ? "events" : "relations";
@@ -329,12 +342,23 @@ onUnmounted(() => {
         {{ expanded ? "退出全屏" : "全屏" }}
       </button>
     </header>
+    <div v-if="sources.length" class="judgment-sources" role="group" aria-label="文书标注来源">
+      <span v-for="source in sources" :key="source.name" class="judgment-tag" :class="source.tone">
+        {{ source.name }} <span>{{ source.count }}</span>
+      </span>
+      <span v-if="tab === 'events'" class="judgment-note">时间顺序不代表因果关系</span>
+    </div>
     <p v-if="!model.nodes.length" class="empty-state">本篇暂无对应标注。</p>
-    <ol v-else-if="showList" class="workspace-graph-stage graph-list" :aria-label="model.title + '列表'">
+    <ol v-else-if="showList" class="workspace-graph-stage graph-list" :class="{ 'judgment-list': sources.length }" :aria-label="model.title + '列表'">
       <li v-for="row in rows" :key="row.id">
-        <button type="button" :aria-pressed="row.id === selection" @click="openRow($event, row)">
+        <button type="button" :class="{ 'judgment-row': row.badges }" :aria-pressed="row.id === selection" @click="openRow($event, row)">
           <span>{{ row.title || row.label }}</span>
-          <span class="row-type" :class="row.tone || 'blue'">{{ row.title ? row.label + " · " + row.count + " 条" : row.sublabel }}</span>
+          <span v-if="row.badges" class="judgment-badges">
+            <span v-for="badge in row.badges" :key="badge.label" class="judgment-tag" :class="badge.tone">
+              {{ badge.label }} <span>{{ badge.count }}</span>
+            </span>
+          </span>
+          <span v-else class="row-type" :class="row.tone || 'blue'">{{ row.title ? row.label + " · " + row.count + " 条" : row.sublabel }}</span>
           <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
       </li>
@@ -351,8 +375,12 @@ onUnmounted(() => {
         @pointerdown="startDrag" @pointermove="moveDrag" @lostpointercapture="finishDrag" @keydown="moveEvidenceByKey">
         <strong>{{ active.title || active.label }}</strong><button ref="closeButton" type="button" class="archify-evidence-close" aria-label="关闭标注证据" @click.stop="closeEvidence(true)">×</button></header>
       <ul>
-        <li v-for="(entry, index) in active.entries" :key="entry.itemId + '-' + index">
+        <li v-for="(entry, index) in evidenceRows" :key="entry.itemId + '-' + index">
           <strong>{{ entry.title }}</strong>
+          <p v-if="entry.source" class="judgment-note">
+            <span class="judgment-tag" :class="entry.source.tone">{{ entry.source.name }}</span>
+            {{ entry.source.note }}
+          </p>
           <p v-if="entry.text">{{ entry.text }}</p>
           <ul v-if="entry.facts?.length" class="event-evidence-facts">
             <li v-for="fact in entry.facts" :key="fact.label"><strong>{{ fact.label }}</strong> {{ fact.text }}</li>
@@ -421,7 +449,7 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 .graph-list button:is(:hover, :focus-visible, [aria-pressed=true]) { background: var(--accent-soft); }
-.graph-list .row-type {
+.graph-list .row-type, .judgment-tag {
   justify-self: end;
   padding: 3px 7px;
   border-radius: 6px;
@@ -430,10 +458,34 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--tone) 10%, var(--bg));
   --tone: var(--accent);
 }
-.graph-list :is(.person,.teal) { --tone: var(--stamp); }
-.graph-list .organization { --tone: var(--purple); }
-.graph-list .amber { --tone: var(--amber-text); }
+:is(.graph-list, .judgment-sources, .judgment-note) :is(.person,.teal) { --tone: var(--stamp); }
+:is(.graph-list, .judgment-sources, .judgment-note) .organization { --tone: var(--purple); }
+:is(.graph-list, .judgment-sources, .judgment-note) .amber { --tone: var(--amber-text); }
 .graph-list .rose { --tone: var(--red); }
+.judgment-sources, .judgment-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.judgment-sources {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.judgment-badges { justify-content: end; }
+.judgment-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.judgment-tag, .judgment-list .row-type { color: color-mix(in srgb, var(--tone) 40%, var(--text)); }
+.judgment-tag span { font-variant-numeric: tabular-nums; }
+.judgment-note { color: var(--text-2); font-size: 13px; }
+.judgment-sources .judgment-note { margin-inline-start: auto; }
+.judgment-note .judgment-tag { margin-right: 4px; }
 .archify-evidence header strong { overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
 .archify-evidence.anchored-evidence { box-shadow: var(--float); background: var(--raised); border-radius: 14px; }
 @media (max-width: 640px) {
@@ -442,6 +494,16 @@ onUnmounted(() => {
   .archify-workspace .graph-tabs .nav-link { flex: 1; padding-inline: 2px; }
   .archify-workspace .graph-expand { padding: 8px; }
   .archify-workspace .graph-list { padding-inline: 4px; }
+  .judgment-sources { padding-inline: 8px; }
+  .judgment-sources .judgment-note { width: 100%; }
+  .graph-list button.judgment-row { grid-template-columns: 1fr 16px; gap: 6px; }
+  .judgment-row .judgment-badges { grid-area: 2 / 1; justify-content: start; }
+  .judgment-row svg { grid-area: 1 / 2 / 3; }
+}
+@media (max-width: 360px) {
+  .judgment-list button { grid-template-columns: 1fr 16px; gap: 6px; }
+  .judgment-list .row-type { grid-area: 2 / 1; justify-self: start; }
+  .judgment-list svg { grid-area: 1 / 2 / 3; }
 }
 @media (pointer: coarse) {
   .archify-workspace .graph-tabs .nav-link, .archify-workspace .graph-expand { min-height: 44px; }

@@ -177,7 +177,7 @@ export function workspaceDiagram(template, diagram, theme, reduced) {
     const hit = make("g", { ...attrs, "data-workspace-edge": link.id, tabindex: "0",
       role: "button", class: "ws-predicate", "aria-label": clean(link.title + "，" + link.label) });
     const suffix = link.count > 1 ? " ×" + link.count : "";
-    const label = short(clean(link.label), Math.max(2, 7 - Math.ceil(suffix.length * .6))) + suffix;
+    const label = short(clean(link.caption ?? link.label), Math.max(2, 7 - Math.ceil(suffix.length * .6))) + suffix;
     const badge = Math.min(110, Math.max(52, 20 + Array.from(label).length * 13));
     hit.append(make("title", {}, link.title + " · " + link.label + suffix));
     hit.append(make("rect", { x: x - badge / 2, y: y - 13, width: badge, height: 26, rx: 8 }));
