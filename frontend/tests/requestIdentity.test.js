@@ -107,3 +107,20 @@ test("自动补跑授权进入请求身份；不能接受没有该授权的回�
   const reject = createAnnotationSubmitter(async()=>without, async()=>without, () => "same");
   await assert.rejects(reject({...input,autoRepair:true}), {code:"unconfirmedSubmission"});
 });
+
+test("本地与远程标注请求身份隔离，本地提交不携带远程同意", async () => {
+  let next=0;
+  const sent=[];
+  const submit=createAnnotationSubmitter(async(path,payload)=>{
+    sent.push(payload);
+    return {id:payload.requestId,documentId:payload.documentId,revisionId:payload.revisionId,
+      provider:payload.provider,request:payload};
+  },async()=>null,()=>`mode-${++next}`);
+  const common={documentId:"doc",revisionId:"revision",tasks:["ner"]};
+  await submit({...common,provider:"local",mode:"local",remoteConsent:false});
+  await submit({...common,provider:"aliyun",mode:"hybrid"});
+  await submit({...common,provider:"aliyun",mode:"model"});
+  assert.deepEqual(sent.map(x=>[x.requestId,x.mode,x.remoteConsent]),[
+    ["mode-1","local",false],["mode-2","hybrid",true],["mode-3","model",true],
+  ]);
+});

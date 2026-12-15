@@ -19,11 +19,12 @@ final class LocalMentions {
     record Hint(int start, int end, String label) {}
 
     static void enrich(ObjectNode envelope) {
-        if (!"annotate".equals(envelope.path("action").asText()) ||
-                !envelope.path("remoteConsent").asBoolean(false)) return;
         JsonNode request = envelope.path("request");
+        boolean localOnly = "local".equals(request.path("mode").asText());
+        if (!"annotate".equals(envelope.path("action").asText()) ||
+                (!localOnly && !envelope.path("remoteConsent").asBoolean(false))) return;
         for (JsonNode task : request.path("tasks")) {
-            if (!TASKS.contains(task.asText()) || "success".equals(envelope.path("previousResponse")
+            if (!(localOnly ? !"paragraphs".equals(task.asText()) : TASKS.contains(task.asText())) || "success".equals(envelope.path("previousResponse")
                     .path("layers").path(task.asText()).path("status").asText())) continue;
             String text = request.path("text").asText("");
             if (text.isBlank() || text.codePointCount(0, text.length()) > 10000) return;
@@ -32,6 +33,7 @@ final class LocalMentions {
                 String key = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                         .digest(text.getBytes(StandardCharsets.UTF_8)));
                 List<Hint> hints;
+                if (localOnly) offlineLayers(local, request, text);
                 synchronized (CACHE) { hints = CACHE.get(key); }
                 local.put("hit", hints != null);
                 if (hints == null) {
@@ -50,6 +52,21 @@ final class LocalMentions {
                 local.put("engine", "unavailable");
             }
             return;
+        }
+    }
+
+    private static void offlineLayers(ObjectNode local, JsonNode request, String text) {
+        var tasks = new java.util.HashSet<String>();
+        request.path("tasks").forEach(task -> tasks.add(task.asText()));
+        com.hankcs.hanlp.utility.Predefine.logger.setLevel(java.util.logging.Level.OFF);
+        if (tasks.contains("segmentation") || tasks.contains("pos")) {
+            var tokens = local.putArray("tokens");
+            for (var term : HanLP.newSegment().enableCustomDictionary(false).seg(text))
+                tokens.addArray().add(term.word).add(String.valueOf(term.nature));
+        }
+        if (tasks.contains("keywords")) {
+            var keywords = local.putArray("keywords");
+            HanLP.extractKeyword(text, 15).forEach(keywords::add);
         }
     }
 

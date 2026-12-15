@@ -28,4 +28,18 @@ class LocalMentionsTest {
         LocalMentions.enrich(input);
         assertTrue(input.path("localNlp").path("hit").asBoolean());
     }
+    @Test void localModeRunsHanlpThroughActualNodeBridgeWithoutConsent() {
+        var mapper = new ObjectMapper();
+        var input = mapper.createObjectNode().put("action", "annotate").put("remoteConsent", false);
+        var request = input.putObject("request").put("mode","local").put("requestId","mode-test")
+                .put("revisionId","mode-revision").put("text","张三今天在北京市工作。");
+        request.putArray("tasks").add("keywords").add("pos").add("ner").add("paragraphs");
+        var project = java.nio.file.Path.of("").toAbsolutePath();
+        if (!java.nio.file.Files.exists(project.resolve("agent/bridge.mjs"))) project = project.getParent();
+        var output = new AgentBridge(mapper,project.toString(),"node").invoke(input,true);
+        assertEquals("success", output.path("status").asText(),output.toPrettyString());
+        assertEquals(0,output.path("execution").path("networkCalls").asInt(-1));
+        assertTrue(output.path("layers").path("pos").path("result").path("items").size()>0);
+        assertTrue(output.path("layers").path("keywords").path("result").path("items").size()>0);
+    }
 }

@@ -32,6 +32,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
 
+import { localItems } from "./localAnnotation.js";
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
@@ -614,11 +615,13 @@ export async function annotate(
     onProgress = () => {},
     providerCall = generate,
     localNlp = null,
+    mode = "hybrid",
     useCache = true,
     autoRepair = false,
     concurrency = Number(process.env.SEMANOTE_CHUNK_CONCURRENCY || 2),
   } = {},
 ) {
+  requireValue(["local", "hybrid", "model"].includes(mode), "invalidAnnotationMode");
   const { requestedTasks, effectiveTasks } = validateRequest(request);
   if (previousResponse) validateResponse(request, previousResponse);
   const layers = Object.fromEntries(
@@ -646,7 +649,7 @@ export async function annotate(
   const pending = effectiveTasks.filter(
       (task) => layers[task].status !== "success",
     ),
-    remoteTasks = pending.filter((task) => task !== "paragraphs");
+    remoteTasks = mode === "local" ? [] : pending.filter((task) => task !== "paragraphs");
   if (remoteTasks.length) validateProvider(config);
   const parts = Object.fromEntries(remoteTasks.map((task) => [task, []])),
     failures = {};
@@ -700,7 +703,7 @@ export async function annotate(
     }
   }
   counters.uniqueChunks = groups.length;
-  if (localNlp && remoteTasks.some(usesMentions)) {
+  if (mode === "hybrid" && localNlp && remoteTasks.some(usesMentions)) {
     counters.localNlp = { engine: localNlp.engine, hit: !!localNlp.hit, offered: 0 };
     if (localNlp.uie) counters.localNlp.uie = {state:localNlp.uie.state, offered:0};
   }
@@ -719,16 +722,16 @@ export async function annotate(
   const batches = await mapBounded(groups, concurrency, async chunk => {
     const sentences = remoteTasks.some(task => usesMentions(task) || ["intent", "sentiment"].includes(task))
       ? sourceSentences(chunk.text) : [];
-    const contexts = remoteTasks.some(usesMentions)
+    const contexts = mode === "hybrid" && remoteTasks.some(usesMentions)
       ? mentionGroups(chunk, sentences, localNlp) : [{ ...chunk, hints: [] }];
     counters.uniqueChunks += contexts.length - 1;
     const variants = useCache ? cacheVariants(config) : [];
     const cachePaths = useCache ? [chunk.text, ...chunk.originals].flatMap(source =>
       variants.map(variant =>
-        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + ".json"))
+        resolve(runtimeRoot, "annotation-cache", cacheIdentity(variant, source) + (mode === "model" ? ".model" : "") + ".json"))
     ) : [];
     const posKey = chunk.alternatePos
-      ? hash(JSON.stringify(["retained-pos-v1", cacheIdentity(variants[0], chunk.text), chunk.previousTokens]))
+      ? hash(JSON.stringify([mode === "model" ? "retained-pos-model-v1" : "retained-pos-v1", cacheIdentity(variants[0], chunk.text), chunk.previousTokens]))
       : null;
     if (posKey) cachePaths.unshift(resolve(runtimeRoot, "annotation-cache", posKey + ".json"));
     // Additional dictionaries use their own key under the same tokenization.
@@ -1121,8 +1124,9 @@ export async function annotate(
           ),
           request.text,
         );
+      else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
       else items = mergeItems(task, parts[task], request.text);
-      if (task === "ner") {
+      if (task === "ner" && mode === "hybrid") {
         const evidence = name => failures[name] ? [] :
           layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
         items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
@@ -1162,7 +1166,7 @@ export async function annotate(
     } catch (error) {
       layers[task].status = "failed";
       layers[task].result = null;
-      if (task === "ner" && parts.ner.length) {
+      if (task === "ner" && parts.ner?.length) {
         const items = mergeItems("ner", parts.ner, request.text);
         const rows = toRaw("ner", items, request.text);
         if (rows.length) entityReview = { rows, rejected: rejectedEntities };
@@ -1183,7 +1187,7 @@ export async function annotate(
     layers[task].attempts.push({
       attemptId: randomUUID(),
       provider: config?.id || "local",
-      model: config?.model || "localParagraphs",
+      model: config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
       resolvedModel: resolvedModels.size === 1 ? [...resolvedModels][0] : null,
       adapterVersion,
       promptVersion,
@@ -1229,7 +1233,8 @@ export async function annotate(
       providerRequestIds: [...requestIds],
       resolvedModels: [...resolvedModels],
       durationMs: Math.round(performance.now() - start),
-      strategy: "jointChunked",
+      strategy: mode === "local" ? "localNlp" : "jointChunked",
+      mode,
       adapterVersion,
     },
   };

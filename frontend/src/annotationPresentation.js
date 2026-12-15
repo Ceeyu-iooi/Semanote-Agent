@@ -45,7 +45,7 @@ export function annotationRetryPlan(job, providers = []) {
   const complete = tasks.length && tasks.every(task => ["success", "failed"].includes(status(task)));
   const retained = complete ? tasks.filter(task => status(task) === "success") : [];
   const pending = tasks.filter(task => !retained.includes(task));
-  const localOnly = pending.length === 1 && pending[0] === "paragraphs";
+  const localOnly = job.request?.mode === "local" || (pending.length === 1 && pending[0] === "paragraphs");
   const names = keys => keys.map(task => taskNames[task] || task).join("、");
   const details = [];
   if (!complete) {
@@ -57,9 +57,10 @@ export function annotationRetryPlan(job, providers = []) {
   }
   const provider = providers.find(item => item.id === job.provider)?.name || job.provider;
   return {
+    localOnly,
     summary: `上次${stateNames[job.state] || "未完成"}。${details.join("")}`,
     destination: localOnly
-      ? "本次只在本地处理分段，不调用远程模型。"
+      ? "本次只在本地处理，不调用远程模型。"
       : `如需远程调用，文本将发送至原任务供应商「${provider || "名称未知"}」，使用其当前配置。`,
   };
 }
