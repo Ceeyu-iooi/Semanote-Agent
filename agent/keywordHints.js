@@ -26,8 +26,8 @@ function rank(body,signal) {
   });
 }
 
-export async function enrichKeywordHints(request, localNlp, previousResponse) {
-  if (process.env.SEMANOTE_LOCAL_KEYWORD_RANKER!=="1" || request?.mode!=="local" ||
+export async function enrichKeywordHints(request, localNlp, previousResponse, {fallback = false} = {}) {
+  if (process.env.SEMANOTE_LOCAL_KEYWORD_RANKER!=="1" || (request?.mode!=="local" && !(request?.mode==="hybrid" && fallback)) ||
       !Array.isArray(request.tasks) || !request.tasks.includes("keywords") ||
       previousResponse?.layers?.keywords?.status==="success" ||
       localNlp?.engine!=="hanlp-portable-1.8.6" || !Array.isArray(localNlp.keywordPhrases) ||

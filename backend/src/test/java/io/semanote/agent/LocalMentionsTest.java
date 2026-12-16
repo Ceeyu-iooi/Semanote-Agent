@@ -10,10 +10,7 @@ class LocalMentionsTest {
         var input = mapper.createObjectNode().put("action", "annotate").put("remoteConsent", true);
         String text = "🌿张三在北京工作。\r\n李四也在北京工作。";
         var request = input.putObject("request").put("text", text);
-        var tasks = request.putArray("tasks").add("keywords");
-        LocalMentions.enrich(input);
-        assertFalse(input.has("localNlp"));
-        tasks.add("ner");
+        request.putArray("tasks").add("ner");
         LocalMentions.enrich(input);
         var local = input.path("localNlp");
         assertEquals("hanlp-portable-1.8.6", local.path("engine").asText());
@@ -27,6 +24,23 @@ class LocalMentionsTest {
         assertFalse(local.toString().contains("北京"));
         LocalMentions.enrich(input);
         assertTrue(input.path("localNlp").path("hit").asBoolean());
+    }
+    @Test void hybridKeywordPreparationRespectsModeAndConsent() {
+        var mapper = new ObjectMapper();
+        var input = mapper.createObjectNode().put("action", "annotate").put("remoteConsent", false);
+        var request = input.putObject("request").put("mode","hybrid").put("text","科研团队调试光纤传感器。");
+        request.putArray("tasks").add("keywords");
+        LocalMentions.enrich(input);
+        assertFalse(input.has("localNlp"));
+        input.put("remoteConsent",true);
+        request.put("mode","model");
+        LocalMentions.enrich(input);
+        assertFalse(input.has("localNlp"));
+        request.put("mode","hybrid");
+        LocalMentions.enrich(input);
+        var local=input.path("localNlp");
+        assertTrue(local.path("keywords").size()>0);
+        assertFalse(local.has("tokens"));
     }
     @Test void localModeRunsHanlpThroughActualNodeBridgeWithoutConsent() {
         var mapper = new ObjectMapper();

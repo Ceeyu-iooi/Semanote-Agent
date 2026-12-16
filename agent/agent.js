@@ -33,7 +33,7 @@ import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, gro
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
 
 import { judgmentReconciler } from "./judgmentEvidence.js";
-import { localItems } from "./localAnnotation.js";
+import { localItems, localTasks } from "./localAnnotation.js";
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
@@ -616,6 +616,7 @@ export async function annotate(
     onProgress = () => {},
     providerCall = generate,
     localNlp = null,
+    prepareKeywordFallback = null,
     mode = "hybrid",
     useCache = true,
     autoRepair = false,
@@ -1081,12 +1082,14 @@ export async function annotate(
     });
     return { valid, failures, starts: chunk.starts, review, assertionChecks };
   }
-  const localParts = [], entityIssues = {}, assertionIssues = {};
+  const localParts = [], entityIssues = {}, assertionIssues = {}, entityFailureCodes = new Set();
   let rejectedEntities = 0, entityReview;
   for (const result of completed) {
     for (const task of remoteTasks) {
       if (result.failures[task] || !result.valid[task]) {
-        failures[task] ||= result.failures[task] || "missingLayer";
+        const code = result.failures[task] || "missingLayer";
+        failures[task] ||= code;
+        if (task === "ner") entityFailureCodes.add(code);
         const notes=result.assertionChecks?.[task];
         if(notes){
           const copies=result.starts.length;
@@ -1120,95 +1123,129 @@ export async function annotate(
     completedChunks: counters.chunks,
     totalChunks,
   });
-  for (const task of pending) {
-    let items;
+  const sameTokenSpans = (items, tokens) => Array.isArray(items) && Array.isArray(tokens) &&
+    items.length === tokens.length && items.every((item, i) =>
+      item.itemText === tokens[i].itemText && isDeepStrictEqual(item.spans, tokens[i].spans));
+  const localResult = (task, tokens, evidence = localNlp) => {
+    if (mode !== "hybrid" || !localNlp || !localTasks.has(task) || task === "paragraphs") return null;
     try {
-      requireValue(!failures[task], failures[task] || "invalidAnnotation");
-      if (task === "paragraphs")
-        items = convertItems(
-          task,
-          paragraphs(
-            request.text,
-            mergeItems("semantic", parts.semantic || [], request.text),
-          ),
-          request.text,
-        );
-      else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
-      else items = mergeItems(task, parts[task], request.text);
-      if (task === "ner" && mode === "hybrid") {
-        const evidence = name => failures[name] ? [] :
-          layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
-        items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+      const items = localItems(task, request.text, evidence, tokens);
+      // An empty fallback is not evidence that a failed model layer was correct.
+      return items.length ? items : null;
+    } catch { return null; }
+  };
+  let localPair = null;
+  if (mode === "hybrid" && pending.includes("segmentation") && pending.includes("pos")) {
+    let compatible = false;
+    try {
+      if (!failures.segmentation && !failures.pos) {
+        const modelTokens = mergeItems("segmentation",parts.segmentation,request.text);
+        const modelPos = mergeItems("pos",parts.pos,request.text);
+        compatible = modelTokens.length > 0 && sameTokenSpans(modelPos, modelTokens);
       }
-      // Only successful new layers, after chunk offsets are known. Retained
-      // snapshots, manual edits and failures are never filled in or relabelled.
-      if (task === "ner" || assertionTasks.has(task)) {
-        if (judgment) items = judgment(task, items);
-      }
+    } catch { /* The invalid pair can be recovered below. */ }
+    if (!compatible) {
+      // Two new layers may switch together, but a saved segmentation is immutable.
+      const tokens = localResult("segmentation");
+      const pos = tokens && localResult("pos",tokens);
+      if (pos) localPair = {segmentation:tokens,pos};
+    }
+  }
+  for (const task of pending) {
+    let items, fromLocal = false;
+    function commit(layerItems) {
       if (task === "pos") {
-        requireValue(
-          layers.segmentation.status === "success",
-          "dependencyFailed",
-        );
-        const tokens = layers.segmentation.result.items;
-        requireValue(
-          items.length === tokens.length &&
-            items.every(
-              (item, index) =>
-                item.itemText === tokens[index].itemText &&
-                isDeepStrictEqual(item.spans, tokens[index].spans),
-            ),
-          "posDependencyMismatch",
-        );
-        items = items.map((item, index) => ({
-          ...item,
-          tokenItemId: tokens[index].itemId,
-        }));
+        const tokens = layers.segmentation.result?.items;
+        requireValue(sameTokenSpans(layerItems,tokens),"posDependencyMismatch");
+        layerItems=layerItems.map((item,i)=>({...item,tokenItemId:tokens[i].itemId}));
       }
-      const layer = layers[task];
-      layer.status = "success";
-      layer.error = null;
-      layer.result = {
-        resultId: randomUUID(),
-        revisionId: request.revisionId,
-        specVersion: "1.1.0",
-        producerKind: "automatic",
-        dependencyResultId:
-          task === "pos" ? layers.segmentation.result.resultId : null,
-        items,
-      };
-    } catch (error) {
-      layers[task].status = "failed";
-      layers[task].result = null;
-      if (task === "ner" && parts.ner?.length) {
-        const items = mergeItems("ner", parts.ner, request.text);
-        const rows = toRaw("ner", items, request.text);
-        if (rows.length) entityReview = { rows, rejected: rejectedEntities };
-        else if (localParts.length) {
-          localParts.sort((a,b) => a.start - b.start);
-          const local = toRaw("ner", mergeItems("ner", localParts, request.text), request.text);
-          entityReview = { rows: local, rejected: rejectedEntities, source: "local" };
-        }
-      }
-      layers[task].error = {
-        code: error.code || "invalidAnnotation",
-        ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
-        ...(Object.keys(assertionIssues[task]??{}).length ? {issues:assertionIssues[task]} : {}),
-        message: "该层未通过原文或模型校验，请检查后显式重试。",
-        retryable: true,
+      const layer=layers[task];
+      layer.status="success";
+      layer.error=null;
+      layer.result={
+        resultId:randomUUID(), revisionId:request.revisionId, specVersion:"1.1.0",
+        producerKind:"automatic",
+        dependencyResultId:task==="pos"?layers.segmentation.result.resultId:null,
+        items:layerItems,
       };
     }
+    try {
+      if (localPair?.[task]) {
+        commit(localPair[task]);fromLocal=true;
+      } else {
+        requireValue(!failures[task], failures[task] || "invalidAnnotation");
+        if (task === "paragraphs")
+          items = convertItems(
+            task,
+            paragraphs(
+              request.text,
+              mergeItems("semantic", parts.semantic || [], request.text),
+            ),
+            request.text,
+          );
+        else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
+        else items = mergeItems(task, parts[task], request.text);
+        if (task === "ner" && mode === "hybrid") {
+          const evidence = name => failures[name] ? [] :
+            layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
+          items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+        }
+        // Only successful new layers, after chunk offsets are known. Retained
+        // snapshots, manual edits and failures are never filled in or relabelled.
+        if (task === "ner" || assertionTasks.has(task)) {
+          if (judgment) items = judgment(task, items);
+        }
+        commit(items);
+      }
+    } catch (error) {
+      // Entity disagreements and invalid source references already carry
+      // explicit review evidence. Only lack of a provider reply may fall back.
+      const isUnavailable = code => ["providerUnavailable","providerTimeout","providerHttpError",
+        "providerAuthentication","providerRateLimited"].includes(code);
+      const unavailable = isUnavailable(error.code) && [...entityFailureCodes].every(isUnavailable);
+      let evidence = localNlp;
+      if (task === "keywords" && mode === "hybrid" && prepareKeywordFallback) {
+        try { evidence = await prepareKeywordFallback() ?? localNlp; }
+        catch { /* Optional ranking must not prevent classic fallback. */ }
+      }
+      const alternative = task === "ner" && (!unavailable || parts.ner?.some(part => part.items.length > 0))
+        ? null : localResult(task,layers.segmentation.result?.items,evidence);
+      if (alternative && (task!=="pos" || sameTokenSpans(alternative,layers.segmentation.result?.items))) {
+        commit(alternative);fromLocal=true;
+      } else {
+        layers[task].status = "failed";
+        layers[task].result = null;
+        if (task === "ner" && parts.ner?.length) {
+          const items = mergeItems("ner", parts.ner, request.text);
+          const rows = toRaw("ner", items, request.text);
+          if (rows.length) entityReview = { rows, rejected: rejectedEntities };
+          else if (localParts.length) {
+            localParts.sort((a,b) => a.start - b.start);
+            const local = toRaw("ner", mergeItems("ner", localParts, request.text), request.text);
+            entityReview = { rows: local, rejected: rejectedEntities, source: "local" };
+          }
+        }
+        layers[task].error = {
+          code: error.code || "invalidAnnotation",
+          ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
+          ...(Object.keys(assertionIssues[task]??{}).length ? {issues:assertionIssues[task]} : {}),
+          message: "该层未通过原文或模型校验，请检查后显式重试。",
+          retryable: true,
+        };
+      }
+    }
+    if (fromLocal) (counters.localFallbackLayers ??= []).push(task);
     layers[task].attempts.push({
       attemptId: randomUUID(),
-      provider: config?.id || "local",
-      model: config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
-      resolvedModel: resolvedModels.size === 1 ? [...resolvedModels][0] : null,
+      provider: fromLocal ? "local" : config?.id || "local",
+      model: fromLocal ? localNlp?.engine || "localNlp" : config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
+      resolvedModel: !fromLocal && resolvedModels.size === 1 ? [...resolvedModels][0] : null,
       adapterVersion,
       promptVersion,
       startedAt,
       finishedAt: new Date().toISOString(),
       status: layers[task].status,
-      providerRequestId: requestIds.size === 1 ? [...requestIds][0] : null,
+      providerRequestId: !fromLocal && requestIds.size === 1 ? [...requestIds][0] : null,
       error: layers[task].error,
     });
     onProgress({
