@@ -62,7 +62,8 @@ preflight_uie_runtime() {
     echo 'UIE isolated worker could not start; current release left unchanged'
     return 1
   fi
-  if timeout 165 docker run --rm --name "$smoke_probe" --label "semanote.uie-probe=$revision"       --network "container:$smoke_worker" --read-only --cap-drop ALL --security-opt no-new-privileges       --env SEMANOTE_DUAL_NLP=1 --env SEMANOTE_UIE_HINTS=1 --entrypoint node "semanote:$revision" /app/agent/verifyUieWorker.mjs --wait; then
+  if timeout 165 docker run --rm --name "$smoke_probe" --label "semanote.uie-probe=$revision"       --network "container:$smoke_worker" --read-only --cap-drop ALL --security-opt no-new-privileges       --env SEMANOTE_DUAL_NLP=1 --env SEMANOTE_UIE_HINTS=1 --entrypoint node "semanote:$revision" /app/agent/verifyUieWorker.mjs --wait &&
+     timeout 20 docker run --rm --network "container:$smoke_worker" --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "semanote:$revision" /app/agent/verifyKeywordWorker.mjs; then
     result=0
   fi
   report_uie "$smoke_worker"
@@ -118,6 +119,7 @@ fi
 if "$uie"; then
   if "${compose[@]}" up -d --no-build --no-deps --force-recreate uie; then
     if timeout 165 "${compose[@]}" exec -T web node /app/agent/verifyUieWorker.mjs --wait &&
+       timeout 20 "${compose[@]}" exec -T web node /app/agent/verifyKeywordWorker.mjs &&
        [[ "$(docker inspect semanote-uie-1 --format '{{.State.OOMKilled}} {{.RestartCount}}')" == 'false 0' ]]; then
       echo "HanLP 2 + UIE Base ready on private loopback for $revision"
       echo "Deployed $revision"

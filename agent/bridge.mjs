@@ -4,6 +4,7 @@ import { annotate, manual } from "./agent.js";
 import { validateResponse, requireValue } from "./contract.js";
 import { parseStrictJson } from "./json.js";
 import { runtimeRoot } from "./provider.js";
+import { enrichKeywordHints } from "./keywordHints.js";
 import { enrichUieHints } from "./uieHints.js";
 
 try {
@@ -43,11 +44,12 @@ try {
         (item) => item.id === (envelope.provider || settings.provider),
       );
     }
+    const enrichedNlp = mode === "model" ? null : await enrichUieHints(envelope.request, envelope.localNlp, {previousResponse:envelope.previousResponse});
     result = await annotate(envelope.request, config, {
       mode,
       previousResponse: envelope.previousResponse,
       autoRepair: envelope.autoRepair === true,
-      localNlp: mode === "model" ? null : await enrichUieHints(envelope.request, envelope.localNlp, {previousResponse:envelope.previousResponse}),
+      localNlp: mode === "model" ? null : await enrichKeywordHints(envelope.request, enrichedNlp, envelope.previousResponse),
       onProgress: (event) => {
         if (envelope.streamProgress)
           process.stdout.write(JSON.stringify(event) + "\n");

@@ -29,3 +29,10 @@ Vue 3、Bootstrap 5 沿用其 MIT 许可，许可位于依赖目录并随构建�
 ## PDF.js
 
 [pdfjs-dist](https://github.com/mozilla/pdf.js) 6.5.438 © Mozilla Foundation and contributors, [Apache-2.0](https://github.com/mozilla/pdf.js/blob/master/LICENSE). The browser loads the parser and worker on demand for PDF text extraction.
+
+## BGE-small-zh-v1.5
+
+The optional local keyword ranker uses BAAI's BGE-small-zh-v1.5 under the
+[MIT license](https://huggingface.co/BAAI/bge-small-zh-v1.5). The build pins
+the upstream revision and verifies every model and tokenizer file. The
+runtime reads only local files.

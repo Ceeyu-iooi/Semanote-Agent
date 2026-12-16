@@ -67,6 +67,17 @@ final class LocalMentions {
         if (tasks.contains("keywords")) {
             var keywords = local.putArray("keywords");
             HanLP.extractKeyword(text, 15).forEach(keywords::add);
+            if ("1".equals(System.getenv("SEMANOTE_LOCAL_KEYWORD_RANKER")) &&
+                    text.codePointCount(0, text.length()) <= 1280) {
+                // Phrases are lexical voting evidence only; they must not replace
+                // the classic fallback if the optional extractor fails.
+                try {
+                    var phrases = local.putArray("keywordPhrases");
+                    HanLP.extractPhrase(text, 20).stream().filter(text::contains).forEach(phrases::add);
+                } catch (RuntimeException | LinkageError unavailable) {
+                    local.remove("keywordPhrases");
+                }
+            }
         }
     }
 
