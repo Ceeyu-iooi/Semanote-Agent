@@ -3,6 +3,7 @@ import hashlib
 import json
 from collections import OrderedDict
 import re
+from threading import Lock
 
 from mini_cpu import MiniCPU
 
@@ -13,6 +14,7 @@ class Dual:
         import hanlp
         torch.set_num_threads(1)
         self.cache = OrderedDict()
+        self.han_lock = Lock()
         self.han = hanlp.load(str(next(root.glob("close_*"))), devices=-1)
         # Stream the verified, read-only checkpoint to avoid a second 450 MiB copy.
         with (root / "model_state.pdparams").open("rb") as stream:
@@ -20,7 +22,8 @@ class Dual:
                                 json.loads((root / "config.json").read_text()))
 
     def names(self, text):
-        doc = self.han(text, tasks="ner/msra")
+        with self.han_lock:
+            doc = self.han(text, tasks="ner/msra")
         positions = []
         cursor = 0
         for token in doc["tok/fine"]:

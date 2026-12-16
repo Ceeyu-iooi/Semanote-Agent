@@ -66,6 +66,7 @@ def main():
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("--model-dir",type=Path,required=True,help="verified local UIE Mini weights")
+    parser.add_argument("--keyword-model-dir",type=Path,default=Path("/app/keyword-model"))
     parser.add_argument("--stdin",action="store_true",help="one JSON request, one response; for offline verification")
     args=parser.parse_args()
     if args.stdin:
@@ -82,6 +83,13 @@ def main():
         model=local_model(args.model_dir.resolve(strict=True))
     candidates(model,"9月3日的安排。")
     gate=Lock()
+    keyword_server = None
+    if os.getenv("SEMANOTE_KEYWORDS_SHARED") == "1":
+        from threading import Thread
+        from keyword_worker import open_worker
+        keyword_server = open_worker(model.han,model.han_lock,args.keyword_model_dir.resolve(strict=True))
+        Thread(target=keyword_server.serve_forever,daemon=True).start()
+
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
