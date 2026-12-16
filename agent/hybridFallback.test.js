@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { annotate } from "./agent.js";
+import { validateResponse } from "./contract.js";
+const text="李青寄信。";
+const config={id:"fixture",apiKey:"not-a-key",model:"fixture",baseUrl:"https://example.org/v1",timeoutSeconds:10};
+const localNlp={engine:"hanlp-portable-1.8.6",tokens:[["李青","nr"],["寄","v"],["信","n"],["。","w"]],keywords:["寄信"],rows:[[0,2,"PERSON"]]};
+const fault=()=>{throw Object.assign(new Error("simulated"),{code:"providerUnavailable"});};
+const request=(tasks,mode="hybrid")=>({requestId:"hybrid-fixture",revisionId:"v",text,tasks,mode});
+const invoke=async(tasks,providerCall,options={})=>{
+  const req=request(tasks,options.mode);
+  const out=await annotate(req,config,{mode:req.mode,useCache:false,localNlp,providerCall,...options});
+  validateResponse(req,out);return out;
+};
+test("hybrid outage preserves four validated local layers but not unsupported layers",async()=>{
+ const v=await invoke(["pos","keywords","ner","paragraphs","semantic"],fault);
+ assert.equal(v.execution.networkCalls,1);
+ assert.deepEqual(new Set(v.execution.localFallbackLayers),new Set(["segmentation","pos","keywords","ner"]));
+ assert.equal(v.layers.semantic.status,"failed");
+ assert.equal(v.layers.paragraphs.status,"success");
+ assert.deepEqual(v.layers.ner.result.items.map(x=>x.itemText),["李青"]);
+ assert.deepEqual(v.layers.keywords.result.items.map(x=>x.itemText),["寄信"]);
+ assert.equal(v.layers.pos.result.dependencyResultId,v.layers.segmentation.result.resultId);
+ assert.equal(v.layers.keywords.attempts.at(-1).provider,"local");
+});
+test("isolated model or missing local evidence never converts failure to success",async()=>{
+ const a=await invoke(["keywords"],fault,{mode:"model"});
+ const b=await invoke(["keywords"],fault,{localNlp:{...localNlp,keywords:[]}});
+ assert.equal(a.layers.keywords.status,"failed");
+ assert.equal(b.layers.keywords.status,"failed");
+});
+test("valid model keywords and compatible POS pair are unchanged",async()=>{
+ const v=await invoke(["pos","keywords"],()=>({log:{},payload:{
+   segmentation:["李青","寄信","。"],posLabels:["PROPN","VERB","PUNCT"],keywords:["信"],
+ }}));
+ assert.equal(v.execution.localFallbackLayers,undefined);
+ assert.deepEqual(v.layers.segmentation.result.items.map(x=>x.itemText),["李青","寄信","。"]);
+ assert.equal(v.layers.keywords.result.items[0].itemText,"信");
+});
+test("invalid new POS uses one compatible local pair without discarding good model keywords",async()=>{
+ const v=await invoke(["pos","keywords"],()=>({log:{},payload:{
+   segmentation:["李青","寄信","。"],posLabels:["PROPN"],keywords:["信"],
+ }}));
+ assert.deepEqual(v.execution.localFallbackLayers,["segmentation","pos"]);
+ assert.deepEqual(v.layers.segmentation.result.items.map(x=>x.itemText),["李青","寄","信","。"]);
+ assert.equal(v.layers.keywords.result.items[0].itemText,"信");
+});
+test("saved segmentation is not rewritten to make a local POS fallback fit",async()=>{
+ const first=await invoke(["pos"],()=>({log:{},payload:{segmentation:["李青","寄信","。"]}}),{localNlp:null});
+ assert.equal(first.layers.segmentation.status,"success");
+ const second=await invoke(["pos"],fault,{previousResponse:first});
+ assert.equal(second.layers.pos.status,"failed");
+ assert.deepEqual(second.layers.segmentation,first.layers.segmentation);
+});
+test("keyword ranking is deferred to a failed hybrid keyword layer and retains classic fallback when unavailable",async()=>{
+ let calls=0;
+ const rank=async()=>{calls++;return {...localNlp,keywords:["李青"]};};
+ const down=await invoke(["keywords"],fault,{prepareKeywordFallback:rank});
+ assert.equal(calls,1);
+ assert.equal(down.layers.keywords.result.items[0].itemText,"李青");
+ const up=await invoke(["keywords"],()=>({log:{},payload:{keywords:["信"]}}),{prepareKeywordFallback:rank});
+ assert.equal(up.layers.keywords.result.items[0].itemText,"信");
+ const model=await invoke(["keywords"],fault,{mode:"model",prepareKeywordFallback:rank});
+ assert.equal(model.layers.keywords.status,"failed");
+ assert.equal(calls,1);
+ const broken=await invoke(["keywords"],fault,{prepareKeywordFallback:async()=>{throw new Error("ranker down");}});
+ assert.equal(broken.layers.keywords.result.items[0].itemText,"寄信");
+});
+
+const longText="🌿林澈读书。"+ "记录正在整理。".repeat(30)+"顾芯寄信。";
+const localRows={...localNlp,rows:[[1,3,"PERSON"],[Array.from(longText).length-5,Array.from(longText).length-3,"PERSON"]]};
+const remoteDown=()=>{throw Object.assign(new Error("simulated"),{code:"providerRateLimited"});};
+async function longCase(kind){
+ const req={requestId:"multichunk-hybrid",revisionId:"v",text:longText,mode:"hybrid",tasks:["ner","keywords","paragraphs"]};
+ const out=await annotate(req,{...config,maxOutputTokens:2048},{mode:"hybrid",useCache:false,localNlp:localRows,
+  providerCall:async(_,fragment)=>{
+   if(kind==="invalid" && fragment.includes("林澈")) return fault();
+   if(kind!=="invalid" && fragment.includes("顾芯")) return remoteDown();
+   let ner=[];
+   if(fragment.includes("林澈")){
+     if(kind==="usable") ner=[["林澈","PERSON",0,0]];
+   }
+   if(kind==="invalid" && fragment.includes("顾芯")) ner=[["虚构","PERSON",0,0]];
+   return {log:{},payload:{ner,keywords:["记录"]}};
+  }});
+ validateResponse(req,out);
+ assert.ok(out.execution.chunks>=3);
+ return out;
+}
+
+test("long document: a rate-limited chunk can use local NER when successful chunks contained no model entities",async()=>{
+ const r=await longCase("empty");
+ assert.equal(r.layers.ner.status,"success");
+ assert.deepEqual(r.layers.ner.result.items.map(x=>x.itemText),["林澈","顾芯"]);
+ assert.equal(r.layers.paragraphs.status,"success");
+});
+test("long document: rate-limiting does not replace verified model entities or mask failed grounding",async()=>{
+ const useful=await longCase("usable");
+ assert.equal(useful.layers.ner.status,"failed");
+ assert.deepEqual(useful.entityReview.rows.map(x=>x.itemText),["林澈"]);
+ const invalid=await longCase("invalid");
+ assert.equal(invalid.layers.ner.status,"failed");
+ assert.ok(invalid.layers.ner.error.issues);
+});

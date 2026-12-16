@@ -14,14 +14,16 @@ import java.util.Set;
 
 /** Offline hints only. No accepted labels or source strings in the in-memory cache. */
 final class LocalMentions {
-    private static final Set<String> TASKS = Set.of("ner", "relations", "events");
+    private static final Set<String> TASKS = Set.of("ner", "relations", "events", "segmentation", "pos", "keywords");
     private static final LinkedHashMap<String, List<Hint>> CACHE = new LinkedHashMap<>(64, .75f, true);
     record Hint(int start, int end, String label) {}
 
     static void enrich(ObjectNode envelope) {
         JsonNode request = envelope.path("request");
-        boolean localOnly = "local".equals(request.path("mode").asText());
-        if (!"annotate".equals(envelope.path("action").asText()) ||
+        String mode = request.path("mode").asText("hybrid");
+        boolean localOnly = "local".equals(mode);
+        boolean hybrid = "hybrid".equals(mode);
+        if ((!localOnly && !hybrid) || !"annotate".equals(envelope.path("action").asText()) ||
                 (!localOnly && !envelope.path("remoteConsent").asBoolean(false))) return;
         for (JsonNode task : request.path("tasks")) {
             if (!(localOnly ? !"paragraphs".equals(task.asText()) : TASKS.contains(task.asText())) || "success".equals(envelope.path("previousResponse")
@@ -33,7 +35,7 @@ final class LocalMentions {
                 String key = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                         .digest(text.getBytes(StandardCharsets.UTF_8)));
                 List<Hint> hints;
-                if (localOnly) offlineLayers(local, request, text);
+                offlineLayers(local, request, text);
                 synchronized (CACHE) { hints = CACHE.get(key); }
                 local.put("hit", hints != null);
                 if (hints == null) {

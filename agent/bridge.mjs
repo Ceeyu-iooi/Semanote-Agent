@@ -49,7 +49,9 @@ try {
       mode,
       previousResponse: envelope.previousResponse,
       autoRepair: envelope.autoRepair === true,
-      localNlp: mode === "model" ? null : await enrichKeywordHints(envelope.request, enrichedNlp, envelope.previousResponse),
+      localNlp: mode === "local" ? await enrichKeywordHints(envelope.request, enrichedNlp, envelope.previousResponse) : enrichedNlp,
+      prepareKeywordFallback: mode === "hybrid" ? () =>
+        enrichKeywordHints(envelope.request, enrichedNlp, envelope.previousResponse, {fallback: true}) : undefined,
       onProgress: (event) => {
         if (envelope.streamProgress)
           process.stdout.write(JSON.stringify(event) + "\n");
