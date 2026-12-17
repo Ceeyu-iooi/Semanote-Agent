@@ -157,3 +157,31 @@ test("label-only fallback can cover both distant chunks, but never replaces one 
  assert.deepEqual(partial.entityReview.rows.map(x=>x.itemText),["林澈"]);
  assert.equal(partial.execution.localFallbackLayers,undefined);
 });
+
+test("hybrid empty or missing NER restores exact repeated local spans without inventing remote rows",async()=>{
+ const source="🎓北京大学举办讲座。\r\n北京大学发布通知。";
+ const req={...request(["ner"]),text:source};
+ const evidence={...localNlp,rows:[[1,5,"ORGANIZATION"],[12,16,"ORGANIZATION"]]};
+ for(const payload of [{ner:[]},{}]){
+   const out=await annotate(req,config,{localNlp:evidence,useCache:false,
+     providerCall:async()=>({payload,log:{}})});
+   validateResponse(req,out);
+   assert.equal(out.layers.ner.status,"success");
+   assert.deepEqual(out.layers.ner.result.items.map(i=>[i.label,i.spans[0].start,i.spans[0].end]),
+     [["ORGANIZATION",1,5],["ORGANIZATION",12,16]]);
+   assert.deepEqual(out.execution.localFallbackLayers,["ner"]);
+   assert.equal(out.layers.ner.attempts.at(-1).provider,"local");
+ }
+});
+
+test("hybrid absence recovery preserves real model rows, exclusions and model-only isolation",async()=>{
+ const reply=ner=>()=>({payload:{ner},log:{}});
+ const ok=await invoke(["ner"],reply([["信","ORGANIZATION",0,0]]));
+ assert.equal(ok.layers.ner.result.items[0].itemText,"信");
+ const pure=await invoke(["ner"],reply([]),{mode:"model"});
+ assert.deepEqual(pure.layers.ner.result.items,[]);
+ const none=await invoke(["ner"],reply([]),{localNlp:{...localNlp,rows:[]}});
+ assert.deepEqual(none.layers.ner.result.items,[]);
+ const bad=await invoke(["ner"],reply([["虚构","PERSON",0,0]]));
+ assert.equal(bad.layers.ner.status,"failed");
+});

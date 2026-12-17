@@ -184,10 +184,55 @@ export function datedEventRoles(entry, text) {
   }));
 }
 
-/** Resolve repeated bare actors only when a single clause literally has
- * <subject><predicate>[了/过]<object>. Passive voice, context, and competing
- * clauses are deliberately not inferred here. */
-export function clauseActors(entry, subject, object, text) {
+// Repeated time/place words must belong to the very same action. Match the
+// entire clause, with no dropped modifiers, inferred arguments or reordering.
+export function scopedEventRoles(entry, text) {
+  const { roles, label, itemText } = entry;
+  if (!roles?.subject || (!roles.time && !roles.location) ||
+      typeof label !== "string" || !/^[\p{Script=Han}]{2,12}$/u.test(label)) return;
+  const fields = Object.keys(roles);
+  if (!fields.every(key => ["subject","time","location","object"].includes(key) &&
+      roles[key].length === 1 && typeof roles[key][0] === "string" &&
+      /^[\p{L}\p{N}·]+$/u.test(roles[key][0]))) return;
+  if (!fields.some(key => positions(itemText,roles[key][0]).length > 1)) return;
+  const base = positions(text,itemText)[entry.occurrence ?? 0];
+  if (!Number.isInteger(base)) return;
+  const offsets = {};
+  let expected = "";
+  const append = key => {
+    offsets[key] = Array.from(expected).length;
+    expected += roles[key][0];
+  };
+  if (roles.time) append("time");
+  append("subject");
+  if (roles.location) { expected += "在"; append("location"); }
+  expected += label;
+  if (roles.object) append("object");
+  let match;
+  for (const clause of itemText.matchAll(/[^，,；;。！？!?\r\n]+/gu)) {
+    const prefix = clause[0].match(/^[\s“「『]+/u)?.[0] ?? "";
+    const body = clause[0].slice(prefix.length).replace(/[\s”」』]+$/u,"");
+    if (body !== expected) continue;
+    requireValue(!match, "ambiguousRole");
+    const start = base + Array.from(itemText.slice(0,clause.index + prefix.length)).length;
+    match = Object.fromEntries(fields.map(key => {
+      const word = roles[key][0];
+      const occurrence = positions(text,word).indexOf(start + offsets[key]);
+      requireValue(occurrence >= 0, "invalidRoleOccurrence");
+      return [key,[{itemText:word,occurrences:[occurrence]}]];
+    }));
+  }
+  return match;
+}
+
+/** Match a literal active clause, constrained by any single explicit anchor.
+ * Never choose between multiple matches or rewrite an indexed reference. */
+export function clauseActors(entry, subjectRef, objectRef, text) {
+  const literal = ref => typeof ref === "string";
+  if (!literal(subjectRef) && !literal(objectRef)) return null;
+  const surface = ref => literal(ref) ? ref :
+    Array.isArray(ref?.occurrences) && ref.occurrences.length === 1 ? ref.itemText : null;
+  const subject = surface(subjectRef), object = surface(objectRef);
   if (typeof subject!=="string" || typeof object!=="string" || !subject.trim() ||
       !object.trim() || subject===object || typeof entry.label!=="string" ||
       !/^[\p{Script=Han}]{2,12}$/u.test(entry.label)) return null;
@@ -203,9 +248,9 @@ export function clauseActors(entry, subject, object, text) {
     const before=clause.slice(0,first).trimEnd();
     const afterRaw=clause.slice(first+label.length);
     const after=afterRaw.trimStart();
-    const suffix=after.trimEnd();
+    const suffix=after.trimEnd().replace(/[”’」』]+$/u,"").trimEnd();
     if (!before.endsWith(subject) ||
-        !/^[\p{P}\p{S}\p{Cf}\s]*$/u.test(before.slice(0,before.length-subject.length)) ||
+        !/^[\p{P}\p{S}\p{Cf}\s]*(?:(?:随后|之后|接着|次日|当天|当日)\s*)?$/u.test(before.slice(0,before.length-subject.length)) ||
         ![object,"了"+object,"过"+object].includes(suffix)) continue;
     const clauseStart=evidenceStart+Array.from(evidence.slice(0,m.index)).length;
     const subjectStart=clauseStart+Array.from(before.slice(0,before.length-subject.length)).length;
@@ -213,9 +258,11 @@ export function clauseActors(entry, subject, object, text) {
       Array.from(afterRaw.slice(0,afterRaw.length-after.length)).length+(suffix===object?0:1);
     const subjectOccurrence=positions(text,subject).indexOf(subjectStart);
     const objectOccurrence=positions(text,object).indexOf(objectStart);
-    if (subjectOccurrence>=0 && objectOccurrence>=0)
-      matches.push([{itemText:subject,occurrences:[subjectOccurrence]},
-                    {itemText:object,occurrences:[objectOccurrence]}]);
+    if (subjectOccurrence<0 || objectOccurrence<0 ||
+        (!literal(subjectRef) && subjectRef.occurrences[0]!==subjectOccurrence) ||
+        (!literal(objectRef) && objectRef.occurrences[0]!==objectOccurrence)) continue;
+    matches.push([literal(subjectRef) ? {itemText:subject,occurrences:[subjectOccurrence]} : subjectRef,
+                  literal(objectRef) ? {itemText:object,occurrences:[objectOccurrence]} : objectRef]);
   }
   return matches.length===1 ? matches[0] : null;
 }

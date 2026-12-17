@@ -29,13 +29,21 @@ test("bounded inference handles reverse completion, repeated blocks and exact of
   const cfg = config(), progress = [];
   const input = request(["甲","乙","甲","丙"].map(block).join(""), ["ner","semantic","paragraphs"]);
   let active = 0, peak = 0, calls = 0;
+  // Synchronize the first two calls regardless of filesystem/cache lookup latency.
+  const started = Promise.withResolvers(), secondFinished = Promise.withResolvers();
   const result = await annotate(input, cfg, {
     concurrency: 2,
     onProgress: event => { if ("completedChunks" in event) progress.push(event.completedChunks); },
     providerCall: async (_, text) => {
       peak = Math.max(peak, ++active);
       calls++;
-      await delay(text.startsWith("甲") ? 40 : 1);
+      if (text.startsWith("甲")) {
+        started.resolve();
+        await secondFinished.promise;
+      } else if (text.startsWith("乙")) {
+        await started.promise;
+        secondFinished.resolve();
+      }
       active--;
       return { payload: { ner: [[text[0],"PERSON",0]], semantic: { 0: "TOPIC" } }, log };
     },
@@ -678,4 +686,23 @@ test("hybrid does not replace positive remote keywords, manufacture absent local
     assert.deepEqual(r.layers.keywords.result.items.map(x=>x.itemText),want);
     assert.notEqual(r.layers.keywords.attempts.at(-1).provider,"local");
   }
+});
+
+test("cached empty NER re-evaluates current Java evidence without caching the local result",async()=>{
+  const input=request("李青寄信。",["ner"]), cfg=config();
+  const localNlp={engine:"hanlp-portable-1.8.6",rows:[[0,2,"PERSON"]]};
+  const cold=await annotate(input,cfg,{localNlp,providerCall:async()=>({payload:{ner:[]},log})});
+  const warm=await annotate(input,cfg,{localNlp,providerCall:assert.fail});
+  for(const result of [cold,warm]){
+    validateResponse(input,result);
+    assert.deepEqual(result.execution.localFallbackLayers,["ner"]);
+    assert.deepEqual(result.layers.ner.result.items.map(i=>i.itemText),["李青"]);
+  }
+  assert.equal(warm.execution.networkCalls,0);
+  const changed=await annotate(input,cfg,{localNlp:{...localNlp,rows:[]},
+    providerCall:async()=>({payload:{ner:[]},log})});
+  validateResponse(input,changed);
+  assert.equal(changed.execution.networkCalls,1);
+  assert.deepEqual(changed.layers.ner.result.items,[]);
+  assert.equal(changed.execution.localFallbackLayers,undefined);
 });
