@@ -72,6 +72,7 @@ export function groundEntities(rows, text, sentences, hints = []) {
   const byScope = new Map(), globalStarts = new Map(), sentenceStarts = new Map();
   const errors = [], mentions = [], accepted = new Set();
   let contradictedNumber, canonicalMatches, omittedBareMoney=0;
+  const labelRejectsWithLocalAnchor = [];
   const aliases = new Map([["PER", "PERSON"], ["LOC", "LOCATION"], ["ORG", "ORGANIZATION"], ["ORGANISATION", "ORGANIZATION"]]);
   for (const input of rows) {
     let row;
@@ -94,6 +95,22 @@ export function groundEntities(rows, text, sentences, hints = []) {
     const name = typeof value === "string" ? value.trim().toUpperCase() : "";
     const label = aliases.get(name) ?? name;
     if (!entityLabels.includes(label)) {
+      // Do not trust an unknown type, even on valid source. Record only that
+      // its exact independently generated local anchor is already available.
+      if (row === input && tuple && row.length === 4 && typeof itemText === "string" &&
+          typeof value === "string" && value.trim() && hints.some(h =>
+          h.row[0] === itemText && h.row[2] === indexValue(row[2]) && h.row[3] === indexValue(row[3]))) {
+        const index = indexValue(row[2]), nth = indexValue(row[3]);
+        const sentence = sentences[index];
+        if (sentence) {
+          const scope = positions(text, sentence.itemText)[sentence.occurrence];
+          const offset = positions(sentence.itemText, itemText)[nth];
+          if (Number.isSafeInteger(scope) && Number.isSafeInteger(offset)) {
+            const start = scope + offset;
+            labelRejectsWithLocalAnchor.push([start, start + Array.from(itemText).length]);
+          }
+        }
+      }
       errors.push("invalidLabel");
       continue;
     }
@@ -188,7 +205,7 @@ export function groundEntities(rows, text, sentences, hints = []) {
   if(!raw.length) while(omittedBareMoney-- > 0) errors.push("invalidBareMoney");
   const issues = {};
   for (const code of errors) issues[code] = (issues[code] ?? 0) + 1;
-  return { raw, error: errors[0], rejected: errors.length, issues };
+  return { raw, error: errors[0], rejected: errors.length, issues, labelRejectsWithLocalAnchor };
 }
 
 // Short sentence-index tuples save repeated JSON keys. Expand before the

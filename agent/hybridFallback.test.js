@@ -102,3 +102,58 @@ test("long document: rate-limiting does not replace verified model entities or m
  assert.equal(invalid.layers.ner.status,"failed");
  assert.ok(invalid.layers.ner.error.issues);
 });
+
+test("hybrid NER can keep the exact local layer on first run when the provider has only unsupported labels",async()=>{
+ const failedLabels=()=>({log:{},payload:{ner:[["李青","UNSUPPORTED",0,0]]}});
+ const baseline=await invoke(["ner"],fault,{mode:"local"});
+ const hybrid=await invoke(["ner"],failedLabels);
+ assert.equal(hybrid.layers.ner.status,"success");
+ assert.deepEqual(hybrid.execution.localFallbackLayers,["ner"]);
+ assert.deepEqual(hybrid.layers.ner.result.items.map(({itemText,spans,label})=>({itemText,spans,label})),
+   baseline.layers.ner.result.items.map(({itemText,spans,label})=>({itemText,spans,label})));
+ assert.equal(hybrid.execution.networkCalls,1);
+ assert.equal(hybrid.layers.ner.attempts.at(-1).provider,"local");
+ const modelOnly=await invoke(["ner"],failedLabels,{mode:"model"});
+ assert.equal(modelOnly.layers.ner.status,"failed");
+});
+
+test("hybrid NER keeps grounded partial model rows and never masks source failures",async()=>{
+ const partial=await invoke(["ner"],()=>({log:{},payload:{ner:[["李青","PERSON",0,0],["信","WRONG_CLS",0,0]]}}));
+ assert.equal(partial.layers.ner.status,"failed");
+ assert.equal(partial.entityReview.rows[0].itemText,"李青");
+ const mixed=await invoke(["ner"],()=>({log:{},payload:{ner:[["李青","UNSUPPORTED",0,0],["不存在","PERSON",0,0]]}}));
+ assert.equal(mixed.layers.ner.status,"failed");
+ assert.equal(mixed.execution.localFallbackLayers,undefined);
+});
+
+test("local hint suppressed by the pure-local layer is not sufficient to claim first-run recovery",async()=>{
+ const req={...request(["ner"]),text:"李青介绍汉族习俗。"};
+ const local={...localNlp,rows:[[0,2,"PERSON"],[4,6,"LOCATION"]]};
+ const bad=await annotate(req,config,{localNlp:local,useCache:false,providerCall:async()=>({
+   payload:{ner:[["汉族","UNSUPPORTED",0,0]]},log:{}
+ })});
+ validateResponse(req,bad);
+ assert.equal(bad.layers.ner.status,"failed");
+ assert.equal(bad.layers.ner.error.code,"invalidLabel");
+ assert.equal(bad.execution.localFallbackLayers,undefined);
+});
+
+test("label-only fallback can cover both distant chunks, but never replaces one accepted model row",async()=>{
+ const req={requestId:"ner-exact-wide",revisionId:"v",text:longText,mode:"hybrid",tasks:["ner"]};
+ const run=async keep=>annotate(req,{...config,maxOutputTokens:2048},{mode:"hybrid",useCache:false,localNlp:localRows,
+   providerCall:async(_,fragment)=>({payload:{ner:fragment.includes("林澈")
+     ? [["林澈",keep?"PERSON":"UNSUPPORTED",0,0]]
+     : fragment.includes("顾芯")
+       ? [["顾芯","UNSUPPORTED",fragment.slice(0,fragment.indexOf("顾芯")).split("。").length-1,0]]
+       : []},log:{}})});
+ const full=await run(false);
+ validateResponse(req,full);
+ assert.ok(full.execution.chunks>=3);
+ assert.deepEqual(full.layers.ner.result.items.map(x=>x.itemText),["林澈","顾芯"]);
+ assert.deepEqual(full.execution.localFallbackLayers,["ner"]);
+ const partial=await run(true);
+ validateResponse(req,partial);
+ assert.equal(partial.layers.ner.status,"failed");
+ assert.deepEqual(partial.entityReview.rows.map(x=>x.itemText),["林澈"]);
+ assert.equal(partial.execution.localFallbackLayers,undefined);
+});

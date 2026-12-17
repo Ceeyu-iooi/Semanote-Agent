@@ -977,7 +977,7 @@ export async function annotate(
                   if (raw.length || !review?.items.length) {
                     review = {
                       items: convertItems("ner", raw, chunk.text),
-                      rejected: entities.rejected, issues: entities.issues,
+                      rejected: entities.rejected, issues: entities.issues, labelRejectsWithLocalAnchor: entities.labelRejectsWithLocalAnchor,
                       // Local-only suggestions never enter a successful layer or the provider cache.
                       local: raw.length ? [] : convertItems("ner", hints.map(({ row, occurrence }) =>
                         ({ itemText: row[0], label: row[1], occurrence })), chunk.text),
@@ -1083,7 +1083,8 @@ export async function annotate(
     return { valid, failures, starts: chunk.starts, review, assertionChecks };
   }
   const localParts = [], entityIssues = {}, assertionIssues = {}, entityFailureCodes = new Set();
-  let rejectedEntities = 0, entityReview;
+  let rejectedEntities = 0, anchoredLabelRejects = 0, entityReview;
+  const rejectedLabelSpans = new Set();
   for (const result of completed) {
     for (const task of remoteTasks) {
       if (result.failures[task] || !result.valid[task]) {
@@ -1101,6 +1102,10 @@ export async function annotate(
         }
         if (task === "ner" && result.review) {
           rejectedEntities += result.review.rejected * result.starts.length;
+          const anchors = result.review.labelRejectsWithLocalAnchor;
+          anchoredLabelRejects += anchors.length * result.starts.length;
+          for (const base of result.starts)
+            for (const [start,end] of anchors) rejectedLabelSpans.add(`${base+start}:${base+end}`);
           for (const [code, count] of Object.entries(result.review.issues))
             entityIssues[code] = (entityIssues[code] ?? 0) + count * result.starts.length;
           for (const start of result.starts) {
@@ -1133,6 +1138,11 @@ export async function annotate(
       // An empty fallback is not evidence that a failed model layer was correct.
       return items.length ? items : null;
     } catch { return null; }
+  };
+  const keywordEvidence = async () => {
+    if (mode !== "hybrid" || !prepareKeywordFallback) return localNlp;
+    try { return await prepareKeywordFallback() ?? localNlp; }
+    catch { return localNlp; }
   };
   let localPair = null;
   if (mode === "hybrid" && pending.includes("segmentation") && pending.includes("pos")) {
@@ -1185,6 +1195,11 @@ export async function annotate(
           );
         else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
         else items = mergeItems(task, parts[task], request.text);
+        if (mode === "hybrid" && task === "keywords" && !items.length &&
+            parts.keywords?.length && parts.keywords.every(part => !part.items.length)) {
+          const alternative = localResult(task, layers.segmentation.result?.items, await keywordEvidence());
+          if (alternative) { items = alternative; fromLocal = true; }
+        }
         if (task === "ner" && mode === "hybrid") {
           const evidence = name => failures[name] ? [] :
             layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
@@ -1198,19 +1213,24 @@ export async function annotate(
         commit(items);
       }
     } catch (error) {
-      // Entity disagreements and invalid source references already carry
-      // explicit review evidence. Only lack of a provider reply may fall back.
+      // A grounding disagreement or accepted model row is review material.
+      // A total output-label rejection is a distinct, narrow fallback case.
       const isUnavailable = code => ["providerUnavailable","providerTimeout","providerHttpError",
         "providerAuthentication","providerRateLimited"].includes(code);
       const unavailable = isUnavailable(error.code) && [...entityFailureCodes].every(isUnavailable);
-      let evidence = localNlp;
-      if (task === "keywords" && mode === "hybrid" && prepareKeywordFallback) {
-        try { evidence = await prepareKeywordFallback() ?? localNlp; }
-        catch { /* Optional ranking must not prevent classic fallback. */ }
-      }
-      const alternative = task === "ner" && (!unavailable || parts.ner?.some(part => part.items.length > 0))
+      const allLabelsRejected = error.code === "invalidLabel" &&
+        entityFailureCodes.size === 1 && entityFailureCodes.has("invalidLabel") &&
+        rejectedEntities > 0 && entityIssues.invalidLabel === rejectedEntities &&
+        anchoredLabelRejects === rejectedEntities;
+      const evidence = task === "keywords" ? await keywordEvidence() : localNlp;
+      const alternative = task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
         ? null : localResult(task,layers.segmentation.result?.items,evidence);
-      if (alternative && (task!=="pos" || sameTokenSpans(alternative,layers.segmentation.result?.items))) {
+      const coversRejected = !allLabelsRejected || (() => {
+        if (task !== "ner" || !alternative) return true;
+        const emitted = new Set(alternative.flatMap(row=>row.spans.map(({start,end})=>`${start}:${end}`)));
+        return [...rejectedLabelSpans].every(key=>emitted.has(key));
+      })();
+      if (alternative && coversRejected && (task!=="pos" || sameTokenSpans(alternative,layers.segmentation.result?.items))) {
         commit(alternative);fromLocal=true;
       } else {
         layers[task].status = "failed";
