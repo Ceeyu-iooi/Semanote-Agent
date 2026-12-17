@@ -30,7 +30,7 @@ import { promptVersion } from "./prompts.js";
 import { chunkLimitFor } from "./cache-model.mjs";
 import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
-import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles } from "./grounding.js";
+import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles, scopedEventRoles } from "./grounding.js";
 
 import { judgmentReconciler } from "./judgmentEvidence.js";
 import { localItems, localTasks } from "./localAnnotation.js";
@@ -245,14 +245,14 @@ function candidate(task, payload, sentences, semanticSegments, legacySemantic = 
       labels = orderedLabels(task, payload, previous);
       source = previous;
     }
-    if (labels) return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(labels[index]) }));
+    if (labels) return source.map((sentence, index) => ({ ...sentence, label: normalizeSentenceLabel(task, labels[index]) }));
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
   if (task === "keywords") return value.map((itemText) => ({ itemText }));
   if (["sentiment", "intent", "semantic"].includes(task))
     return value.map((tuple) => ({
       itemText: evidence(tuple[0]),
-      label: normalizeSentenceLabel(tuple[1]),
+      label: normalizeSentenceLabel(task, tuple[1]),
       occurrence: indexValue(tuple[2]),
     }));
   if (["relations", "events"].includes(task))
@@ -287,8 +287,17 @@ function groundKeywords(rows, text, matchCanonical) {
   }
   return grounded;
 }
-function normalizeSentenceLabel(value) {
-  return typeof value === "string" ? value.trim().toUpperCase() : value;
+// Only exact UI equivalents and unambiguous enum spellings. Keep unknown
+// classifications visible to the contract validator instead of guessing OTHER.
+const semanticAliases = new Map([
+  ["主题","TOPIC"], ["列举分点","LIST_ITEM"], ["说明","EXPLANATION"],
+  ["总结","CONCLUSION"], ["其他","OTHER"], ["LIST-ITEM","LIST_ITEM"],
+  ["LIST ITEM","LIST_ITEM"], ["LISTITEM","LIST_ITEM"],
+]);
+function normalizeSentenceLabel(task, value) {
+  if (typeof value !== "string") return value;
+  const label = value.trim().toUpperCase();
+  return task === "semantic" ? semanticAliases.get(label) ?? label : label;
 }
 // A unique exact quote cannot refer to another occurrence. When it repeats,
 // preserve the supplied index for strict validation instead of guessing.
@@ -305,12 +314,17 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
   const { sentenceIndex, ...original } = item;
   original.label = assertionLabel(original.label);
   const placeActors = evidence => {
-    const dated = datedEventRoles(evidence, text);
-    if (dated) return { ...evidence, roles: dated };
+    const scoped = datedEventRoles(evidence, text) ?? scopedEventRoles(evidence, text);
+    if (scoped) return { ...evidence, roles: scoped };
     const roles = evidence.roles;
-    const subject = roles ? roles.subject?.length===1 && roles.subject[0] : evidence.subject;
-    const object = roles ? roles.object?.length===1 && roles.object[0] : evidence.object;
-    const pair = clauseActors(evidence,subject,object,text);
+    if (roles && (roles.subject?.length !== 1 || roles.object?.length !== 1)) return evidence;
+    const subject = roles ? roles.subject[0] : evidence.subject;
+    const object = roles ? roles.object[0] : evidence.object;
+    // Resolve exact indices before looking for a matching clause. Otherwise
+    // the first repeated literal fails before its partner can disambiguate it.
+    const anchor = value => sentenceIndex === undefined
+      ? value : roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
+    const pair = clauseActors(evidence,anchor(subject),anchor(object),text);
     if (!pair) return evidence;
     return roles ? {...evidence,roles:{...roles,subject:[pair[0]],object:[pair[1]]}} :
       {...evidence,subject:pair[0],object:pair[1]};
@@ -1139,6 +1153,17 @@ export async function annotate(
       return items.length ? items : null;
     } catch { return null; }
   };
+  // Empty/omitted NER is weaker evidence than a provider outage. Require
+  // matching Java offsets and the pure-local converter, not prompt hints alone.
+  const anchoredLocalEntities = () => {
+    if (mode !== "hybrid" || localNlp?.engine !== "hanlp-portable-1.8.6" ||
+        !Array.isArray(localNlp.rows) || previousResponse?.entityReview ||
+        rejectedEntities || parts.ner?.some(part => part.items.length)) return null;
+    const anchors = new Set(localNlp.rows.filter(Array.isArray).map(row => JSON.stringify(row)));
+    const items = localResult("ner")?.filter(item => item.spans.every(({start,end}) =>
+      anchors.has(JSON.stringify([start,end,item.label]))));
+    return items?.length ? items : null;
+  };
   const keywordEvidence = async () => {
     if (mode !== "hybrid" || !prepareKeywordFallback) return localNlp;
     try { return await prepareKeywordFallback() ?? localNlp; }
@@ -1204,6 +1229,10 @@ export async function annotate(
           const evidence = name => failures[name] ? [] :
             layers[name].result?.items ?? mergeItems(name, parts[name] || [], request.text);
           items = reconcileEntities(request.text, items, evidence("relations"), evidence("events"));
+          if (!items.length && parts.ner?.length) {
+            const alternative = anchoredLocalEntities();
+            if (alternative) { items = alternative; fromLocal = true; }
+          }
         }
         // Only successful new layers, after chunk offsets are known. Retained
         // snapshots, manual edits and failures are never filled in or relabelled.
@@ -1223,7 +1252,10 @@ export async function annotate(
         rejectedEntities > 0 && entityIssues.invalidLabel === rejectedEntities &&
         anchoredLabelRejects === rejectedEntities;
       const evidence = task === "keywords" ? await keywordEvidence() : localNlp;
-      const alternative = task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
+      const missingNer = task === "ner" && error.code === "missingLayer" &&
+        entityFailureCodes.size === 1 && entityFailureCodes.has("missingLayer");
+      const alternative = missingNer ? anchoredLocalEntities() :
+        task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
         ? null : localResult(task,layers.segmentation.result?.items,evidence);
       const coversRejected = !allLabelsRejected || (() => {
         if (task !== "ner" || !alternative) return true;
