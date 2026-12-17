@@ -649,3 +649,33 @@ test("关键词保留确切字形；缺失、歧义字形和超量词条不报�
     assert.equal(result.layers.ner.status,"success");
   }
 });
+
+test("hybrid explicit empty keyword response preserves source-grounded local keywords and provenance", async () => {
+  const req=request("量子纠错需要稳定测量。",["keywords"]);
+  const nlp={engine:"hanlp-portable-1.8.6",keywords:["量子纠错","不存在"]};
+  let calls=0, ranking=0;
+  const result=await annotate(req,config(),{mode:"hybrid",localNlp:nlp,useCache:false,
+    providerCall:async()=>{calls++;return {payload:{keywords:[]},log};},
+    prepareKeywordFallback:async()=>{ranking++;throw Error("fixture sidecar unavailable");}
+  });
+  validateResponse(req,result);
+  assert.deepEqual(result.layers.keywords.result.items.map(x=>[x.itemText,x.spans[0].start]),[["量子纠错",0]]);
+  assert.equal(result.layers.keywords.attempts.at(-1).provider,"local");
+  assert.deepEqual(result.execution.localFallbackLayers,["keywords"]);
+  assert.equal(calls,1);
+  assert.equal(ranking,1);
+});
+test("hybrid does not replace positive remote keywords, manufacture absent local keywords, or change model mode",async()=>{
+  const req=request("量子纠错需要稳定测量。",["keywords"]);
+  for(const [mode,keywords,local,want] of [
+    ["hybrid",["稳定测量"],["量子纠错"],["稳定测量"]],
+    ["hybrid",[],["不存在"],[]],
+    ["model",[],["量子纠错"],[]]
+  ]){
+    const r=await annotate(req,config(),{mode,localNlp:{engine:"hanlp-portable-1.8.6",keywords:local},useCache:false,
+      providerCall:async()=>({payload:{keywords},log})});
+    validateResponse(req,r);
+    assert.deepEqual(r.layers.keywords.result.items.map(x=>x.itemText),want);
+    assert.notEqual(r.layers.keywords.attempts.at(-1).provider,"local");
+  }
+});
