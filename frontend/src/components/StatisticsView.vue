@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { entityNames, taskNames } from "../api.js";
+import { entityNames, posNames, taskNames } from "../api.js";
 import PointerTip from "./PointerTip.vue";
 import AnimatedNumber from "./AnimatedNumber.vue";
 import LingxiChart from "./charts/LingxiChart.vue";
@@ -70,7 +70,7 @@ const percentage = (count, total) =>
     <div v-else class="statistics-grid" @pointerleave="tip = null">
       <article class="surface chart-panel" v-reveal>
         <h2>实体构成</h2>
-        <p class="caption muted">悬停或键盘聚焦图环，查看实体构成</p>
+
         <div v-if="!entityRows.length" class="empty-state caption">
           当前保存结果中没有实体。
         </div>
@@ -105,36 +105,37 @@ const percentage = (count, total) =>
             }"
             :aria-pressed="activeCoverage === task"
             @click="activeCoverage = task"
-            :title="`${name}已覆盖 ${statistics.coverage[task]} / ${statistics.savedCount} 份已保存文本`"
+            :title="`${name}已覆盖 ${statistics.coverage[task] || 0} / ${statistics.savedCount} 份已保存文本`"
           >
-            <span>{{ name }}</span
-            ><strong>{{
-              percentage(statistics.coverage[task], statistics.savedCount)
+            <span class="coverage-name">{{ name }}</span
+            ><strong class="coverage-value">{{
+              percentage(statistics.coverage[task] || 0, statistics.savedCount)
             }}</strong
             ><small
-              >{{ statistics.coverage[task] }} /
+              >{{ (statistics.coverage[task] || 0) }} /
               {{ statistics.savedCount }} 份</small
             >
+            <i class="coverage-meter" aria-hidden="true"></i>
           </button>
         </div>
-        <p class="caption muted mt-3 mb-0">
+        <p class="caption muted mt-3 mb-0" aria-live="polite">
           {{
             activeCoverage
-              ? `${taskNames[activeCoverage]}覆盖 ${statistics.coverage[activeCoverage]} 份，另有 ${statistics.savedCount - (statistics.coverage[activeCoverage] || 0)} 份保存文本未覆盖该层。`
-              : "点击一层查看覆盖详情。"
+              ? `${taskNames[activeCoverage]}覆盖 ${statistics.coverage[activeCoverage] || 0} 份，另有 ${statistics.savedCount - (statistics.coverage[activeCoverage] || 0)} 份保存文本未覆盖该层。`
+              : ""
           }}
           覆盖率不表示准确率。
         </p>
       </article>
       <article class="surface chart-panel" v-reveal="2">
         <h2>词性分布</h2>
-        <p class="caption muted chart-selection">悬停柱条查看词性数量</p>
+
         <p v-if="!posRows.length" class="muted caption">暂无保存的词性结果。</p>
         <div v-if="posRows.length" class="pos-columns">
           <LingxiChart
             type="bar"
             :rows="
-              posRows.map(([key, total]) => ({ date: key, label: key, total }))
+              posRows.map(([key, total]) => ({ date: key, label: posNames[key] || key, total }))
             "
             unit="条"
             title="词性分布"
@@ -162,7 +163,9 @@ const percentage = (count, total) =>
                 activeKeyword = keyword;
                 showTip($event, keyword.itemText, keyword.count);
               "
-              @focus="activeKeyword = keyword"
+              @pointerleave="tip = null"
+              @focus="activeKeyword = keyword; showTip($event, keyword.itemText, keyword.count)"
+              @blur="tip = null"
               @click="activeKeyword = keyword"
             >
               <small>{{ String(index + 1).padStart(2, "0") }}</small
@@ -174,7 +177,7 @@ const percentage = (count, total) =>
       </article>
     </div>
     <details class="statistics-layer-details">
-      <summary>各标注层的详细数量与覆盖</summary>
+      <summary>各层明细 <span>{{ Object.keys(taskNames).length }} 层</span></summary>
       <div class="metric-grid secondary-metrics">
         <article class="metric-card">
           <p class="muted">文本总数</p>
@@ -191,7 +194,7 @@ const percentage = (count, total) =>
           <strong
             ><AnimatedNumber
               :value="statistics.itemCounts[task] || 0" /></strong
-          ><span>覆盖 {{ statistics.coverage[task] }} 份文本</span>
+          ><span>覆盖 {{ (statistics.coverage[task] || 0) }} 份文本</span>
         </article>
       </div>
     </details></template
@@ -200,3 +203,19 @@ const percentage = (count, total) =>
     <p>{{ tip?.count }} 次</p></PointerTip
   >
 </template>
+
+<style scoped>
+.statistics-grid .coverage-tiles { grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:8px; }
+.statistics-grid .coverage-tile { display:grid; grid-template-columns:auto 1fr; align-items:baseline; justify-items:start; gap:4px 8px; text-align:start; border:1px solid var(--line); background:var(--bg); padding:10px 12px; transition:border-color .15s,background-color .15s; }
+.coverage-tile .coverage-name { color:var(--text); font-weight:600; }
+.statistics-grid .coverage-tile .coverage-value { width:auto; height:auto; display:inline; justify-self:end; background:none; color:var(--text); font-size:.87rem; font-variant-numeric:tabular-nums; }
+.coverage-tile small,.coverage-meter { grid-column:1/-1; }
+.coverage-meter { justify-self:stretch; height:3px; border-radius:2px; overflow:hidden; background:var(--line); }
+.coverage-meter::after { content:""; display:block; width:var(--coverage); max-width:100%; height:100%; background:var(--accent); }
+.statistics-grid .coverage-tile:is(:hover,[aria-pressed=true]) { border-color:var(--accent-line); background:var(--accent-soft); }
+.statistics-grid .coverage-tile:focus-visible, .statistics-layer-details>summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.statistics-layer-details>summary { padding-block:10px; font-weight:600; cursor:pointer; }
+.statistics-layer-details>summary span { margin-inline-start:6px; font-size:.8rem; font-weight:400; color:var(--text-2); }
+@media(prefers-reduced-motion:reduce) { .statistics-grid .coverage-tile { transition:none; } }
+[data-motion=reduced] .coverage-tile { transition:none; }
+</style>

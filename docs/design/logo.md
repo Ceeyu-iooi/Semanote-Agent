@@ -1,15 +1,12 @@
-# 产品标识
+# Smark 标识 · 441「批注浮雕」
 
-当前使用手绘矢量路径 `frontend/src/assets/semanote.svg`。深色方形底上用白色 S 表示文本行，薄荷色圆点标记起笔位置。导航、登录、标签页和 README 共用图形。
+深墨色批注气泡中的两道留白取自灵动球的双眼；下方蓝色弧面与气泡之间的纸缝，表示一条批注从原文中浮起。
 
-## 历史版本
+| 构成 | 规范 |
+| --- | --- |
+| 母版 | [透明 SVG](../../frontend/src/assets/semanote.svg)，128 × 128 画板，保留原比例与留白 |
+| 配色 | 气泡 `#171d2d`，纸页 `#4357df`；双眼镂空，不覆白色线条 |
+| 使用 | 工作区、登录、开发者中心、浏览器标签页、README 使用同一 SVG。深色界面的图标可承托于浅色底，不反白或变更双色 |
+| 兼容 | 旧路径 `semanote-mark.svg` 是母版的等值副本；`semanote-logo.png` 是母版的 512 px 透明导出 |
 
-2026-12-10 用户要求生成新 Logo，并确认使用当前内置图像生成工具。工具未提供模型选择参数，因此本项目不将它标记为指定的“gptimage2.6”输出。
-
-当时的资源为 `frontend/src/assets/semanote-logo.png`，透明背景。业务导航、开发者导航、登录页和 README 共用同一文件；原 SVG 作为既有资源保留，历史也可由 Git 恢复。
-
-生成提示词：
-
-> Create a refined product logo MARK ONLY for Semanote, a Chinese text annotation collaboration application. A compact, memorable flat geometric mark combining two editorial annotation brackets with three short text lines, subtle negative-space S or interlocking note. Exact purposeful geometry, balanced optical proportions, extremely readable at 24px. Use deep ink purple #302842 as main color and one restrained teal #117e79 accent, matching an existing quiet professional annotation dashboard. Transparent background, centered mark with generous clearspace. No text or letters, no wordmark, no gradients, no shadows, no 3D, no glow, no sparkle, no brain/robot, no mockup. Deliver one single polished logo mark, not a grid.
-
-生成方式为内置图像工具，非外部命令行 API；未上传服务器截图、凭据或真实语料作为参考。
+灵动球仍用于智能体状态；不以静态 Logo 替换动态状态，也不改动模型供应商标志。历史标识保留在 Git 历史中。

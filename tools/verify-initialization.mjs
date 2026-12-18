@@ -121,6 +121,8 @@ async function verifyGit(expectGit) {
       "assets/readme/faq.svg",
       "assets/readme/faq-compact.svg",
       "assets/readme/architecture.svg",
+      "assets/readme/online.svg",
+      "assets/readme/online-compact.svg",
       "assets/readme/server.svg",
       "assets/readme/server-compact.svg",
       "assets/readme/local.svg",

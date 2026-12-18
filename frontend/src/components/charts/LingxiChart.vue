@@ -188,7 +188,7 @@ onMounted(() => {
   });
   theme.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme", "data-motion"],
+    attributeFilter: ["data-theme", "data-motion", "data-material"],
   });
 });
 onUnmounted(() => {
