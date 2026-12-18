@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/stack-Vue_·_Spring_Boot_·_MySQL-087970?style=flat-square" alt="Vue、Spring Boot 和 MySQL">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4a586c?style=flat-square" alt="MIT 许可证"></a>
   <p>
-    <a href="https://semanote.ceeyuiooi.com">打开工作台</a>　<a href="#开始使用">开始使用</a>　<a href="#标注能力">标注能力</a>　<a href="#架构与设计">系统架构</a>　<a href="CHANGELOG.md">更新记录</a>
+    <a href="https://smark.ceeyuiooi.com">打开工作台</a>　<a href="#开始使用">开始使用</a>　<a href="#标注能力">标注能力</a>　<a href="#架构与设计">系统架构</a>　<a href="CHANGELOG.md">更新记录</a>
   </p>
 </div>
 
@@ -35,7 +35,7 @@
 
 ## 开始使用
 
-<a href="https://semanote.ceeyuiooi.com"><picture><source media="(max-width: 640px)" srcset="assets/readme/online-compact.svg"><img src="assets/readme/online.svg" width="94%" alt="在线体验：在浏览器打开 Smark 工作台"></picture></a>
+<a href="https://smark.ceeyuiooi.com"><picture><source media="(max-width: 640px)" srcset="assets/readme/online-compact.svg"><img src="assets/readme/online.svg" width="94%" alt="在线体验：在浏览器打开 Smark 工作台"></picture></a>
 
 <details>
 <summary><picture><source media="(max-width: 640px)" srcset="assets/readme/local-compact.svg"><img src="assets/readme/local.svg" width="94%" align="middle" alt="本机启动 · Windows x64 · 安装与更新"></picture></summary>
