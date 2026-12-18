@@ -6,7 +6,7 @@
 .sidebar .nav-link.active :is(svg,.nav-meta) {color:inherit}
 .sidebar-actions .nav-link:not(.active):hover {background:var(--bg-hover)}
 .sidebar .project-switcher-name {font:600 22px/1.2 "Segoe UI Variable Display","Trebuchet MS",sans-serif; letter-spacing:-.7px}
-.workspace-app .sidebar .project-switcher img {width:32px;height:32px}
+.workspace-app .sidebar .project-switcher img {width:42px;height:42px}
 .workspace-app .sidebar .icon-button,.workspace-app .sidebar-toggle,.sidebar .menu-anchor>button {box-shadow:none; border:0; background:transparent; border-radius:8px; height:32px; min-height:32px; width:32px; padding:6px}
 .workspace-app .sidebar .icon-button:hover,.workspace-app .sidebar-toggle:hover,.sidebar .menu-anchor>button:hover {background:var(--bg-hover)}
 .workspace-app .workspace-navigation {justify-content:center; gap:12px}
