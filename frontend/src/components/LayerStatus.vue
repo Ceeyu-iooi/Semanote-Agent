@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from "vue";
 import { request, stateNames, taskNames } from "../api.js";
+import { isLocalNoEvidence } from "../annotationPresentation.js";
 import HoverCard from "./HoverCard.vue";
 const props=defineProps({job:Object});
 const stages=ref([]), error=ref(false);
@@ -12,7 +13,7 @@ async function readLayers(){
   try{
     const detail=await request("/jobs/"+id);
     if(props.job.id===id) stages.value=Object.keys(taskNames).map(key=>({
-      name:taskNames[key], state:detail.response?.layers?.[key]?.status||"notRequested"
+      name:taskNames[key], noEvidence:isLocalNoEvidence(detail.response?.layers?.[key]), state:detail.response?.layers?.[key]?.status||"notRequested"
     }));
   }catch{ error.value=true; }
   finally{pending=false}
@@ -27,8 +28,8 @@ watch(()=>props.job.id,()=>stages.value=[]);
       <button v-if="error" @click="readLayers">读取失败，重试</button>
       <Skeleton v-else-if="!stages.length"/>
       <div v-for="stage in stages" :data-stage="stage.state">
-        <i>{{stage.state==='success'?'✓':stage.state==='failed'?'×':'–'}}</i>{{stage.name}}
-        <small>{{stateNames[stage.state]||'未执行'}}</small>
+        <i>{{stage.noEvidence?'–':stage.state==='success'?'✓':stage.state==='failed'?'×':'–'}}</i>{{stage.name}}
+        <small>{{stage.noEvidence ? '证据不足' : (stateNames[stage.state] || '未执行')}}</small>
       </div>
     </section>
   </HoverCard>

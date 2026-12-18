@@ -87,8 +87,6 @@ public class JobService {
         if (!tasks.isArray() || tasks.isEmpty() || tasks.size() > WorkspaceService.TASKS.size()) throw new ApiFailure(400, "invalidTasks", "请选择至少一项标注任务。");
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (JsonNode task : tasks) if (!task.isTextual() || !WorkspaceService.TASKS.contains(task.asText()) || !seen.add(task.asText())) throw new ApiFailure(400, "invalidTasks", "任务类型不正确或重复。");
-        if ("local".equals(mode) && !seen.stream().allMatch(LOCAL_TASKS::contains))
-            throw new ApiFailure(400, "localTaskUnsupported", "仅本地模式支持分词、关键词、词性、命名实体和分段。");
         if (usesRemote(mode, tasks)) requireConsent(body);
         JsonNode repairOption = body.path("autoRepair");
         if (!repairOption.isMissingNode() && !repairOption.isBoolean()) throw new ApiFailure(400, "invalidAutoRepair", "自动补跑选项必须为布尔值。");
@@ -130,7 +128,6 @@ public class JobService {
         return enqueue(retryId, previous.get("documentId").toString(), previous.get("revisionId").toString(), previous.get("provider").toString(), previous.get("request"), previousId, (JsonNode) previous.get("response"));
     }
 
-    private static final java.util.Set<String> LOCAL_TASKS = java.util.Set.of("segmentation","keywords","pos","ner","paragraphs");
 
     static String annotationMode(JsonNode body) {
         JsonNode value = body.path("mode");

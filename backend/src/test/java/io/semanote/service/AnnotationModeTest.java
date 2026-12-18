@@ -19,6 +19,10 @@ class AnnotationModeTest {
         var tasks = mapper.readTree("[\"pos\",\"paragraphs\"]");
         var retained = mapper.readTree("{\"layers\":{\"pos\":{\"status\":\"success\"},\"segmentation\":{\"status\":\"success\"}}}");
         assertFalse(JobService.usesRemote("local",tasks));
+        var six = mapper.readTree("[\"relations\",\"events\",\"sentiment\",\"intent\",\"semantic\",\"errors\"]");
+        assertFalse(JobService.usesRemote("local",six));
+        assertTrue(JobService.usesRemote("hybrid",six));
+        assertTrue(JobService.usesRemote("model",six));
         assertTrue(JobService.usesRemote("model",tasks));
         assertFalse(JobService.usesRemote("hybrid",tasks,retained));
         assertTrue(JobService.usesRemote("model",tasks,mapper.readTree("{\"layers\":{\"pos\":{\"status\":\"success\"}}}")));
