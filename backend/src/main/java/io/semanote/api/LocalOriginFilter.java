@@ -6,6 +6,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.URI;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,9 +22,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(10)
 public class LocalOriginFilter extends OncePerRequestFilter {
     private final Set<String> allowedHosts = new HashSet<>(Set.of("127.0.0.1", "localhost"));
-    @Value("${semanote.public-origin:}") private String publicOrigin = "";
+    private final Map<String, String> publicAuthorities = new HashMap<>();
 
-    public LocalOriginFilter(@Value("${semanote.lan-hosts:}") String lanHosts) {
+    public LocalOriginFilter(@Value("${semanote.lan-hosts:}") String lanHosts,
+                             @Value("${semanote.public-origin:}") String publicOrigin,
+                             @Value("${semanote.canonical-origin:}") String canonicalOrigin) {
+        addPublicOrigin(publicOrigin);
+        addPublicOrigin(canonicalOrigin);
         for (String value : lanHosts.split(",")) {
             String host = value.strip();
             if (host.isEmpty()) continue;
@@ -33,6 +41,20 @@ public class LocalOriginFilter extends OncePerRequestFilter {
             }
             allowedHosts.add(host);
         }
+    }
+
+    /** Register complete HTTPS origins, never a parent domain or wildcard. */
+    private void addPublicOrigin(String origin) {
+        if (origin.isBlank()) return;
+        URI uri = URI.create(origin);
+        if (!"https".equals(uri.getScheme()) || uri.getHost() == null ||
+            uri.getUserInfo() != null || !uri.getRawPath().isEmpty() ||
+            uri.getRawQuery() != null || uri.getRawFragment() != null ||
+            uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawAuthority().endsWith(":")) {
+            throw new IllegalArgumentException("Public origin must be an HTTPS origin");
+        }
+        String authority = uri.getRawAuthority().toLowerCase(Locale.ROOT);
+        publicAuthorities.put(authority, "https://" + authority);
     }
 
     @Override
@@ -48,13 +70,11 @@ public class LocalOriginFilter extends OncePerRequestFilter {
             allowedOrigins.add("http://" + authority);
         }
         String host = request.getHeader("Host");
-        boolean allowedAuthority = authorities.contains(host == null ? "" : host);
-        if (!publicOrigin.isBlank()) {
-            java.net.URI configured = java.net.URI.create(publicOrigin);
-            if (!"https".equals(configured.getScheme()) || configured.getHost()==null || configured.getRawPath()!=null && !configured.getRawPath().isEmpty()) throw new IllegalArgumentException("Public origin must be an HTTPS origin");
-            allowedOrigins.add(publicOrigin);
-            allowedAuthority |= configured.getRawAuthority().equalsIgnoreCase(host == null ? "" : host);
-        }
+        String authority = host == null ? "" : host.toLowerCase(Locale.ROOT);
+        String expectedOrigin = publicAuthorities.get(authority);
+        boolean allowedAuthority = expectedOrigin != null || authorities.contains(authority);
+        // A write to one public host must not inherit permission from the other (or localhost).
+        if (expectedOrigin != null) allowedOrigins = Set.of(expectedOrigin);
         if (!allowedAuthority || (writes && ((origin != null && !allowedOrigins.contains(origin)) || "cross-site".equals(request.getHeader("Sec-Fetch-Site"))))) {
             response.setStatus(403); response.setContentType("application/json;charset=UTF-8");
             response.getWriter().write("{\"error\":{\"code\":\"originRejected\",\"message\":\"请从已配置的文本工作台地址执行此操作。\"}}");

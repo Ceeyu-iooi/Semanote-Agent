@@ -177,8 +177,8 @@ onUnmounted(() => window.removeEventListener("keydown", closeDrawer));
     aria-label="工作区导航"
   >
     <header class="sidebar-header">
-      <button class="project-switcher" @click="navigate('dashboard')">
-        <img :src="logo" alt="" width="32"/><span class="project-switcher-name"><svg width="89" height="26" viewBox="0 0 108 30" role="img" aria-label="Smark"><path fill="none" stroke="currentColor" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round" d="M18 7C14 1 3 3 3 9s16 4 16 11-12 8-17 3M26 25V11m0 5a6 6 0 0 1 12 0v9-9a6 6 0 0 1 12 0v9M72 11v14m0-7a7.5 7.5 0 1 0 0 .1M79 25V11m0 6q2-7 8-6M92 4v21m12-14-12 9m5-4 8 9"/></svg></span></button
+      <button class="project-switcher" aria-label="Smark 首页" @click="navigate('dashboard')">
+        <img class="smark-symbol" :src="logo" alt="" width="32" height="32"/><span class="project-switcher-name"><svg width="89" height="26" viewBox="0 0 108 30" role="img" aria-label="Smark"><path fill="none" stroke="currentColor" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round" d="M18 7C14 1 3 3 3 9s16 4 16 11-12 8-17 3M26 25V11m0 5a6 6 0 0 1 12 0v9-9a6 6 0 0 1 12 0v9M72 11v14m0-7a7.5 7.5 0 1 0 0 .1M79 25V11m0 6q2-7 8-6M92 4v21m12-14-12 9m5-4 8 9"/></svg></span></button
       ><button
         class="icon-button collapse-control"
         :aria-label="collapsed ? '固定侧栏' : '收起侧栏'" :aria-expanded="!collapsed"

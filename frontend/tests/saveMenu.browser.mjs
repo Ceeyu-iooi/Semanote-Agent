@@ -100,6 +100,12 @@ try {
   const toast = text => page.locator(".toast-stack").getByText(text).last().waitFor();
   const save = page.locator(".save-primary"), more = page.locator(".save-more");
   const key = name => page.keyboard.press(name);
+  // The current-version action belongs to the history popover, not the toolbar.
+  async function returnToCurrent() {
+    await button("版本历史").click();
+    await button("回到当前版本").click();
+    await key("Escape");
+  }
   const formats = async () => {
     await more.click();
     await menuItem("放弃修改").waitFor();
@@ -169,13 +175,13 @@ try {
     assert.equal(await readFile(await download.path(), "utf8"), "合成导出");
     assert.equal(downloads.at(-1), "/documents/sample/exports/first?format=" + ext);
   }
-  await button("回到当前版本").click();
+  await returnToCurrent();
   await button("版本历史").click();
   await page.locator("[data-kind=revision] .revision-entry").click();
   await page.locator(".workspace-meta").getByText(/历史原文/).waitFor();
   await key("Escape");
   await noSnapshot();
-  await button("回到当前版本").click();
+  await returnToCurrent();
   await button("编辑原文").click();
   await save.click();
   assert.equal(writes.length, 1);

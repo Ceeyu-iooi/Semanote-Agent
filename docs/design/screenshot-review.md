@@ -29,3 +29,11 @@
 
 - dashboard.png 8aef5ae71295025d98dd04b376da917190a073ca0fc4a2802ae23ed751ef6de9
 - annotation-demo.png 8b2d7877253e540ed044f2374564acae33c3ddf1ce707f82f6dbe8e0bb6155da
+
+
+## 2026-12-18 · Smark 441 标志与工作台
+
+在 Chromium 中运行真实 Vue 构建，接口使用原创合成示例；未连接生产或真实数据库。两份待发布 PNG 逐一打开核对并固定摘要，仅添加透明留白、圆角和投影，不改变截图内的界面内容。
+
+- dashboard.png：`e565db8146ad7638f1265eb168b5725be8ccac1676e2e5b92420ba646ca45254`
+- annotation-demo.png：`3f977996e3d59a8833c6370b8d21acba48661af144940104578af814c2906129`

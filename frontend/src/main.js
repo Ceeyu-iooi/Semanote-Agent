@@ -42,6 +42,9 @@ import Skeleton from "./components/Skeleton.vue";
 import "./styles/insights.css";
 import "./styles/flow.css";
 import "./styles/smark.css";
+import "./styles/materials.css";
+import { initMaterial } from "./material.js";
+initMaterial();
 // Measure the selected control after layout, including font or viewport changes.
 const slide={
   mounted(el){

@@ -1,0 +1,99 @@
+/* The thumbnails are illustrative swatches; the document itself is only themed on opt-in. */
+.material-chooser { min-inline-size: 0; margin: 0; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line); }
+.material-chooser legend { float: none; width: auto; margin: 0 0 8px; padding: 0; font: 600 14px/1.4 var(--font-body); color: var(--text); }
+.material-chooser legend small { margin-inline-start: 5px; color: var(--text-2); font: 400 11px/1.4 var(--font-body); }
+.material-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.material-options .material-option { position: relative; display: grid; min-width: 0; min-height: 44px; gap: 5px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); cursor: pointer; }
+.material-option:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.material-option:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.settings-dialog .material-option input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+.material-caption { text-align: center; font-size: 12px; color: var(--text); }
+.material-swatch { height: 26px; position: relative; border-radius: 5px; background: #edf0f4; }
+.material-swatch i, .material-swatch b { display: block; position: absolute; inset: 6px 19% 6px 15%; background: white; border: 1px solid #c3cad4; border-radius: 5px; }
+.material-swatch b { inset: 11px 12% 4px 58%; border: none; background: #2c3345; }
+.material-swatch[data-swatch=neo] { background: #faf1cb; }
+.material-swatch[data-swatch=neo] :is(i,b) { border: 1px solid #292b25; border-radius: 1px; box-shadow: 2px 2px #292b25; }
+.material-swatch[data-swatch=neo] b { background: #ffe173; }
+.material-swatch[data-swatch=glass] { background: linear-gradient(125deg,#cce8fa,#b8d3ef 42%,#ccdbef 70%,#d2edee); }
+.material-swatch[data-swatch=glass] :is(i,b) { border-radius: 16px; border: 1px solid #f6fcff; background: #ffffffa8; box-shadow: 0 2px 5px #49688128; }
+.material-swatch[data-swatch=glass] b { background: #92c6e7; }
+
+/* Shared material surfaces. Neither geometry nor stacking order of the application shells is changed. */
+:root[data-material] body :is(.surface,.editor-surface,.dashboard-grid > article,.metric-card,.library-list-pane,.library-detail-pane,.member-table,.batch-catalog,.architecture-explorer,.extraction-card,.entry-card) {
+  border-radius: var(--radius-card); border-color: var(--material-edge); box-shadow: var(--shadow-card);
+}
+:root[data-material] body :is(.workspace-app,.page-content,.developer-shell) { background-color: var(--canvas); }
+:root[data-material] body :is(.entry-card,.settings-dialog,.action-menu,.model-menu,.speech,.toast-stack > div) { color: var(--text); background-color: var(--raised); }
+:root[data-material] body :is(.workspace-app,.session-page,.developer-shell) :is(a,button,input,textarea,select,[tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus) !important; outline-offset: 2px;
+}
+/* Same menu material for floating commands, including the two native export popovers. */
+:root[data-material] :is(#member-actions,#save-options,#save-formats) {
+  color: var(--text); background: var(--raised); border-color: var(--material-edge);
+  border-radius: var(--radius-card); box-shadow: var(--float);
+}
+:root[data-material] body .workspace-navigation { background-color: var(--canvas); }
+:root[data-material] body :is(.btn,.button,.entry-submit):disabled { transform: none; box-shadow: none !important; }
+/* Hard-edged printed planes and a single yellow "registration tab". Data hues remain semantic. */
+:root[data-material=neo] body :is(.session-page,.page-content,.developer-shell) { background: var(--canvas); }
+:root[data-material=neo] body :is(.dashboard-panel,.dashboard-summary,.metric-card,.surface,.editor-surface,.library-list-pane,.library-detail-pane,.member-table,.extraction-card,.entry-card) { background: var(--bg); }
+:root[data-material=neo] body :is(.sidebar,.settings-sidebar) { background: var(--sidebar); border-inline-end: 1px solid var(--material-edge); }
+:root[data-material=neo] body :is(.dashboard-heading,.page-heading,.panel-heading,.entry-card) :is(h1,h2) { font-weight: 760; letter-spacing: -.035em; }
+:root[data-material=neo] body :is(dialog[open],.action-menu,.model-menu,.speech,.toast-stack > div,.glass-tabs,.developer-topbar .developer-navigation,.developer-topbar .developer-return,.agent-picker-trigger,.theme-switch) {
+  background: var(--raised); border: 1px solid var(--material-edge); border-radius: var(--radius-card); box-shadow: var(--float);
+}
+:root[data-material=neo] body :is(.glass-tabs,.sidebar-actions,.developer-navigation,.switcher).slide-track::before,
+:root[data-material=neo] body :is(.switcher,.glass-tabs button,.developer-navigation .nav-link,.summary-block,.batch-tools,.new-text) { border-radius: 3px; }
+:root[data-material=neo] body :is(.summary-block,.dashboard-balance .balance-top) { background: var(--material-sticker); color: var(--material-sticker-ink); border-radius: 3px; }
+:root[data-material=neo] body .dashboard-summary .summary-block + .summary-block { background: var(--bg-muted); color: var(--text); }
+:root[data-material=neo] body .dashboard-summary .summary-block:first-child :is(span,small),
+:root[data-material=neo] body .dashboard-balance .balance-top :is(span,strong) { color: var(--material-sticker-ink); }
+:root[data-material=neo] body .dashboard-balance { background: var(--ink-action); color: var(--on-ink); }
+:root[data-material=neo] body .dashboard-balance .balance-details { background: var(--ink-action); }
+:root[data-material=neo] body .dashboard-balance :is(.balance-details span,.balance-foot) { color: var(--on-ink); }
+:root[data-material=neo] body :is(.btn,.button,.entry-submit,.dashboard-actions button,.sidebar-actions .nav-link,.new-text,.form-control,.form-select) {
+  border-color: var(--material-edge); border-radius: var(--radius-input);
+}
+:root[data-material=neo] body :is(.entry-submit,.dashboard-actions .dashboard-accent) { background: var(--ink-action); color: var(--on-ink); }
+:root[data-material=neo] body :is(.btn,.button,.entry-submit):not(:disabled) { box-shadow: var(--shadow-xs) !important; }
+:root[data-material=neo] body :is(.btn,.button,.entry-submit):active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--material-edge) !important; transform: translateY(1px); }
+:root[data-material=neo] body .entry-card aside { background: var(--material-sticker); }
+:root[data-material=neo] body .entry-card aside::before { display: none; }
+
+/* Blur is deliberately restricted to small floating chrome, not scrolling text, charts or giant filters. */
+:root[data-material=glass] body :is(.session-page,.page-content,.developer-shell) {
+  background: radial-gradient(ellipse at 96% 0%,var(--material-aura),transparent 48%),var(--canvas);
+}
+:root[data-material=glass] body :is(.dashboard-grid > article:not(.dashboard-balance),.chart-panel,.metric-card,.editor-surface,.surface,.library-list-pane,.library-detail-pane,.member-table,.extraction-card,.entry-card) {
+  background-color: var(--bg); box-shadow: var(--shadow-card);
+}
+:root[data-material=glass] body :is(.sidebar,.settings-sidebar) { background: var(--sidebar); border-inline-end-color: var(--line); }
+:root[data-material=glass] body :is(dialog[open],.action-menu,.model-menu,.speech,.toast-stack > div,.glass-tabs,.agent-picker-trigger,.developer-topbar .developer-navigation,.developer-topbar .developer-return,.theme-switch) {
+  background: var(--raised); border: 1px solid var(--material-edge); box-shadow: var(--float);
+}
+:root[data-material=glass] body :is(.btn:not(.btn-danger),.button,.entry-submit) { box-shadow: var(--shadow-xs) !important; }
+:root[data-material=glass] body .entry-card aside { background: radial-gradient(ellipse at 38% 40%,var(--bg),transparent 67%),var(--material-aura); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media not (prefers-reduced-transparency: reduce) {
+    :root[data-material=glass] body :is(.glass-tabs,.agent-picker-trigger,.developer-topbar .developer-navigation,.developer-topbar .developer-return,.theme-switch,.model-menu,.action-menu) {
+      background: var(--material-tint); -webkit-backdrop-filter: blur(14px) saturate(132%); backdrop-filter: blur(14px) saturate(132%);
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-material] body :is(.glass-tabs,.sidebar,.developer-navigation,.developer-return,.agent-picker-trigger,.theme-switch,.model-menu,.action-menu,.speech,dialog[open],.toast-stack > div) {
+    background: var(--raised) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; border-color: var(--line-strong);
+  }
+  :root[data-material] dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (forced-colors: active) {
+  .material-option:has(input:checked) { outline: 2px solid Highlight; }
+  .material-option:has(input:checked) .material-caption { text-decoration: underline; }
+  :root[data-material] body :is(.glass-tabs,.developer-navigation,.theme-switch,.action-menu,.model-menu,.toast-stack > div,dialog[open],.surface,.metric-card,.entry-card) {
+    border: 1px solid CanvasText; background: Canvas !important; color: CanvasText; box-shadow: none; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-material] body :is(.btn,.button,.entry-submit):active { transform: none; }
+}
+:root[data-material][data-motion=reduced] body :is(.btn,.button,.entry-submit):active { transform: none; }

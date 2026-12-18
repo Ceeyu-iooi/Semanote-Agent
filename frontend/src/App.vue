@@ -20,6 +20,7 @@ import ModelLogs from "./components/ModelLogs.vue";
 import ModelProviders from "./components/ModelProviders.vue";
 import ExtraLayerEditor from "./components/ExtraLayerEditor.vue";
 import TextLibrary from "./components/TextLibrary.vue";
+import MaterialChooser from "./components/MaterialChooser.vue";
 import ThemeToggle from "./components/ThemeToggle.vue";
 import HoverCard from "./components/HoverCard.vue";
 import AvatarPicker from "./components/AvatarPicker.vue";
@@ -96,7 +97,7 @@ const accountBusy = ref(false);
 const settingsSearch = ref("");
 const settingEntries = computed(() => [
   ["general", "通用", "模型 默认 开发者 退出 账户"],
-  ["appearance", "外观", "深色 浅色 主题 纸张 字体 字号 紧凑 动效"],
+  ["appearance", "外观", "深色 浅色 主题 界面风格 经典 新粗野主义 液态玻璃 纸张 字体 字号 紧凑 动效"],
   ["notifications", "通知", "任务 完成 提醒"],
   ["shortcuts", "快捷键", "键盘 撤销 实体 选区"],
   ["model", "模型 API", "供应商 密钥 key deepseek 阿里云 超时 token"],
@@ -2789,6 +2790,7 @@ function discardChanges() {
               class="settings-fields"
             >
               <div class="settings-row"><span>模式</span><ThemeToggle previews /></div>
+              <MaterialChooser />
               <label
                 >文字大小
                 <select

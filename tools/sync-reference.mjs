@@ -95,6 +95,8 @@ export async function syncReference() {
     "faq.svg",
     "faq-compact.svg",
     "architecture.svg",
+    "online.svg",
+    "online-compact.svg",
     "server.svg",
     "server-compact.svg",
     "local.svg",

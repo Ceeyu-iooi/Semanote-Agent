@@ -18,6 +18,7 @@ const filters = reactive({
   page: 1,
   size: 20,
 });
+const hasFilters = computed(() => [filters.provider, filters.dataset, filters.from, filters.until, filters.model, filters.state, filters.cache, filters.query].some(Boolean));
 let sequence = 0,
   timer,
   resettingPage = false;
@@ -197,19 +198,20 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
       <p v-if="busy" class="caption log-refresh" role="status">
         正在更新筛选结果…
       </p>
-      <div class="log-table-wrap" :aria-busy="busy">
+      <div class="log-table-wrap" :aria-busy="busy" tabindex="0" role="region" aria-label="模型调用记录">
         <table class="log-table">
+          <caption class="visually-hidden">模型调用记录，选择列标题可更改排序。</caption>
           <thead>
             <tr>
-              <th v-for="(label,key) in {time:'时间 / 供应商',model:'模型 / 任务',state:'状态',duration:'耗时',input:'输入 / 输出',cache:'缓存'}" :key="key">
-                <button @click="order(key)">{{label}} {{filters.sort===key?'↓':filters.sort==='-'+key?'↑':'↕'}}</button>
+              <th v-for="(label,key) in {time:'时间 / 供应商',model:'模型 / 任务',state:'状态',duration:'耗时',input:'输入 / 输出',cache:'缓存'}" :key="key" scope="col" :aria-sort="filters.sort===key ? 'descending' : filters.sort==='-'+key ? 'ascending' : undefined">
+                <button class="log-sort" @click="order(key)">{{label}} <span aria-hidden="true">{{filters.sort===key?'↓':filters.sort==='-'+key?'↑':'↕'}}</span></button>
               </th>
-              <th>详情</th>
+              <th scope="col">详情</th>
             </tr>
           </thead>
           <tbody>
             <template v-for="row in data?.rows" :key="row.id"
-              ><tr>
+              ><tr class="log-record" :class="{ inspecting: expanded === row.id }">
                 <td>
                   {{ displayTime(row.startedAt)
                   }}<small>{{ row.provider }}</small>
@@ -251,7 +253,9 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
                 </td>
                 <td>
                   <button
-                    class="text-action"
+                    class="text-action log-inspect"
+                    :aria-controls="expanded === row.id ? 'log-detail-'+row.id : undefined"
+                    :aria-label="(expanded === row.id ? '收起' : '展开')+row.model+'调用详情'"
                     :aria-expanded="expanded === row.id"
                     @click="expanded = expanded === row.id ? null : row.id"
                   >
@@ -261,7 +265,7 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
               </tr>
               <tr v-if="expanded === row.id">
                 <td colspan="7">
-                  <dl class="log-detail">
+                  <dl class="log-detail" :id="'log-detail-'+row.id">
                     <div>
                       <dt>调用 ID</dt>
                       <dd>{{ row.id }}</dd>
@@ -290,9 +294,7 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
         </table>
         <div v-if="data && !data.total" class="empty-state">
           {{
-            Object.values(filters).some(
-              (v) => typeof v === "string" && v && v !== "time",
-            )
+            hasFilters
               ? "没有匹配的调用记录。"
               : "尚无模型调用。"
           }}
@@ -322,3 +324,16 @@ function order(key) { filters.sort = filters.sort===key ? "-"+key : key; }
     </template>
   </section>
 </template>
+
+<style scoped>
+.log-table-wrap:focus-visible, .log-table :is(.log-sort,.log-inspect):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.model-logs .log-table .log-sort { display:inline-flex; align-items:center; gap:6px; color:inherit; }
+.log-sort span { color:var(--text-2); font-variant-numeric:tabular-nums; }
+th[aria-sort] .log-sort span { color:var(--accent); }
+.log-record { font-variant-numeric:tabular-nums; }
+.log-record:is(:hover,:focus-within) { background:var(--bg-subtle); }
+.log-record.inspecting { background:var(--accent-soft); }
+.log-inspect { white-space:nowrap; }
+.log-detail { margin:0; border-inline-start:2px solid var(--accent); padding-inline-start:12px; }
+.log-detail dd { overflow-wrap:anywhere; }
+</style>

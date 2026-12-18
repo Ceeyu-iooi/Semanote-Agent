@@ -1,10 +1,12 @@
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from "vue";
+import { computed, ref, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import GitTimeline from "./GitTimeline.vue";
 import ModelLogs from "./ModelLogs.vue";
 import ArchitectureExplorer from "./ArchitectureExplorer.vue";
+import { applyMaterial } from "../material.js";
 import ThemeToggle from "./ThemeToggle.vue";
 import logo from "../assets/semanote.svg";
+const DesignStudio = defineAsyncComponent(() => import("./DesignStudio.vue"));
 const selected = ref(
   new URLSearchParams(location.search).get("view") || "design",
 );
@@ -13,15 +15,17 @@ function syncFrameMotion() {
   const root = designFrame.value?.contentDocument?.documentElement;
   if (root)
     root.dataset.motion = document.documentElement.dataset.motion || "full";
-  if (root)
+  if (root) {
     root.dataset.theme = document.documentElement.dataset.theme || "light";
+    applyMaterial(root, document.documentElement.dataset.material);
+  }
 }
 let motionObserver;
 onMounted(() => {
   motionObserver = new MutationObserver(syncFrameMotion);
   motionObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-motion", "data-theme"],
+    attributeFilter: ["data-motion", "data-theme", "data-material"],
   });
 });
 onUnmounted(() => motionObserver?.disconnect());
@@ -93,7 +97,7 @@ function choose(id) {
   <div class="developer-shell">
     <header class="product-navigation developer-topbar">
       <a href="/" class="product-brand"
-        ><img class="product-monogram" :src="logo" alt=""
+        ><img class="product-monogram smark-symbol" width="32" height="32" :src="logo" alt=""
         ><span>Smark<small>DEVELOPER STUDIO</small></span></a
       >
 
@@ -113,7 +117,8 @@ function choose(id) {
     </header>
     <Transition name="page" mode="out-in" appear
       ><main :key="current.id" class="developer-main">
-        <GitTimeline v-if="current.id === 'git'" /><ModelLogs
+        <DesignStudio v-if="current.id === 'design'" />
+        <GitTimeline v-else-if="current.id === 'git'" /><ModelLogs
           v-else-if="current.id === 'logs'"
         /><ArchitectureExplorer
           v-else-if="

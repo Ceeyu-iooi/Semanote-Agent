@@ -43,18 +43,80 @@ function download(){
       <div v-slide class="segments"><button v-for="key in types" :key="key" :aria-pressed="task===key" @click="task=key">{{taskNames[key]}}</button></div>
       <FrequencyDetails :key="task" :task="task" :rows="details" :tokens="snapshot?.layers?.segmentation?.result?.items" :focused-ids="[]" @focus="$emit('locate',{task,itemId:$event.itemId,focusStart:$event.focusStart})"/>
     </section>
-    <section class="surface">
-      <header class="person-row"><h2>结构化结果 · {{visible.length}}</h2>
-        <details class="export-choices"><summary class="btn btn-primary">导出 ⌄</summary><div><button class="btn btn-primary" :disabled="!visible.length" @click="download">导出筛选结果 CSV</button><a :href="'/api/v1/documents/'+doc.id+'/exports/'+doc.currentSnapshotId+'?format=json'">完整 JSON ↗</a></div></details>
+    <section class="surface results-panel">
+      <header class="results-heading">
+        <h2>结构化结果 <span class="result-total">{{ visible.length.toLocaleString() }}</span></h2>
+        <details class="export-choices">
+          <summary class="btn btn-primary">导出 ⌄</summary>
+          <div>
+            <button class="btn btn-primary" :disabled="!visible.length" @click="download">导出筛选结果 CSV</button>
+            <a :href="'/api/v1/documents/'+doc.id+'/exports/'+doc.currentSnapshotId+'?format=json'">完整 JSON ↗</a>
+          </div>
+        </details>
       </header>
-      <div class="table-responsive"><table class="table"><thead><tr><th><select aria-label="筛选图层" v-model="filter"><option value="">全部图层</option><option v-for="[key] in layers" :key="key" :value="key">{{taskNames[key]}}</option></select></th><th><select v-model="category" aria-label="筛选类别"><option value="">全部类别</option><option v-for="name in categories" :value="name">{{name}}</option></select></th><th>内容</th><th>码点区间</th><th>结构</th></tr></thead>
-        <tbody><tr v-for="r in visible.slice((page-1)*40,page*40)" :key="r.key+r.item.itemId">
-          <td>{{taskNames[r.key]}}</td><td><span class="result-label" :style="{'--hue':(r.label.charCodeAt(0)*71+r.label.length*37)%360}">{{r.label}}</span></td>
-          <td>{{r.text}}</td><td>{{r.range||'—'}}</td><td><details><summary>JSON</summary><pre>{{JSON.stringify(r.item,null,2)}}</pre></details></td>
-        </tr></tbody>
-      </table></div>
-      <div class="person-row"><button class="text-action" :disabled="page===1" @click="page--">上一页</button>{{page}} / {{Math.max(1,Math.ceil(visible.length/40))}}<button class="text-action" :disabled="page*40>=visible.length" @click="page++">下一页</button></div>
+      <div class="result-filters">
+        <label>图层<select aria-label="筛选图层" v-model="filter"><option value="">全部图层</option><option v-for="[key] in layers" :key="key" :value="key">{{ taskNames[key] }}</option></select></label>
+        <label>类别<select aria-label="筛选类别" v-model="category"><option value="">全部类别</option><option v-for="name in categories" :key="name" :value="name">{{ name }}</option></select></label>
+      </div>
+      <div class="table-responsive">
+        <table class="table results-table" role="table">
+          <caption class="visually-hidden">当前筛选的结构化标注，区间使用从零开始、左闭右开的 Unicode 码点</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col">图层</th><th scope="col">类别</th><th scope="col">内容</th><th scope="col">码点区间</th><th scope="col">结构</th></tr></thead>
+          <tbody role="rowgroup"><tr role="row" v-for="r in visible.slice((page-1)*40,page*40)" :key="r.key+r.item.itemId">
+            <td role="cell" class="result-layer">{{ taskNames[r.key] }}</td>
+            <td role="cell" class="result-category"><span class="result-label" :style="{'--hue':(r.label.charCodeAt(0)*71+r.label.length*37)%360}">{{ r.label }}</span></td>
+            <td role="cell" class="result-body">{{ r.text }}</td><td role="cell" class="result-range"><span aria-hidden="true" class="mobile-range-label">码点 </span>{{ r.range || '—' }}</td>
+            <td role="cell" class="result-json"><details class="result-structure"><summary>JSON</summary><pre>{{ JSON.stringify(r.item,null,2) }}</pre></details></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-if="!visible.length" class="muted result-empty" role="status">没有符合条件的标注条目。</p>
+      <div class="result-pagination" aria-label="结果分页">
+        <button class="text-action" :disabled="page===1" @click="page--">上一页</button>
+        <span aria-live="polite">{{page}} / {{Math.max(1,Math.ceil(visible.length/40))}}</span>
+        <button class="text-action" :disabled="page*40>=visible.length" @click="page++">下一页</button>
+      </div>
     </section>
   </template>
 </section>
 </template>
+<style scoped>
+.results-heading, .results-heading h2, .result-filters, .result-pagination { display:flex; align-items:center; }
+.results-heading { justify-content:space-between; gap:12px; }
+.results-heading h2 { gap:8px; margin:0; }
+.result-total { font:500 .75rem/1.5 system-ui; font-variant-numeric:tabular-nums; background:var(--bg-muted); color:var(--text-2); border-radius:var(--r); padding:2px 7px; }
+.result-filters { flex-wrap:wrap; gap:8px 18px; padding-block:16px; }
+.result-filters label { min-width:0; display:inline-flex; align-items:center; gap:6px; font-size:.8rem; color:var(--text-2); }
+.result-filters select { min-width:0; max-width:15rem; }
+.results-panel .results-table { width:100%; margin:0; font-variant-numeric:tabular-nums; }
+.results-table th { color:var(--text-2); font-size:.8rem; font-weight:500; }
+.results-table tbody tr:focus-within, .results-table tbody tr:hover { background:var(--bg-subtle); }
+.results-table td { vertical-align:top; }
+.results-table .result-label { display:inline-block; max-width:100%; }
+.results-table .result-body { min-width:9rem; }
+.results-table .result-range { color:var(--text-2); font: .8rem/1.65 ui-monospace,monospace; }
+.result-structure summary { cursor:pointer; color:var(--accent); font:600 .75rem/1.7 ui-monospace,monospace; width:fit-content; }
+.result-structure[open] pre { margin:8px 0 0; padding:10px; max-height:15rem; overflow:auto; min-width:0; background:var(--bg-muted); border-radius:var(--r); color:var(--text); }
+.mobile-range-label { display:none; }
+.result-empty { text-align:center; margin:1.5rem 0; }
+.result-pagination { justify-content:flex-end; gap:14px; margin-top:12px; font-size:.8rem; font-variant-numeric:tabular-nums; }
+.results-panel :is(select,summary,button,a):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media(max-width:640px) {
+  .results-panel .results-table, .results-table tbody { display:block; width:100%; min-width:0; position:relative; }
+  .results-table thead { position:absolute; width:1px; height:1px; margin:-1px; clip-path:inset(50%); overflow:hidden; }
+  .results-table tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:6px 10px; padding:12px 0; border-top:1px solid var(--line); }
+  .results-panel .results-table td { min-width:0; max-width:none; border:0; padding:0; background:none; }
+  .result-layer { color:var(--text-2); font-size:.8rem; align-self:center; }
+  .result-category { text-align:end; }
+  .result-body { grid-column:1/-1; font-weight:500; }
+  .result-range { grid-column:1; }
+  .mobile-range-label { display:inline; font-family:system-ui,sans-serif; }
+  .result-json { grid-column:1/-1; }
+  .result-structure:not([open]){ display:inline-block; }
+  .results-table .result-structure[open] pre { max-width:100%; }
+  .result-filters { align-items:stretch; gap:8px; }
+  .result-filters label { flex:1; display:grid; }
+  .result-filters select { max-width:100%; width:100%; }
+  .result-pagination { justify-content:space-between; }
+}
+</style>

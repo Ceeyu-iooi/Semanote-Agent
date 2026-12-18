@@ -42,7 +42,7 @@ onMounted(check);
   <main v-else class="session-page aurora">
     <section v-if="ready" class="entry-card">
       <form novalidate @submit.prevent="login">
-        <header><img :src="logo" width="34" alt=""/> Smark</header>
+        <header><img class="smark-symbol" :src="logo" width="34" height="34" alt=""/> Smark</header>
         <h1>欢迎回来</h1>
         <label>用户名<input class="form-control" id="login-username" v-model="username" autocomplete="username" maxlength="64" :aria-invalid="!!issues.username" @input="delete issues.username"/>
           <small role="alert">{{issues.username}}</small></label>
