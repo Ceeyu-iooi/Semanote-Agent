@@ -34,6 +34,7 @@ import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanti
 
 import { judgmentReconciler } from "./judgmentEvidence.js";
 import { localItems, localTasks } from "./localAnnotation.js";
+import { hasLocalSixLayer, localSixItems } from "./localSixLayers.js";
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
 import { lockCache } from './cacheLock.js';
 
@@ -1218,6 +1219,8 @@ export async function annotate(
             ),
             request.text,
           );
+        else if (mode === "local" && hasLocalSixLayer(task))
+          items = localSixItems(task, request.text, localNlp);
         else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
         else items = mergeItems(task, parts[task], request.text);
         if (mode === "hybrid" && task === "keywords" && !items.length &&
@@ -1281,8 +1284,9 @@ export async function annotate(
           code: error.code || "invalidAnnotation",
           ...(task === "ner" && rejectedEntities ? { issues: entityIssues } : {}),
           ...(Object.keys(assertionIssues[task]??{}).length ? {issues:assertionIssues[task]} : {}),
-          message: "该层未通过原文或模型校验，请检查后显式重试。",
-          retryable: true,
+          message: error.code === "localNoEvidence" ? "本地没有足够证据生成该层建议，可人工标注。" :
+            "该层未通过原文或模型校验，请检查后显式重试。",
+          retryable: error.code !== "localNoEvidence",
         };
       }
     }
@@ -1290,7 +1294,7 @@ export async function annotate(
     layers[task].attempts.push({
       attemptId: randomUUID(),
       provider: fromLocal ? "local" : config?.id || "local",
-      model: fromLocal ? localNlp?.engine || "localNlp" : config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
+      model: mode === "local" && hasLocalSixLayer(task) ? "localRules" : fromLocal ? localNlp?.engine || "localNlp" : config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
       resolvedModel: !fromLocal && resolvedModels.size === 1 ? [...resolvedModels][0] : null,
       adapterVersion,
       promptVersion,

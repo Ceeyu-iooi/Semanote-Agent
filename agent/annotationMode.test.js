@@ -29,7 +29,7 @@ test("local missing layers fail non-silently and do not call provider",async()=>
   const request=req(["semantic","ner","paragraphs"],"local");
   const v=await annotate(request,null,{mode:"local",providerCall:()=>assert.fail("remote forbidden")});
   validateResponse(request,v);
-  assert.equal(v.layers.semantic.error.code,"localTaskUnsupported");
+  assert.equal(v.layers.semantic.error.code,"localNoEvidence");
   assert.equal(v.layers.ner.error.code,"localNlpUnavailable");
   assert.equal(v.layers.paragraphs.status,"success");
 });

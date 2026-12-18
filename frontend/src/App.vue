@@ -50,6 +50,10 @@ import {
 import { createRequestId, createAnnotationSubmitter } from "./requestIdentity.js";
 import {
   annotationRetryPlan,
+  isExperimentalLocalLayer,
+  isLocalNoEvidence,
+  localNoEvidenceMessage,
+  selectableAnnotationLayers,
   effectiveAnnotationTasks,
   sameHistoryView,
   resolveDisplayLayers,
@@ -206,8 +210,7 @@ const modelTargets = ref([]),
   retryTarget = ref(null);
 const automaticLayers = Object.fromEntries(Object.entries(taskNames).filter(([id])=>id!=="segmentation"));
 const selectedTasks = ref(Object.keys(automaticLayers));
-const localLayerKeys = new Set(["segmentation","keywords","pos","ner","paragraphs"]);
-const enabledLayerKeys = computed(()=>Object.keys(automaticLayers).filter(key=>annotationMode.value!=="local"||localLayerKeys.has(key)));
+const enabledLayerKeys = computed(() => selectableAnnotationLayers(Object.keys(automaticLayers), annotationMode.value));
 const localOnly=computed(()=>retryTarget.value
   ? retryPlan.value?.localOnly
   : annotationMode.value === "local" || (selectedTasks.value.length===1 && selectedTasks.value[0]==="paragraphs"));
@@ -216,7 +219,7 @@ function changeAnnotationMode(mode) {
   remoteConsent.value = false;
   autoRepair.value = false;
   modelError.value = "";
-  if (mode==="local") selectedTasks.value = selectedTasks.value.filter(task=>localLayerKeys.has(task));
+  if (mode === "local") selectedTasks.value = selectableAnnotationLayers(selectedTasks.value, mode);
 }
 const annotationModeLabels={local:"仅本地 NLP",hybrid:"本地 NLP + 第三方大模型",model:"仅第三方大模型"};
 const submission=ref(null), recentImports=ref([]);
@@ -1467,6 +1470,7 @@ const failureHints = {
 const failedLayers = computed(() => Object.entries(candidate.value?.response?.layers || {})
   .filter(([, layer]) => layer.status === "failed")
   .map(([task, layer]) => {
+    if (isLocalNoEvidence(layer)) return { task, reason: localNoEvidenceMessage };
     const counts = Object.entries(layer.error?.issues || {}).map(([code, count]) =>
       (failureHints[code] || "未通过校验") + " " + count + " 条");
     return { task, reason: counts.join("，") || failureHints[layer.error?.code] || layer.error?.message || "校验失败" };
@@ -1933,7 +1937,7 @@ function discardChanges() {
                   class="button-row"
                 >
                   <details v-if="failedLayers.length" class="layer-failures">
-                    <summary>{{ failedLayers.map(({ task }) => taskNames[task]).join('、') }}未通过 · 查看原因</summary>
+                    <summary>{{ failedLayers.map(({ task }) => taskNames[task]).join('、') }}{{ candidate.request?.mode === 'local' ? '待处理' : '未通过' }} · 查看原因</summary>
                     <div v-for="{ task, reason } in failedLayers" :key="task">
                       <span>{{ taskNames[task] }} · {{ reason }}</span>
                       <button v-if="canAnnotate && !isHistorical && !current.archived" class="text-action"
@@ -2628,9 +2632,10 @@ function discardChanges() {
                   class="form-check-input"
                   :value="task"
                   :disabled="!enabledLayerKeys.includes(task)"
-                /><AppIcon :name="task" />{{ name }}</label
+                /><AppIcon :name="task" /><span>{{ name }}<small v-if="annotationMode === 'local' && isExperimentalLocalLayer(task)"> · 试用</small></span></label
               >
             </div>
+            <p v-if="annotationMode === 'local'" class="caption">词性会同时返回分词。「试用」图层只提供待核对的候选；没有候选不代表原文没有对应内容。</p>
           </fieldset>
           <fieldset v-if="!retryTarget && !localOnly" :disabled="modelBusy" class="annotation-dialog-field">
             <legend>模型供应商</legend>

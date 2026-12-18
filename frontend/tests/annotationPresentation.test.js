@@ -3,6 +3,8 @@ import test from "node:test";
 import { frequencyGroups } from "../src/annotationPresentation.js";
 import {
   extractionLayerState,
+  selectableAnnotationLayers,
+  isExperimentalLocalLayer,
   resolveDisplayLayers,
   buildSegments,
   sourcePositions,
@@ -186,4 +188,22 @@ test("索引卡片区分等待、未通过校验和成功但零条的结果", ()
   assert.match(failed.description, /未通过校验/);
   assert.deepEqual(extractionLayerState({ status: "success", result: { items: [] } }, true, "partialFailure"),
     { status: "success", description: "0 项" });
+});
+
+
+test("the six experimental layers are selectable locally without changing other modes", () => {
+  const stable = ["segmentation", "pos", "ner", "keywords", "paragraphs"];
+  const trial = ["events", "relations", "semantic", "sentiment", "intent", "errors"];
+  const tasks = [...stable, ...trial, "future"];
+  assert.deepEqual(selectableAnnotationLayers(tasks, "local"), [...stable, ...trial]);
+  assert.deepEqual(tasks.filter(isExperimentalLocalLayer), trial);
+  for (const mode of ["model", "hybrid"]) assert.deepEqual(selectableAnnotationLayers(tasks, mode), tasks);
+});
+
+test("an explicit local abstention is not shown as a validated zero or a provider failure", () => {
+  const result = extractionLayerState({ status: "failed", error: { code: "localNoEvidence" } }, true, "partialFailure");
+  assert.equal(result.status, "noEvidence");
+  assert.match(result.description, /证据/);
+  assert.equal(extractionLayerState({ status: "failed", error: { code: "invalidLabel" } }, true, "failed").status, "failed");
+  assert.equal(extractionLayerState({ status: "success", result: { items: [] } }, true, "success").status, "success");
 });

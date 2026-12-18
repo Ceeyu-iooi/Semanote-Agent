@@ -1,5 +1,16 @@
 import { stateNames, taskNames } from "./api.js";
 
+// These local layers return review candidates, not exhaustive analyses.
+const experimentalLocalLayers = new Set(["relations", "events", "sentiment", "intent", "semantic", "errors"]);
+const stableLocalLayers = new Set(["segmentation", "keywords", "pos", "ner", "paragraphs"]);
+
+export const isExperimentalLocalLayer = task => experimentalLocalLayers.has(task);
+export function selectableAnnotationLayers(tasks, mode) {
+  return tasks.filter(task => mode !== "local" || stableLocalLayers.has(task) || isExperimentalLocalLayer(task));
+}
+export const localNoEvidenceMessage = "本地规则未找到足够证据，未生成候选；可人工补标。";
+export const isLocalNoEvidence = layer => layer?.status === "failed" && layer.error?.code === "localNoEvidence";
+
 /** Local reuse counts chunk/layer pairs. Provider caching counts only input tokens. */
 export function executionSummary(run) {
   if (!run) return "";
@@ -100,6 +111,8 @@ export function documentStatus(doc, jobs) {
 export function extractionLayerState(layer, requested, jobState) {
   if (layer?.status === "success")
     return { status: "success", description: `${layer.result?.items?.length ?? 0} 项` };
+  if (isLocalNoEvidence(layer))
+    return { status: "noEvidence", description: localNoEvidenceMessage };
   if (layer?.status === "failed")
     return { status: "failed", description: "该层未通过校验，可查看详情后重试。" };
   if (!requested || !jobState)
