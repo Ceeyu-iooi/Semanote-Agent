@@ -78,7 +78,7 @@ for (const fixture of cases) test("司法离线回放：" + fixture.name, async 
     assert.ok(events.some(item => item.label === label && item.itemText.includes(cue)), label);
 });
 
-test("本地档走 Java 使用的 Node 桥：只增补实体，不启用关系、事件或外发", () => {
+test("本地档走 Java 使用的 Node 桥：保留实体，司法关系和事件缺证据时弃权且不外发", () => {
   const request = requestFor(civil.text, "local");
   const proc = spawnSync(process.execPath, [fileURLToPath(new URL("../../agent/bridge.mjs", import.meta.url))], {
     input: JSON.stringify({ action: "annotate", request, localNlp, remoteConsent: false }),
@@ -89,8 +89,11 @@ test("本地档走 Java 使用的 Node 桥：只增补实体，不启用关系�
   validateResponse(request, response);
   assert.equal(response.execution.networkCalls, 0);
   checkNames(response.layers.ner.result.items, expectedParties(civil));
-  for (const task of ["relations", "events"])
-    assert.equal(response.layers[task].error.code, "localTaskUnsupported");
+  for (const task of ["relations", "events"]) {
+    assert.equal(response.layers[task].status, "failed");
+    assert.equal(response.layers[task].result, null);
+    assert.equal(response.layers[task].error.code, "localNoEvidence");
+  }
 });
 
 test("纯模型档不把本地补漏当成模型输出", async () => {
