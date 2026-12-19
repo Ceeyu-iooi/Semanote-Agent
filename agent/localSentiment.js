@@ -1,4 +1,5 @@
-import { isCaseRecord, recordAct } from "./localRecord.js";
+import { speechEvidence } from "./speechEvidence.js";
+import { documentarySentences, isCaseRecord, recordAct } from "./localRecord.js";
 import { convertItems, requireValue, validateCoverage } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -111,6 +112,11 @@ export function sentenceLabel(sentence) {
   if (/[?？]/u.test(sentence) && original.split(/[,，;；]/u).some(statedMetric)) return null;
   const value = original.split(/([,，;；])/u).map(piece=>statedMetric(piece) ? "已经登记" : piece).join("");
   if (ambiguous.some(re => re.test(value)) || attributionLead.test(value) || externallyAttributed(value)) return null;
+  const speech = speechEvidence(sentence);
+  if (speech && !positive.some(re => re.test(value)) && !negative.some(re => re.test(value)) &&
+      !praise.test(value) && !complaint.test(value)) return speech.sentiment;
+  if (/^(?:你们?|所有人|各位|员工|工作人员)?(?:务必|必须|严禁|禁止|不得|不许)(?:立即|马上|擅自)?(?:停止操作|拍照|进入|离开|携带物品|提前离场|转发|提交材料|登记|签字)$/u.test(value))
+    return "NEUTRAL";
   const clauses = value.split(/[,，;；]/u).map(s => s.trim()).filter(s => s && !anchor.test(s));
   const votes = new Set(clauses.map(clauseLabel));
   if (!votes.size || votes.has(null)) return null;
@@ -126,9 +132,12 @@ export function sentenceLabel(sentence) {
 
 export function localSentimentItems(text) {
   const record = isCaseRecord(text);
-  const raw = sourceSentences(text).map(({ itemText, occurrence }) => {
+  const sentences = sourceSentences(text);
+  const documents = documentarySentences(text, sentences);
+  const raw = sentences.map(sentence => {
+    const { itemText, occurrence } = sentence;
     let label = sentenceLabel(itemText);
-    if (!label && record && recordAct(itemText) && !evaluative.test(itemText) &&
+    if (!label && record && (documents.has(sentence) || recordAct(itemText)) && !evaluative.test(itemText) &&
         !positive.some(re => re.test(itemText)) && !negative.some(re => re.test(itemText)) &&
         !/讽刺|反话|可真|难以接受|非常好|非常差|不公|荒唐|无耻|不合理|令人|太.{1,6}了|可恶|可惜|好评|差评|不满|万分|愤慨|痛恨|赞成|支持率/u.test(itemText))
       label = "NEUTRAL";

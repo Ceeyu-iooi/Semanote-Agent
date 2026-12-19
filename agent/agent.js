@@ -32,6 +32,8 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles, scopedEventRoles } from "./grounding.js";
 
+import { reportedCondition } from "./localRecord.js";
+import { speechEvidence } from "./speechEvidence.js";
 import { judgmentReconciler, transactionActors } from "./judgmentEvidence.js";
 import { localItems, localTasks } from "./localAnnotation.js";
 import { hasLocalSixLayer, localSixItems } from "./localSixLayers.js";
@@ -46,7 +48,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.11.0";
+export const adapterVersion = "2.12.1";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -1008,6 +1010,14 @@ export async function annotate(
               if (task === "keywords") raw = groundKeywords(raw, chunk.text, matchCanonical);
               if (["sentiment", "intent", "semantic"].includes(task))
                 raw = groundOrdered(raw, chunk.text);
+              if (mode === "hybrid" && judgment && assertionTasks.has(task)) {
+                // A hypothetical can repeat both actors and otherwise veto
+                // a different factual sentence before role resolution.
+                const startCount = raw.length;
+                raw = raw.filter(item => item.sentenceIndex === undefined || !reportedCondition(item.itemText));
+                counters.discardedConditionalAssertions += startCount - raw.length;
+                requireValue(!startCount || raw.length, "reportedConditionOnly");
+              }
               if (assertionTasks.has(task))
                 raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical, mode === "hybrid" && judgment));
               let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
@@ -1251,6 +1261,28 @@ export async function annotate(
           const evidence = task === "keywords" ? await keywordEvidence() : localNlp;
           const alternative = localResult(task, layers.segmentation.result?.items, evidence);
           if (alternative) { items = alternative; fromLocal = true; recoveryReason = "emptyLayer"; }
+        }
+        // Post-validation decisions must be identical on cached responses.
+        if (mode === "hybrid" && !fromLocal && (task === "intent" || task === "sentiment")) {
+          items = items.map(item => {
+            const speech = speechEvidence(item.itemText);
+            // A request may express a genuine feeling. Only objective
+            // measurements warrant overriding a valid sentiment label.
+            if (task === "sentiment" && speech?.prospective) return item;
+            const label = speech?.[task];
+            if (!label || label === item.label) return item;
+            const changes = counters.speechCorrections ??= {};
+            changes[task] = (changes[task] ?? 0) + 1;
+            return { ...item, label };
+          });
+        }
+        if (mode === "hybrid" && !judgment && !fromLocal && assertionTasks.has(task)) {
+          items = items.filter(item => {
+            const speech = speechEvidence(item.itemText);
+            if (!speech?.prospective || speech.prospective !== item.label) return true;
+            counters.discardedProspectiveAssertions = (counters.discardedProspectiveAssertions ?? 0) + 1;
+            return false;
+          });
         }
         if (task === "ner" && mode === "hybrid") {
           const evidence = name => failures[name] ? [] :

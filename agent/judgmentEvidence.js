@@ -24,7 +24,7 @@ function marker(text) {
   if (procedure.test(text)) return { label: "诉讼程序", length: 0 };
 }
 
-function sections(text, supplement) {
+function sections(text, supplement, partyStarts = new Set()) {
   const result = [];
   let heading;
   // 保留日期后面的逗号。同句如果出现新的引述来源，或并列的上诉判项，
@@ -62,10 +62,12 @@ function sections(text, supplement) {
         claimAction.test(tail.split(/[，,]/u, 1)[0]);
       // A second explicit role starts a new action. Keep its date and
       // amount separate from the previous action and keep the attribution.
-      const nextParty = supplement && stage && !/如果|假如|一旦|若|假设|倘|可能|是否|否认|没有|未|不予/u.test(sentence.slice(body, comma.index)) &&
-        /^(?:原告|被告|申请人|被申请人)/u.test(tail) &&
+      const prior = sentence.slice(body, comma.index);
+      const conditional = /如果|假如|一旦|若|假设|倘|可能|是否/u.test(prior);
+      const nextParty = supplement && stage && !/否认|没有|未|不予/u.test(prior) &&
+        (/^(?:原告|被告|申请人|被申请人)/u.test(tail) || partyStarts.has(start + at)) &&
         claimAction.test(tail.split(/[，,]/u, 1)[0]);
-      const separate = (verdict || nextAction || nextParty) && claimAction.test(sentence.slice(body, comma.index));
+      const separate = !conditional && (verdict || nextAction || nextParty) && claimAction.test(prior);
       if (!next && !separate) continue;
       emit(comma.index);
       offset = at;
@@ -149,36 +151,42 @@ function indexText(text) {
 // This supplements the named-party recognizer for local and hybrid extraction.
 function localEndpoints(text, piece, people, action) {
   const body = text.slice(piece.body, endOf(piece));
-  if (!/^(?:借款|出借|支付|偿还|归还|给付|赔偿|返还|转账|汇款|交付)$/u.test(action) ||
-      /[“”"「」？?]|未|没有|否认|拒绝|不予|假设|拟|计划|要求|请求|责令|主张|辩称/u.test(body)) return;
+  const predicate = action.replace(/^未/u, "");
+  if (!/^(?:借款|出借|支付|偿还|归还|给付|赔偿|返还|转账|汇款|交付)$/u.test(predicate) ||
+      /[“”"「」？?]|否认|拒绝|不予|假设|拟|计划|要求|请求|责令|主张|辩称/u.test(body)) return;
   const byStart = new Map(people.filter(p => within(p, piece)).map(p => [p.index, p]));
   const actor = start => {
     const word = /^(?:原告|被告|申请人|被申请人)/u.exec(text.slice(start,start+4))?.[0];
-    if (!word) return;
+    if (!word) {
+      const named = byStart.get(start);
+      return named && { mention: named, end: endOf(named) };
+    }
     const mention = byStart.get(start + word.length);
     return { mention: mention ?? { word, index: start }, role: word, end: mention ? endOf(mention) : start + word.length };
   };
   const matches = [];
   for (const clause of body.matchAll(/(?:[^，,；;。！？\r\n]|(?<=\d)[，,](?=\d))+/gu)) {
     const base = piece.body + clause.index, end = base + clause[0].length;
-    const lead = /^[：:\s]*(?:因[^，,。]{1,16}需要)?(?:(?:\d{4}年)?\d{1,2}月\d{1,2}日)?/u.exec(clause[0])[0];
+    const lead = /^[：:\s]*(?:随后|同日|次日|后又)?(?:因[^，,。]{1,16}需要)?(?:(?:\d{4}年)?\d{1,2}月\d{1,2}日)?/u.exec(clause[0])[0];
     const a = actor(base + lead.length);
     if (!a) continue;
-    const link = /^(?:于\d{4}年\d{1,2}月\d{1,2}日)?(?:已经|已|曾)?(?:(向|从|给)|(借给|出借给|支付|偿还|归还|给付|赔偿|返还|交付)了?)/u.exec(text.slice(a.end,end));
-    if (!link) continue;
+    const link = /^(?:于\d{4}年\d{1,2}月\d{1,2}日)?(?:已经|已|曾|应当|应|须|尚未|并未|未曾|未|没有)?(?:(向|从|给)|(借给|出借给|支付给?|偿还给?|归还给?|给付|赔偿|返还给?|交付给?)了?)/u.exec(text.slice(a.end, end));
+    if (!link || /未|没有/u.test(link[0]) !== action.startsWith("未")) continue;
+    if (/应|须/u.test(link[0]) && piece.stage !== "裁判结果") continue;
     const b = actor(a.end + link[0].length);
-    if (!b || a.role === b.role || a.mention.word === b.mention.word) continue;
+    if (!b || (a.role && a.role === b.role) || a.mention.word === b.mention.word) continue;
     let rest = text.slice(b.end,end);
     if (link[1]) {
       const verb = /^(借款|借入|借得|出借|支付|偿还|归还|给付|赔偿|返还|转账|汇款|交付)了?/u.exec(rest);
-      if (!verb || actionFor(verb[1]) !== action ||
-          (link[1] === "从" && action !== "借款") || (link[1] === "给" && action === "借款")) continue;
+      if (!verb || actionFor(verb[1]) !== predicate ||
+          (link[1] === "从" && predicate !== "借款") || (link[1] === "给" && predicate === "借款")) continue;
       rest = rest.slice(verb[0].length);
-    } else if (actionFor(link[2]) !== action) continue;
+    } else if (actionFor(link[2]) !== predicate) continue;
     const amount = rest.replace(/^(?:本金|借款本金|借款|货款|欠款|利息|款项|现金|款)?(?:合计|共计|共|计)?/u, "").replace(/整$/u, "");
     if (!isYuanAmount(amount) &&
         !/^(?:人民币)?[一二三四五六七八九十百千万亿两][零一二三四五六七八九十百千万亿两]{0,20}元$/u.test(amount)) continue;
-    matches.push({ subject: a.mention, object: b.mention });
+    matches.push({ subject: a.mention, object: b.mention,
+      amount: { word: amount, index: end - amount.length - Number(rest.endsWith("整")) } });
   }
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -224,8 +232,22 @@ function domainRows(text, pieces, parties, index, local) {
   for (const amount of amounts) ner.push({ ...raw(amount), label: "MONEY" });
   for (const piece of pieces) {
     const action = actionFor(text.slice(piece.body, endOf(piece)));
-    if (!action) continue;
-    const { subject, object } = (local && localEndpoints(text, piece, parties.people, action)) ||
+    if (!action) {
+      // Attendance is an event with participants, not a directed edge.
+      if (local && piece.stage === "法院查明" && /(?:均|一同)到(?:场|庭)[。；;]?$/u.test(piece.word)) {
+        const people = parties.people.filter(p => within(p, piece) && p.index >= piece.body);
+        const [a, b] = people;
+        if (people.length === 2 && a.word !== b.word &&
+            /^[，,：:\s]*$/u.test(text.slice(piece.body, a.index)) &&
+            /^[和与、]$/u.test(text.slice(endOf(a), b.index)) &&
+            /^(?:均|一同)到(?:场|庭)[。；;]?$/u.test(text.slice(endOf(b), endOf(piece)))) {
+          const actionName = piece.word.includes("到庭") ? "到庭" : "到场";
+          events.push({ ...raw(piece), label: piece.stage + "·" + actionName, roles: { subject: people.map(ref) } });
+        }
+      }
+      continue;
+    }
+    const { subject, object, amount } = (local && localEndpoints(text, piece, parties.people, action)) ||
       participants(text, piece, parties.people, action);
     const row = { ...raw(piece), label: piece.stage + "·" + action };
     const roles = {};
@@ -233,10 +255,16 @@ function domainRows(text, pieces, parties, index, local) {
     if (object) roles.object = [ref(object)];
     const dates = times.filter(t => within(t, piece));
     const money = amounts.filter(t => within(t, piece));
+    // A recipient between verb and amount breaks the generic currency
+    // context. Use the bounded transaction capture, never the next clause.
+    if (amount && !money.some(m => m.index === amount.index && m.word === amount.word)) {
+      money.push(amount);
+      ner.push({ ...raw(amount), label: "MONEY" });
+    }
     if (dates.length === 1) roles.time = dates.map(ref);
     if (money.length === 1) (roles.object ??= []).push(ref(money[0]));
     events.push({ ...row, roles });
-    if (subject && object) relations.push({ ...row, subject: ref(subject), object: ref(object) });
+    if (subject && object && !action.startsWith("未")) relations.push({ ...row, subject: ref(subject), object: ref(object) });
   }
   return { ner, relations, events };
 }
@@ -284,13 +312,45 @@ function compatibleAssertion(item, checks, pieces, units) {
   return item.itemText.includes(action);
 }
 
+// Normalize only a short action vocabulary and only against an independently
+// verified predicate. A verdict alias never supplies a missing source stage.
+function alignJudicialItem(item, checks, pieces, units) {
+  const stage = judicialLabel.exec(item.label)?.[0];
+  const action = item.label.slice(stage?.length ?? 0);
+  let canonical = action;
+  if (/^(借给|出借给)$/u.test(action)) canonical = "出借";
+  else if (/^借(?:得|入)$/u.test(action)) canonical = "借款";
+  else if (/^(?:支付|偿还|归还|返还|给付)(?:给|货款|借款|本金|利息|欠款)$/u.test(action))
+    canonical = action.slice(0, 2);
+  const ordered = /^(?:判令|应当?)(支付|偿还|返还|给付)$/u.exec(action);
+  if (ordered) canonical = ordered[1];
+  const candidates = checks.filter(row => row.label.endsWith("·" + canonical) &&
+    (!stage || row.label.startsWith(stage)) &&
+    (!ordered || row.label.startsWith("裁判结果·")) &&
+    row.spans[0].start < item.spans[0].end && item.spans[0].start < row.spans[0].end);
+  if (candidates.length !== 1) return;
+  const [row] = candidates;
+  const scoped = { ...item, label: row.label };
+  // Some providers put the consideration under time. Only discard that
+  // field when the exact span is already the verified monetary object.
+  if (item.roles?.time?.length === 1 && isYuanAmount(item.roles.time[0].itemText) &&
+      row.roles.object?.some(value => sameSpan(value, item.roles.time[0]))) {
+    scoped.roles = { ...item.roles };
+    delete scoped.roles.time;
+  }
+  if (!compatibleAssertion(scoped, candidates, pieces, units)) return;
+  // Whole-sentence model evidence and a local subclause are one event.
+  // All supplied actors, location and date have passed the subclause check.
+  return { ...scoped, itemText: row.itemText, spans: row.spans };
+}
+
 export function judgmentReconciler(text, mode) {
   if (!/原告|被告|上诉|公诉|法院|本院|经审[查理]查明|判\s*决|裁\s*定|调\s*解/u.test(text)) return null;
-  const pieces = sections(text, mode !== "model");
+  const parties = collectParties(text);
+  const pieces = sections(text, mode !== "model", new Set(parties.people.map(person => person.index)));
   const judicial = title.test(text) || pieces.some(s => s.stage === "裁判结果" ||
     s.stage === "法院查明" || s.stage === "法院认定" && /诉讼|上诉|起诉|被告|原告|公诉机关|法庭/u.test(text));
   if (!judicial && !pieces.some(s => ["原告主张", "被告抗辩", "公诉指控", "上诉请求"].includes(s.stage))) return null;
-  const parties = collectParties(text);
   if (!judicial && !parties.introductions.length) return null;
 
   const index = indexText(text);
@@ -299,16 +359,11 @@ export function judgmentReconciler(text, mode) {
   const acceptedRows = (task, items) => {
     const checks = converted[task] ??= convertAssertions(task, rows[task], text).items;
     return items.flatMap(item => {
-      if (compatibleAssertion(item, checks, pieces, index.units)) return [item];
-      // Hybrid only: a bare predicate can inherit its source from one
-      // verified action at this exact location. Do not repair a stated
-      // attribution, move a role, or turn a reversed edge into a fact.
-      if (mode !== "hybrid" || !claimAction.test(item.label) || judicialLabel.test(item.label)) return [];
-      const matches = checks.filter(row => row.label.endsWith("·" + item.label) &&
-        row.spans[0].start < item.spans[0].end && item.spans[0].start < row.spans[0].end);
-      if (matches.length !== 1) return [];
-      const scoped = { ...item, label: matches[0].label };
-      return compatibleAssertion(scoped, matches, pieces, index.units) ? [scoped] : [];
+      if (mode === "hybrid" && claimAction.test(item.label)) {
+        const aligned = alignJudicialItem(item, checks, pieces, index.units);
+        if (aligned) return [aligned];
+      }
+      return compatibleAssertion(item, checks, pieces, index.units) ? [item] : [];
     });
   };
   const reconcile = (task, items) => {

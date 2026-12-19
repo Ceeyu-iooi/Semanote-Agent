@@ -13,12 +13,57 @@ const narration = /(?:已|未|曾|于|尚|仍|经|后|向|原告|被告|双方|�
 const petition = /^(?:请求(?:依法)?(?:判令|判决|法院|裁定|驳回|支持|支付|返还|赔偿)|诉讼请求[：:]|诉请[：:]|恳请法院)/u;
 const blocked = /[？！?!“”「」『』"\x60]|假如|如果|假设|谣传|示例|例句|练习|模板|据说|能否|是否|为什么|怎么|希望|我认为|我觉得|请问|(?:^|[，,])请(?:你|您|尽快|务必|立即)/u;
 
+export function reportedCondition(s) {
+  return /^(?:原告|被告)[\p{Script=Han}×\d]{0,12}(?:诉称|辩称)[：:，,]如果[^，,。！？；;]{2,90}[，,][^，,。！？；;]{0,16}(?:就|则)[^，,。！？；;]+。?$/u.test(s) &&
+    transaction.test(s) && !blocked.test(s.replace("如果", ""));
+}
+
+// A receipt can span several sentences. Only use a balanced quote with
+// a documentary introduction plus a financial anchor. Keep source offsets
+// intact and require independent evidence for any prose outside the quote.
+export function documentarySentences(text, sentences) {
+  const accepted = new Set();
+  if (!isCaseRecord(text)) return accepted;
+  const ranges = [];
+  for (const match of text.matchAll(/“([^“”]{2,900})”|"([^"]{2,900})"/gu)) {
+    const quote = match[1] ?? match[2];
+    const lead = text.slice(Math.max(0, match.index - 64), match.index).split(/[。！？\r\n]/u).at(-1);
+    if (!/(?:借据|借条|欠条|收条|收据|合同|协议|凭证|还款计划|欠据|出具|签订|载明|写明|记载|落款|签字)/u.test(lead)) continue;
+    if (!/(?:借|欠|收|归还|支付|本金|人民币|利息|贷款|还款|期限|汇款|转账)/u.test(quote) ||
+        !/(?:元|圆|签名|签字|借款人|收款人|\d年|\d日|利率|月息)/u.test(quote)) continue;
+    if (blocked.test(quote) || /请|承诺|务必|禁止|必须|要求|希望|约吗|打算|喜欢|讨厌|失望|满意|不满|愤怒|高兴|感谢|伤心|抱怨|感激|担心|恶劣|荒唐|可恶|痛苦|无奈|太.{1,6}了/u.test(quote)) continue;
+    ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  if (!ranges.length) return accepted;
+  let cursor = 0, i = 0;
+  for (const sentence of sentences) {
+    const start = text.indexOf(sentence.itemText, cursor);
+    if (start < 0) break;
+    cursor = start + sentence.itemText.length;
+    while (i < ranges.length && ranges[i].end <= start) i++;
+    const range = ranges[i];
+    if (!range || range.start >= cursor) continue;
+    const before = text.slice(start, Math.max(start, range.start));
+    const after = text.slice(Math.min(cursor, range.end), cursor);
+    if (before && recordAct(before) !== "INFORM" &&
+        !/^(?:借据|借条|收据|欠条|收条|其内容|内容|载明|记载|写明|落款)(?:为|如下|载明|记载)?[：:,，]?\s*$/u.test(before)) continue;
+    if (after && !/^[\s。；;，,]+$/u.test(after) && recordAct(after) !== "INFORM") continue;
+    const part = text.slice(Math.max(start, range.start), Math.min(cursor, range.end));
+    if (/[“”"]/.test(part) || /借|欠|收|还款|利息|期限|签字|本金|利率|[年月日元圆]/u.test(part))
+      accepted.add(sentence);
+  }
+  return accepted;
+}
+
 export function recordAct(sentence) {
   const original = sentence.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u,"").trim();
   if (original.length > 1500) return null;
   // A short quoted title inside a report is not the narrator speaking.
   // Mask only the decision view. Never use text from inside as evidence.
   const s = original.replace(/“[^“”\r\n。！？]{1,90}”|《[^《》\r\n。！？]{1,90}》|"[^"\r\n。！？]{1,90}"/gu,"□");
+  // An explicitly attributed conditional is a report, not evidence that
+  // either transfer happened. Do not grant this to direct hypotheticals.
+  if (reportedCondition(s)) return "INFORM";
   if (blocked.test(s) || /[?？!！]/u.test(original) ||
       /^(?:□|他说|她说|据说|据传|传言|举例|示例)/u.test(s)) return null;
   if (petition.test(s) && !/撤回|放弃|被驳回|不予支持/u.test(s)) return "REQUEST";
