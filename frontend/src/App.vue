@@ -52,7 +52,7 @@ import {
   annotationRetryPlan,
   isExperimentalLocalLayer,
   isLocalNoEvidence,
-  localNoEvidenceMessage,
+  localNoEvidenceReason,
   selectableAnnotationLayers,
   effectiveAnnotationTasks,
   sameHistoryView,
@@ -1470,7 +1470,7 @@ const failureHints = {
 const failedLayers = computed(() => Object.entries(candidate.value?.response?.layers || {})
   .filter(([, layer]) => layer.status === "failed")
   .map(([task, layer]) => {
-    if (isLocalNoEvidence(layer)) return { task, reason: localNoEvidenceMessage };
+    if (isLocalNoEvidence(layer)) return { task, reason: localNoEvidenceReason(task) };
     const counts = Object.entries(layer.error?.issues || {}).map(([code, count]) =>
       (failureHints[code] || "未通过校验") + " " + count + " 条");
     return { task, reason: counts.join("，") || failureHints[layer.error?.code] || layer.error?.message || "校验失败" };

@@ -30,7 +30,7 @@ function toggle(card) {
 const cards = computed(() =>
   props.tasks.map((task, index) => {
     const layer = props.layers?.[task];
-    const { status, description } = extractionLayerState(layer, props.selectedTasks?.includes(task), props.jobState);
+    const { status, description } = extractionLayerState(layer, props.selectedTasks?.includes(task), props.jobState, task);
     return {
       task,
       index,
