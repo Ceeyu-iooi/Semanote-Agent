@@ -130,6 +130,13 @@ export function sentenceLabel(sentence) {
   return votes.has("NEUTRAL") ? "NEUTRAL" : null;
 }
 
+export function objectiveCaseNarrative(text) {
+  return /原告|被告/u.test(text) && /催讨|催要|催收|要求还款|避而不见|向.{1,12}借款/u.test(text) &&
+    !/[“”"？！?!]|可恶|不满|厌恶|痛恨|不公|情绪|情感|愤|生气|伤心|可惜|恶劣|失望|气愤|恼火|痛苦|荒唐|无奈|高兴|感谢|赞同|担心|焦虑|喜欢|无耻|难过|害怕/u.test(text) &&
+    !evaluative.test(text) && !positive.some(re => re.test(text)) && !negative.some(re => re.test(text)) &&
+    [null, "NEUTRAL"].includes(sentenceLabel(text));
+}
+
 export function localSentimentItems(text) {
   const record = isCaseRecord(text);
   const sentences = sourceSentences(text);

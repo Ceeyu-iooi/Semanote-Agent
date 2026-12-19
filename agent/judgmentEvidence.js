@@ -3,6 +3,7 @@ import { assertionSignature, convertAssertions } from "./assertionEvidence.js";
 import { collectParties, validPartyEntity } from "./judgmentParties.js";
 import { quotedSource } from "./judgmentSources.js";
 import { timeEvidence } from "./timeEvidence.js";
+import { loanEvidence } from "./loanEvidence.js";
 import { isYuanAmount, moneyEvidence } from "./moneyEvidence.js";
 
 const title = /(?:^|[\r\n]|人民法院)[\p{S}\s]*(?:民\s*事|刑\s*事|行\s*政|执\s*行)\s*(?:判\s*决|裁\s*定|调\s*解)\s*书(?=\s|$|[：:（(。]|原告|被告|上诉人|公诉机关)/u;
@@ -229,9 +230,32 @@ function domainRows(text, pieces, parties, index, local) {
   const events = [];
   const times = timeEvidence(text).map(({ start, word }) => ({ word, index: units[start] }));
   const amounts = moneyEvidence(text, { judgment: true }).map(({ start, word }) => ({ word, index: units[start] }));
-  for (const amount of amounts) ner.push({ ...raw(amount), label: "MONEY" });
+  const loans = loanEvidence(text, parties);
+  // A numbered party can be directly adjacent to an amount. Use the
+  // transaction boundary for both layers, never the suffix of the name.
+  const anchored = loans.flatMap(row => row.amount ? [row.amount] : []);
+  for (const amount of amounts) {
+    if (!anchored.some(other => other.index < endOf(amount) && endOf(other) > amount.index))
+      ner.push({...raw(amount), label:"MONEY"});
+  }
+  for (const amount of anchored) ner.push({...raw(amount), label:"MONEY"});
+  for (const {stage, action, evidence, subjects, objects, time, amount} of loans) {
+    const row = {...raw(evidence), label: stage + "·" + action};
+    const roles = {subject: subjects.map(ref), object: objects.map(ref)};
+    if (time) roles.time = [ref(time)];
+    if (amount) roles.object.push(ref(amount));
+    events.push({...row, roles});
+    for (const subject of subjects) for (const object of objects)
+      relations.push({...row, subject:ref(subject), object:ref(object)});
+  }
   for (const piece of pieces) {
-    const action = actionFor(text.slice(piece.body, endOf(piece)));
+    if (loans.some(({evidence}) => evidence.index < endOf(piece) && endOf(evidence) > piece.index)) continue;
+    if (/诉讼请求.{0,16}(?:提交|提供|举证|借条|转账凭证)|(?:未|没有)约定借款/u.test(piece.word) &&
+        !/(?:实际|已经)(?:出借|借款|转账)/u.test(piece.word)) continue;
+    const body = text.slice(piece.body, endOf(piece));
+    if (/^[：:，,\s]*(?:原告|被告)?(?:要求|请求|希望|拟|计划).{0,36}(?:借款|借入|借给|转账|汇款|出借)/u.test(body) &&
+        !/判令|判决|偿还|归还|返还/u.test(body)) continue;
+    const action = actionFor(body);
     if (!action) {
       // Attendance is an event with participants, not a directed edge.
       if (local && piece.stage === "法院查明" && /(?:均|一同)到(?:场|庭)[。；;]?$/u.test(piece.word)) {
@@ -266,11 +290,17 @@ function domainRows(text, pieces, parties, index, local) {
     events.push({ ...row, roles });
     if (subject && object && !action.startsWith("未")) relations.push({ ...row, subject: ref(subject), object: ref(object) });
   }
-  return { ner, relations, events };
+  return { ner, relations, events, loans };
 }
 
 function sameSpan(a, b) {
   return a.spans.length === 1 && b.spans.length === 1 && a.spans[0].start === b.spans[0].start && a.spans[0].end === b.spans[0].end;
+}
+
+function sameParty(ref, supplied) {
+  if (sameSpan(ref,supplied)) return true;
+  return supplied.spans.length === 1 && supplied.spans[0].end === ref.spans[0].end &&
+    /^(?:原告|被告)/u.test(supplied.itemText) && supplied.itemText.slice(2) === ref.itemText;
 }
 
 function compatibleAssertion(item, checks, pieces, units) {
@@ -355,14 +385,37 @@ export function judgmentReconciler(text, mode) {
 
   const index = indexText(text);
   const rows = domainRows(text, pieces, parties, index, mode !== "model");
+  const loanStarts = new Set(rows.loans.map(({evidence}) => evidence.index));
   const converted = {};
   const acceptedRows = (task, items) => {
     const checks = converted[task] ??= convertAssertions(task, rows[task], text).items;
     return items.flatMap(item => {
+      // A model may cite an entire sentence spanning several identical
+      // names. Accept a shorter proof only with precisely the same endpoints.
+      const proof = checks.find(row => row.spans[0].start >= item.spans[0].start &&
+        row.spans[0].end <= item.spans[0].end &&
+        (row.label === item.label || row.label.endsWith("·" + item.label)) &&
+        loanStarts.has(index.units[row.spans[0].start]) &&
+        (item.roles ? item.roles.subject?.length && (mode === "hybrid" || item.roles.object?.length) &&
+          Object.entries(item.roles).every(([role, values]) =>
+            values.every(value => row.roles[role]?.some(ref => sameParty(ref, value)))) :
+          sameParty(row.subject, item.subject) && sameParty(row.object, item.object)));
+      if (proof) {
+        // Keep the exact actor spans in hybrid mode, otherwise a title
+        // echoed along with a name would create a duplicate edge.
+        if (mode !== "model") return [proof];
+        return [{...item, label:proof.label, itemText:proof.itemText, spans:proof.spans}];
+      }
+      if (rows.loans.some(({evidence}) => evidence.index < index.units[item.spans[0].end] &&
+          endOf(evidence) > index.units[item.spans[0].start])) return [];
       if (mode === "hybrid" && claimAction.test(item.label)) {
         const aligned = alignJudicialItem(item, checks, pieces, index.units);
         if (aligned) return [aligned];
       }
+      // A clause can omit a petition or a denial from its parent sentence.
+      // Do not turn such a fragment into an unattributed payment.
+      if (!judicialLabel.test(item.label) && rows.loans.length &&
+          /借款|借给|借到|出借|支付|转账|偿还|还款|归还|返还|承担|负担|给付|交付|出具借条/u.test(item.label)) return [];
       return compatibleAssertion(item, checks, pieces, index.units) ? [item] : [];
     });
   };

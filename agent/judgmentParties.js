@@ -38,6 +38,15 @@ export function collectParties(text) {
     while (cursor < text.length) {
       const found = readName(text.slice(cursor, cursor + 96), /[：:]/u.test(match[0]));
       if (!found || (role === "公诉机关" && !found.word.endsWith("检察院"))) break;
+      // Missing separator before a demographic field: require a second
+      // explicit role + name followed by a predicate. A name ending in
+      // 男 or 女 alone never proves that the final character is metadata.
+      if (found.label === "PERSON" && /^.{2,3}[男女]$/u.test(found.word) &&
+          /^[，,]/u.test(text[cursor + found.word.length])) {
+        const short = found.word.slice(0,-1);
+        if (["向","出具","于"].some(v => text.includes(role + short + v)) &&
+            !text.includes(role + found.word, cursor + found.word.length)) found.word = short;
+      }
       const mention = { ...found, index: cursor };
       names.set(cursor, mention);
       listed.push(mention);

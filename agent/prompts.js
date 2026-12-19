@@ -1,4 +1,4 @@
-export const promptVersion = "2.18.0";
+export const promptVersion = "2.19.0";
 // 2.8.0：system 文本与任务选择解耦。此前 promptForTasks 会按 tasks 过滤/替换行，
 // 导致同一账号连续任务的前缀不同，供应商前缀缓存无法命中。现在 system 是固定全文，
 // 任务选择只出现在 user 消息末尾；本文件不再生成任何随任务变化的文本。
@@ -42,6 +42,8 @@ errors: [{itemText:原文错误片段,label:GRAMMAR或WORD_CHOICE或TYPO或PUNCT
 5) 只要有 sentences，relations 与 events 均改用紧凑数组，不返回对象。relations 每条为 [sentenceIndex,label,subject,object]，events 每条为 [sentenceIndex,label,roles]，roles 仍为对象。例：第0句“吴芳拜访李江。”可写 {"relations":[[0,"拜访","吴芳","李江"]],"events":[[0,"拜访",{"subject":["吴芳"],"object":["李江"]}]]}。直接复制所选句子的数字编号，不能使用 semanticSegments 的编号。只在同句明确提及的实体之间抽取关系，避免将相邻句拼成关系。逐字核对主客体和每个事件角色都在该句中，代词不能换成其他句子的人名。若跨句指代依据不明就不抽取。
 6) 上述条件输出优先于常规格式。sentences 和 semanticSegments 是从 0 开始的编号字典。ner 只用 sentences，句内仅出现一次的词面第四列必须为 0。已有编号时不要再输出 evidence。关系主客体各为单个词面或整数，事件角色放在 roles 中。正确的 mentions 在 ner 中只返回整数，如 [0,1,2]，不要把候选再抄成四列。候选数量有限，末尾句子也要检查补漏。
 
+7) 当存在 caseClauses 时，它是借贷文书的原文分句索引。relations 和 events 优先使用分句编号字符串替代句号编号，角色用分句内原词，不用数字。例：C2 为“被告向原告借款500元”，返回 {"relations":[["C2","借款","被告","原告"]],"events":[["C2","借款",{"subject":["被告"],"object":["原告","500元"]}]]}。只提取分句明示的事实。借款人→出借人、出具借条人→接收人、转账人→收款人，动作分别为借款、出具借条、转账。不得将“被告”换成别句姓名。跨分句时仍可用完整句编号，同词多次出现时不可猜测。请求判令、约定还款都不是已履行。身份介绍、诉请、举证和裁判要分开。陈述拖欠、催讨、未履约经过通常为 NEUTRAL 和 INFORM，明确表达感受时按实际情绪。
+
 共享证据字典：当本次任务中同时包含 sentiment、intent、semantic、relations、events 中的两项或以上时，可额外返回 evidence: [原文片段]，把反复引用的片段集中存放；sentiment/intent/semantic 元组的第一项、relations/events 的 itemText 可以改用 evidence 中的整数下标（从0起，仅限本块）。禁止改写片段、禁止使用越界下标；不返回 evidence 键时上述字段照常写原文片段。
 
 格式与校验：所有键与字符串必须使用双引号，原文中出现的双引号必须按 JSON 转义，不得输出尾随逗号、注释、单引号或 NaN。JSON 必须是完整可解析的对象，不能截断。返回的每个数组项都必须能通过“逐字存在于原文”的校验；校验失败会被调用方拒绝并记为失败，不会自动修复。只返回一个 JSON 对象，不要包在数组里。`;
@@ -70,6 +72,7 @@ export function buildUserMessage(text, tasks, context = {}) {
   if (context.semanticSegments) payload.semanticSegments = { ...context.semanticSegments };
   if (context.segmentation) payload.segmentation = context.segmentation;
   if (context.mentions?.length) payload.mentions = { ...context.mentions };
+  if (context.caseClauses) payload.caseClauses = context.caseClauses;
   // A selection made in a different order must share the same provider prefix.
   payload.tasks = [...tasks].sort();
   return JSON.stringify(payload);
