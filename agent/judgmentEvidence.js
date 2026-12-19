@@ -3,6 +3,7 @@ import { assertionSignature, convertAssertions } from "./assertionEvidence.js";
 import { collectParties, validPartyEntity } from "./judgmentParties.js";
 import { quotedSource } from "./judgmentSources.js";
 import { timeEvidence } from "./timeEvidence.js";
+import { loanEvidence } from "./loanEvidence.js";
 import { isYuanAmount, moneyEvidence } from "./moneyEvidence.js";
 
 const title = /(?:^|[\r\n]|人民法院)[\p{S}\s]*(?:民\s*事|刑\s*事|行\s*政|执\s*行)\s*(?:判\s*决|裁\s*定|调\s*解)\s*书(?=\s|$|[：:（(。]|原告|被告|上诉人|公诉机关)/u;
@@ -220,18 +221,69 @@ export function transactionActors(entry, subject, object, text) {
   });
 }
 
-function domainRows(text, pieces, parties, index, local) {
+// A filing is a procedural event, not proof of the requested transaction.
+// Match a previously introduced plaintiff at this exact sentence start.
+// Cite only the filing clause, never a date or amount from the relief.
+function filingEvidence(text, parties) {
+  const filings = [];
+  const plaintiffs = new Set(parties.introductions.filter(r => r.role.word === "原告").map(r => r.actor.word));
+  const defendants = new Set(parties.introductions.filter(r => r.role.word === "被告").map(r => r.actor.word));
+  if (!plaintiffs.size || !defendants.size) return filings;
+  for (const person of parties.people) {
+    if (!plaintiffs.has(person.word) || defendants.has(person.word)) continue;
+    const end = endOf(person);
+    if (!/^向本院提出诉讼请求(?:如下)?[：:]/u.test(text.slice(end,end+12))) continue;
+    const start = text.slice(Math.max(0,person.index-2),person.index) === "原告" ? person.index-2 : person.index;
+    if (start && !/[。\r\n]/u.test(text[start-1])) continue;
+    const context = text.slice(0,start);
+    if (context.lastIndexOf("“") > context.lastIndexOf("”") ||
+        context.lastIndexOf("「") > context.lastIndexOf("」") || context.split('"').length % 2 === 0) continue;
+    filings.push({ subject:person, object:{ word:"本院", index:end+1 },
+      evidence:{ word:text.slice(start,end+"向本院提出诉讼请求".length), index:start } });
+  }
+  return filings;
+}
+
+function domainRows(text, pieces, parties, index, local, filings) {
   const { raw, ref, units } = index;
   const ner = parties.names.map(name => ({ ...raw(name), label: name.label }));
   const relations = parties.introductions.map(({ actor, role, evidence }) => ({
     ...raw(evidence), label: "诉讼身份", subject: ref(actor), object: ref(role),
   }));
   const events = [];
+  for (const {subject,object,evidence} of filings) {
+    const row = {...raw(evidence), label:"诉讼程序·提出诉讼请求"};
+    relations.push({...row, subject:ref(subject), object:ref(object)});
+    events.push({...row, roles:{subject:[ref(subject)],object:[ref(object)]}});
+  }
   const times = timeEvidence(text).map(({ start, word }) => ({ word, index: units[start] }));
   const amounts = moneyEvidence(text, { judgment: true }).map(({ start, word }) => ({ word, index: units[start] }));
-  for (const amount of amounts) ner.push({ ...raw(amount), label: "MONEY" });
+  const loans = loanEvidence(text, parties);
+  // A numbered party can be directly adjacent to an amount. Use the
+  // transaction boundary for both layers, never the suffix of the name.
+  const anchored = loans.flatMap(row => row.amount ? [row.amount] : []);
+  for (const amount of amounts) {
+    if (!anchored.some(other => other.index < endOf(amount) && endOf(other) > amount.index))
+      ner.push({...raw(amount), label:"MONEY"});
+  }
+  for (const amount of anchored) ner.push({...raw(amount), label:"MONEY"});
+  for (const {stage, action, evidence, subjects, objects, time, amount} of loans) {
+    const row = {...raw(evidence), label: stage + "·" + action};
+    const roles = {subject: subjects.map(ref), object: objects.map(ref)};
+    if (time) roles.time = [ref(time)];
+    if (amount) roles.object.push(ref(amount));
+    events.push({...row, roles});
+    for (const subject of subjects) for (const object of objects)
+      relations.push({...row, subject:ref(subject), object:ref(object)});
+  }
   for (const piece of pieces) {
-    const action = actionFor(text.slice(piece.body, endOf(piece)));
+    if (loans.some(({evidence}) => evidence.index < endOf(piece) && endOf(evidence) > piece.index)) continue;
+    if (/诉讼请求.{0,16}(?:提交|提供|举证|借条|转账凭证)|(?:未|没有)约定借款/u.test(piece.word) &&
+        !/(?:实际|已经)(?:出借|借款|转账)/u.test(piece.word)) continue;
+    const body = text.slice(piece.body, endOf(piece));
+    if (/^[：:，,\s]*(?:原告|被告)?(?:要求|请求|希望|拟|计划).{0,36}(?:借款|借入|借给|转账|汇款|出借)/u.test(body) &&
+        !/判令|判决|偿还|归还|返还/u.test(body)) continue;
+    const action = actionFor(body);
     if (!action) {
       // Attendance is an event with participants, not a directed edge.
       if (local && piece.stage === "法院查明" && /(?:均|一同)到(?:场|庭)[。；;]?$/u.test(piece.word)) {
@@ -266,11 +318,17 @@ function domainRows(text, pieces, parties, index, local) {
     events.push({ ...row, roles });
     if (subject && object && !action.startsWith("未")) relations.push({ ...row, subject: ref(subject), object: ref(object) });
   }
-  return { ner, relations, events };
+  return { ner, relations, events, loans };
 }
 
 function sameSpan(a, b) {
   return a.spans.length === 1 && b.spans.length === 1 && a.spans[0].start === b.spans[0].start && a.spans[0].end === b.spans[0].end;
+}
+
+function sameParty(ref, supplied) {
+  if (sameSpan(ref,supplied)) return true;
+  return supplied.spans.length === 1 && supplied.spans[0].end === ref.spans[0].end &&
+    /^(?:原告|被告)/u.test(supplied.itemText) && supplied.itemText.slice(2) === ref.itemText;
 }
 
 function compatibleAssertion(item, checks, pieces, units) {
@@ -347,22 +405,46 @@ function alignJudicialItem(item, checks, pieces, units) {
 export function judgmentReconciler(text, mode) {
   if (!/原告|被告|上诉|公诉|法院|本院|经审[查理]查明|判\s*决|裁\s*定|调\s*解/u.test(text)) return null;
   const parties = collectParties(text);
+  const filings = mode === "model" ? [] : filingEvidence(text, parties);
   const pieces = sections(text, mode !== "model", new Set(parties.people.map(person => person.index)));
   const judicial = title.test(text) || pieces.some(s => s.stage === "裁判结果" ||
     s.stage === "法院查明" || s.stage === "法院认定" && /诉讼|上诉|起诉|被告|原告|公诉机关|法庭/u.test(text));
-  if (!judicial && !pieces.some(s => ["原告主张", "被告抗辩", "公诉指控", "上诉请求"].includes(s.stage))) return null;
+  if (!judicial && !filings.length && !pieces.some(s => ["原告主张", "被告抗辩", "公诉指控", "上诉请求"].includes(s.stage))) return null;
   if (!judicial && !parties.introductions.length) return null;
 
   const index = indexText(text);
-  const rows = domainRows(text, pieces, parties, index, mode !== "model");
+  const rows = domainRows(text, pieces, parties, index, mode !== "model", filings);
+  const loanStarts = new Set(rows.loans.map(({evidence}) => evidence.index));
   const converted = {};
   const acceptedRows = (task, items) => {
     const checks = converted[task] ??= convertAssertions(task, rows[task], text).items;
     return items.flatMap(item => {
+      // A model may cite an entire sentence spanning several identical
+      // names. Accept a shorter proof only with precisely the same endpoints.
+      const proof = checks.find(row => row.spans[0].start >= item.spans[0].start &&
+        row.spans[0].end <= item.spans[0].end &&
+        (row.label === item.label || row.label.endsWith("·" + item.label)) &&
+        loanStarts.has(index.units[row.spans[0].start]) &&
+        (item.roles ? item.roles.subject?.length && (mode === "hybrid" || item.roles.object?.length) &&
+          Object.entries(item.roles).every(([role, values]) =>
+            values.every(value => row.roles[role]?.some(ref => sameParty(ref, value)))) :
+          sameParty(row.subject, item.subject) && sameParty(row.object, item.object)));
+      if (proof) {
+        // Keep the exact actor spans in hybrid mode, otherwise a title
+        // echoed along with a name would create a duplicate edge.
+        if (mode !== "model") return [proof];
+        return [{...item, label:proof.label, itemText:proof.itemText, spans:proof.spans}];
+      }
+      if (rows.loans.some(({evidence}) => evidence.index < index.units[item.spans[0].end] &&
+          endOf(evidence) > index.units[item.spans[0].start])) return [];
       if (mode === "hybrid" && claimAction.test(item.label)) {
         const aligned = alignJudicialItem(item, checks, pieces, index.units);
         if (aligned) return [aligned];
       }
+      // A clause can omit a petition or a denial from its parent sentence.
+      // Do not turn such a fragment into an unattributed payment.
+      if (!judicialLabel.test(item.label) && rows.loans.length &&
+          /借款|借给|借到|出借|支付|转账|偿还|还款|归还|返还|承担|负担|给付|交付|出具借条/u.test(item.label)) return [];
       return compatibleAssertion(item, checks, pieces, index.units) ? [item] : [];
     });
   };

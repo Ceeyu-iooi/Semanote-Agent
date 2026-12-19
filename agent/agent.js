@@ -32,8 +32,9 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles, scopedEventRoles } from "./grounding.js";
 
-import { reportedCondition } from "./localRecord.js";
+import { isCaseRecord, reportedCondition, requestedRelief } from "./localRecord.js";
 import { speechEvidence } from "./speechEvidence.js";
+import { objectiveCaseNarrative } from "./localSentiment.js";
 import { judgmentReconciler, transactionActors } from "./judgmentEvidence.js";
 import { localItems, localTasks } from "./localAnnotation.js";
 import { hasLocalSixLayer, localSixItems } from "./localSixLayers.js";
@@ -48,7 +49,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.12.1";
+export const adapterVersion = "2.13.1";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -213,7 +214,15 @@ export function chunks(text, limit = 650, retained = [], protectedRanges) {
   }
   return result;
 }
-function candidate(task, payload, sentences, semanticSegments, legacySemantic = null) {
+function caseClauses(text) {
+  if (!/(?:原告|被告|本院)/u.test(text) || !/借款|借条|借取|借给|出借/u.test(text)) return;
+  const clauses = sourceSentences(text, /(?:[。；;！？!?\r\n]+[”’」』]*|(?<!\d)[，,]|[，,](?!\d))/gu,
+    index => !/[，,]/u.test(text[index]) ||
+      !/(?:\d{1,2}月\d{1,2}日|为由)$/u.test(text.slice(Math.max(0,index-8),index)));
+  return Object.fromEntries(clauses.map((entry,i) => ["C" + i,entry]));
+}
+
+function candidate(task, payload, sentences, semanticSegments, legacySemantic = null, clauses = null) {
   const value = payload[task];
   const evidence = (reference) => {
     if (typeof reference === "string") return reference;
@@ -252,17 +261,31 @@ function candidate(task, payload, sentences, semanticSegments, legacySemantic = 
   }
   requireValue(Array.isArray(value), "missingLayer", "模型缺少所选标注层。");
   if (task === "keywords") return value.map((itemText) => ({ itemText }));
-  if (["sentiment", "intent", "semantic"].includes(task))
-    return value.map((tuple) => ({
+  if (["sentiment", "intent", "semantic"].includes(task)) {
+    const entries = value.map((tuple) => ({
       itemText: evidence(tuple[0]),
       label: normalizeSentenceLabel(task, tuple[1]),
       occurrence: indexValue(tuple[2]),
     }));
+    // Width-only parenthesis differences in a complete ordered echo. Keep
+    // the original punctuation and offsets, never fold digits or names.
+    const fold = s => s.replaceAll("（", "(").replaceAll("）", ")");
+    if (task !== "semantic" && entries.length === sentences.length &&
+        entries.every(({itemText, occurrence}, i) => occurrence === sentences[i].occurrence &&
+          fold(itemText) === fold(sentences[i].itemText) &&
+          (itemText === sentences[i].itemText || !sentences.some(s => s.itemText === itemText))))
+      return entries.map(({label}, i) => ({...sentences[i], label}));
+    return entries;
+  }
   if (["relations", "events"].includes(task))
     return value.map((raw) => {
       const item = expandEvidenceTuple(task, raw);
       if (!Object.hasOwn(item, "sentenceIndex")) return { ...item, itemText: evidence(item.itemText) };
       const { sentenceIndex: rawIndex, ...entry } = item;
+      if (typeof rawIndex === "string" && /^C\d+$/u.test(rawIndex)) {
+        requireValue(clauses && Object.hasOwn(clauses, rawIndex), "invalidEvidenceReference");
+        return {...entry, ...clauses[rawIndex], sentenceIndex:rawIndex};
+      }
       const sentenceIndex = indexValue(rawIndex);
       requireValue(Number.isInteger(sentenceIndex) && sentences[sentenceIndex], "invalidSentenceIndex");
       return { ...entry, ...sentences[sentenceIndex], sentenceIndex };
@@ -313,8 +336,14 @@ function uniqueEvidence(item, text) {
   return { ...item, occurrence };
 }
 
-function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher(), judicial = false) {
+function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher(), judicial = false, scoped = false) {
   const { sentenceIndex, ...original } = item;
+  const clause = typeof sentenceIndex === "string" && /^C\d+$/u.test(sentenceIndex);
+  if (clause) {
+    hints = [];
+    const values = item.roles ? Object.values(normalizeEventRoles(item.roles)).flat() : [item.subject,item.object];
+    requireValue(values.every(value => typeof value === "string" && value.trim()), "invalidEvidenceReference");
+  }
   original.label = assertionLabel(original.label);
   const placeActors = evidence => {
     const scoped = datedEventRoles(evidence, text) ?? scopedEventRoles(evidence, text);
@@ -345,9 +374,14 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
     // provider, but only the explicitly cited sentence can supply its span.
     // An explicit occurrence or indexed role always keeps its own meaning.
     if (sentenceIndex === undefined || typeof role !== "string" || !role.trim()) return role;
-    const sentence = sentences[sentenceIndex];
-    const candidates = matchCanonical(sentence.itemText, role);
-    if (!candidates.length) return role;
+    const sentence = clause ? original : sentences[sentenceIndex];
+    const candidates = clause && sentence.itemText.includes(role)
+      ? positions(sentence.itemText,role).map(start => ({start,word:role}))
+      : matchCanonical(sentence.itemText, role);
+    if (!candidates.length) {
+      requireValue(!clause && (!scoped || sentence.itemText.includes(role)), "invalidEvidenceReference");
+      return role;
+    }
     requireValue(candidates.length === 1, "ambiguousRole");
     const [{start, word}] = candidates;
     const scope = positions(text, sentence.itemText)[sentence.occurrence];
@@ -363,6 +397,7 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
     entry.subject = resolveRole(entry.subject);
     entry.object = resolveRole(entry.object);
   }
+  if (clause) return entry;
   if (sentenceIndex === undefined)
     return placeActors(placeBorrowRoles(sentenceEvidence([uniqueEvidence(entry, text)], text)[0], text));
   const roles = entry.roles ? Object.values(entry.roles).flat() : [entry.subject, entry.object];
@@ -393,15 +428,15 @@ function convertAutomatic(task, raw, text, tokens) {
 }
 /** Diagnose losing the complete layer without exposing its text, publishing a
  * partial result, or making each rejected row an unbounded extra work item. */
-function assertionDiagnostics(task, payload, text, sentences, hints, judicial) {
+function assertionDiagnostics(task, payload, text, sentences, hints, judicial, clauses) {
   const supplied=payload?.[task];
   if(!Array.isArray(supplied) || !supplied.length) return;
   const good=new Set(), issues={};
   let rejected=0;
   for(const row of supplied.slice(0,assertionDiagnosticLimit)){
     try{
-      const [raw]=candidate(task,{...payload,[task]:[row]},sentences,[]);
-      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints,undefined,judicial)],text,[]).items;
+      const [raw]=candidate(task,{...payload,[task]:[row]},sentences,[],null,clauses);
+      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints,undefined,judicial,Boolean(clauses && judicial))],text,[]).items;
       good.add(assertionSignature(item));
     }catch(error){
       const code=typeof error.code==="string" && /^[a-z][a-zA-Z0-9]{0,60}$/u.test(error.code)
@@ -674,6 +709,7 @@ export async function annotate(
   if (remoteTasks.length) validateProvider(config);
   const judgment = pending.some(task => task === "ner" || assertionTasks.has(task))
     ? judgmentReconciler(request.text, mode) : null;
+  const caseRecord = mode === "hybrid" && isCaseRecord(request.text);
   const parts = Object.fromEntries(remoteTasks.map((task) => [task, []])),
     failures = {};
   const counters = {
@@ -785,6 +821,7 @@ export async function annotate(
     const cacheable = (task, items) => !judgment || !assertionTasks.has(task) || !items.length ||
       chunk.starts.every(start => judgment.cacheable(task, mergeItems(task, [{ start, items }], request.text)));
     const matchCanonical = canonicalEntityMatcher();
+    const clauses = remoteTasks.some(task => assertionTasks.has(task)) ? caseClauses(chunk.text) : null;
     const semanticView = remoteTasks.includes("semantic") ? semanticSource(chunk.text) : null;
     let promote = false, review = null;
     const assertionChecks = {};
@@ -922,6 +959,8 @@ export async function annotate(
           reply = await providerCall(config, chunk.text, modelTasks, {
             jobId: request.requestId,
             ...(mentions.length ? { mentions } : {}),
+            ...(clauses && modelTasks.some(task => assertionTasks.has(task)) ?
+              {caseClauses:Object.fromEntries(Object.entries(clauses).map(([id,row])=>[id,row.itemText]))} : {}),
             ...(includeSentences && sentences.length ? { sentences: sentences.map(({ itemText }) => itemText) } : {}),
             ...(semanticSegments.length ? { semanticSegments: semanticSegments.map(({ itemText }) => itemText) } : {}),
             ...(attempted.includes("pos") && retainedTokens?.length
@@ -1006,7 +1045,7 @@ export async function annotate(
                   delete stored.ner;
                   continue;
                 }
-              } else raw = candidate(task, reply.payload, sentences, semanticSegments, semanticView?.numeric.length ? semanticView.legacy : null);
+              } else raw = candidate(task, reply.payload, sentences, semanticSegments, semanticView?.numeric.length ? semanticView.legacy : null, clauses);
               if (task === "keywords") raw = groundKeywords(raw, chunk.text, matchCanonical);
               if (["sentiment", "intent", "semantic"].includes(task))
                 raw = groundOrdered(raw, chunk.text);
@@ -1018,8 +1057,26 @@ export async function annotate(
                 counters.discardedConditionalAssertions += startCount - raw.length;
                 requireValue(!startCount || raw.length, "reportedConditionOnly");
               }
-              if (assertionTasks.has(task))
-                raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical, mode === "hybrid" && judgment));
+              let discarded = 0;
+              if (assertionTasks.has(task)) {
+                raw = raw.flatMap(item => {
+                  try {
+                    return [groundRelation(item, chunk.text, sentences, hints, matchCanonical,
+                      mode === "hybrid" && judgment, Boolean(clauses && judgment))];
+                  } catch (error) {
+                    // Independently proposed clause actors must occur in that
+                    // clause. Never relocate a failed reference to another row.
+                    if (!judgment || typeof item.sentenceIndex !== "string" ||
+                        !["invalidEvidenceReference","ambiguousRole"].includes(error.code)) throw error;
+                    discarded++;
+                    return [];
+                  }
+                });
+                if (discarded) {
+                  const counts = counters.discardedClauseCandidates ??= {};
+                  counts[task] = (counts[task] ?? 0) + discarded * chunk.starts.length;
+                }
+              }
               let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
               counters.discardedNegatedAssertions += excluded;
               counters.discardedConditionalAssertions += hypothetical;
@@ -1034,12 +1091,12 @@ export async function annotate(
                 if (intact !== items) { items = intact; validated = toRaw(task, items, chunk.text); }
               }
               valid[task] = items;
-              if (!useCache || cacheable(task, items)) stored[task] = validated;
+              if (!discarded && (!useCache || cacheable(task, items))) stored[task] = validated;
               else delete stored[task];
             } catch (error) {
               failures[task] = error.code || "invalidAnnotation";
               if(assertionTasks.has(task)) {
-                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints,mode === "hybrid" && judgment);
+                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints,mode === "hybrid" && judgment,clauses);
                 if(notes) assertionChecks[task]=notes;
               }
               if (attempted.includes(task)) delete stored[task];
@@ -1110,6 +1167,7 @@ export async function annotate(
     return { valid, failures, starts: chunk.starts, length: Array.from(chunk.text).length, review, assertionChecks };
   }
   const conflicts = new Set();
+  const scanFailures = new Set();
   const disputedRanges = { events: [], relations: [] };
   const localParts = [], entityIssues = {}, assertionIssues = {}, entityFailureCodes = new Set();
   let rejectedEntities = 0, anchoredLabelRejects = 0, entityReview;
@@ -1125,6 +1183,7 @@ export async function annotate(
         if (assertionTasks.has(task) && /^(?:negated|conditional|documentOnly)(?:Event|Relation)$/u.test(code))
           for (const start of result.starts) disputedRanges[task].push({start, end: start + result.length});
         if (task === "ner") entityFailureCodes.add(code);
+        if (task === "errors") scanFailures.add(code);
         const notes=result.assertionChecks?.[task];
         if(notes){
           const copies=result.starts.length;
@@ -1165,7 +1224,7 @@ export async function annotate(
   const sameTokenSpans = (items, tokens) => Array.isArray(items) && Array.isArray(tokens) &&
     items.length === tokens.length && items.every((item, i) =>
       item.itemText === tokens[i].itemText && isDeepStrictEqual(item.spans, tokens[i].spans));
-  const localResult = (task, tokens, evidence = localNlp) => {
+  const localResult = (task, tokens, evidence = localNlp, allowCleanScan = false) => {
     if (mode !== "hybrid" || task === "paragraphs") return null;
     try {
       if (hasLocalSixLayer(task)) {
@@ -1175,7 +1234,7 @@ export async function annotate(
         const blocked = disputedRanges[task];
         const safe = !blocked?.length ? local : local.filter(item =>
           item.spans.every(s => !blocked.some(r => s.start < r.end && r.start < s.end)));
-        return safe.length ? safe : null;
+        return safe.length || (task === "errors" && allowCleanScan) ? safe : null;
       }
       if (!evidence || !localTasks.has(task)) return null;
       let items = localItems(task, request.text, evidence, tokens);
@@ -1253,6 +1312,7 @@ export async function annotate(
           items = localSixItems(task, request.text, localNlp, judgment);
         else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
         else items = mergeItems(task, parts[task], request.text);
+        if (counters.discardedClauseCandidates?.[task]) requireValue(items.length, "invalidEvidenceReference");
         // Keep the provider cache independent of local decisions. Recovery
         // happens once on the whole revision, never on a fragment with offsets
         // relative to a different chunk.
@@ -1264,12 +1324,17 @@ export async function annotate(
         }
         // Post-validation decisions must be identical on cached responses.
         if (mode === "hybrid" && !fromLocal && (task === "intent" || task === "sentiment")) {
+          let continuing = false;
           items = items.map(item => {
             const speech = speechEvidence(item.itemText);
             // A request may express a genuine feeling. Only objective
             // measurements warrant overriding a valid sentiment label.
             if (task === "sentiment" && speech?.prospective) return item;
-            const label = speech?.[task];
+            let label = speech?.[task];
+            if (caseRecord && task === "sentiment" && !label && item.label === "NEGATIVE" &&
+                objectiveCaseNarrative(item.itemText)) label = "NEUTRAL";
+            continuing = caseRecord && task === "intent" && requestedRelief(item.itemText, continuing);
+            if (continuing && !label && item.label === "INFORM") label = "REQUEST";
             if (!label || label === item.label) return item;
             const changes = counters.speechCorrections ??= {};
             changes[task] = (changes[task] ?? 0) + 1;
@@ -1318,7 +1383,10 @@ export async function annotate(
       const conflict = conflicts.has(task) || error.code === "unsupportedJudgmentAssertion";
       const alternative = conflict ? null : missingNer ? anchoredLocalEntities() :
         task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
-        ? null : localResult(task,layers.segmentation.result?.items,evidence);
+        ? null : localResult(task,layers.segmentation.result?.items,evidence,
+          task === "errors" && localNlp?.engine === "hanlp-portable-1.8.6" &&
+          scanFailures.size > 0 && [...scanFailures].every(code => isUnavailable(code) || code === "missingLayer") &&
+          !parts.errors?.some(p => p.items.length));
       const coversRejected = !allLabelsRejected || (() => {
         if (task !== "ner" || !alternative) return true;
         const emitted = new Set(alternative.flatMap(row=>row.spans.map(({start,end})=>`${start}:${end}`)));

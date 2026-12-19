@@ -42,7 +42,7 @@ test("同句反向交易分开，诉称和查明不共用金额或角色位置",
     ["TOPIC", "OTHER", "OTHER", "TOPIC", "EXPLANATION", "CONCLUSION"]);
   assert.ok(rows(out, "sentiment").every(r => r.label === "NEUTRAL"));
   assert.ok(rows(out, "intent").every(r => r.label === "INFORM"));
-  assert.equal(out.layers.errors.error.code, "localNoEvidence");
+  assert.deepEqual(rows(out, "errors"), []);
 });
 
 test("否认、条件、普通叙述和无法确定情感的内容不能靠文书标题通过", async () => {
@@ -68,6 +68,55 @@ test("纠错按原位置给建议，跳过引用和正常词语", async () => {
   const out = await check("诉讼请求诉讼请求不成立。“诉讼请球”。诉讼请球。支付支付宝款项。", ["errors"]);
   assert.deepEqual(rows(out, "errors").map(r => [r.itemText, r.suggestion]),
     [["诉讼请求诉讼请求", "诉讼请求"], ["诉讼请球", "诉讼请求"]]);
+});
+
+test("已检查无疑点、完全不可检查和已有异常建议三者不能混同", async () => {
+  const text = "晨雾漫过石桥，渔灯次第熄灭。";
+  const hints = { localNlp: {engine:"hanlp-portable-1.8.6", rows:[]} };
+  assert.deepEqual(rows(await check(text, ["errors"]), "errors"), []);
+  for (const source of ["？！", "“诉讼请球”", "const s = '再接再励'"]) {
+    const out = await check(source, ["errors"]);
+    assert.equal(out.layers.errors.error.code, "localNoEvidence");
+  }
+  const missing = await check(text, ["errors"], "hybrid", {}, hints);
+  assert.deepEqual(rows(missing,"errors"), []);
+  assert.equal(missing.execution.localFallbackReasons.errors, "missingLayer");
+  const bad = await check(text, ["errors"], "hybrid", {errors:[["虚构", "TYPO", 0]]}, hints);
+  assert.equal(bad.status, "failed");
+});
+
+test("提出请求是程序事件，未发生的给付不作为已付，不挪用请求中的金额",async()=>{
+  const statement = "赵某向本院提出诉讼请求：一、判令被告归还本金300元。二、本案诉讼费由被告承担。";
+  const out = await check(header + statement, six);
+  const filing = rows(out,"events").find(r => r.label === "诉讼程序·提出诉讼请求");
+  assert.equal(filing.roles.subject[0].itemText,"赵某");
+  assert.deepEqual(filing.roles.object.map(x=>x.itemText),["本院"]);
+  assert.equal(filing.itemText,"赵某向本院提出诉讼请求");
+  assert.deepEqual(rows(out,"intent").slice(-2).map(r=>r.label),["REQUEST","REQUEST"]);
+  for(const prefix of ["如果", "赵某未", "据说", "“"]) {
+    const changed=await check(header + prefix + statement, sparse);
+    assert.ok(!changed.layers.events.result?.items.some(r=>r.label===filing.label));
+  }
+});
+
+test("转述不知情、利率和拖延付款与明确情绪分开，缺证据不覆盖整篇",async()=>{
+  const text=header+"被告辩称，借款时并不知情。双方约定逾期利率为日万分之三。原告多次催讨，被告拖延还款。";
+  const out=await check(text,["sentiment","intent"]);
+  assert.ok(rows(out,"sentiment").every(r=>r.label==="NEUTRAL"));
+  assert.ok(rows(out,"intent").every(r=>r.label==="INFORM"));
+  for(const ending of ["原告对拖延还款极其不满。","如果明天还款就好了。","月光朦胧。"]){
+    const changed=await check(text+ending,["sentiment"]);
+    assert.ok(!changed.layers.sentiment.result?.items.every(r=>r.label==="NEUTRAL"));
+  }
+});
+
+test("上下文只补有动作依据的续句，驳回与撤回不变成请求",async()=>{
+  const text=header+"原告诉称，借款已经到期。次日双方达成和解。原告撤回诉讼请求。";
+  const out=await check(text,["sentiment","intent"]);
+  assert.ok(rows(out,"intent").every(r=>r.label==="INFORM"));
+  assert.ok(rows(out,"sentiment").every(r=>r.label==="NEUTRAL"));
+  const doubtful=await check(text.replace("次日双方达成和解","次日星光闪烁"),["sentiment","intent"]);
+  assert.equal(doubtful.status,"failed");
 });
 
 test("混合首轮缺层、空层、错误位置均可保住独立验证的本地候选，重试只跑失败层", async () => {

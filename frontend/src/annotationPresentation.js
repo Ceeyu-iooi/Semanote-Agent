@@ -122,6 +122,8 @@ export function extractionLayerState(layer, requested, jobState, task) {
     const attempt = layer.attempts?.at(-1);
     const suffix = layer.result?.producerKind === "automatic" && attempt?.provider === "local" &&
       attempt.model === "localRules" ? " · 本地规则" : "";
+    if (suffix && task === "errors" && layer.result?.items?.length === 0)
+      return { status: "success", description: "本地规则已检查，未检出疑似错字或重复录入。" };
     return { status: "success", description: `${layer.result?.items?.length ?? 0} 项` + suffix };
   }
   if (isLocalNoEvidence(layer))

@@ -130,6 +130,13 @@ export function sentenceLabel(sentence) {
   return votes.has("NEUTRAL") ? "NEUTRAL" : null;
 }
 
+export function objectiveCaseNarrative(text) {
+  return /原告|被告/u.test(text) && /催讨|催要|催收|要求还款|避而不见|向.{1,12}借款/u.test(text) &&
+    !/[“”"？！?!]|可恶|不满|厌恶|痛恨|不公|情绪|情感|愤|生气|伤心|可惜|恶劣|失望|气愤|恼火|痛苦|荒唐|无奈|高兴|感谢|赞同|担心|焦虑|喜欢|无耻|难过|害怕/u.test(text) &&
+    !evaluative.test(text) && !positive.some(re => re.test(text)) && !negative.some(re => re.test(text)) &&
+    [null, "NEUTRAL"].includes(sentenceLabel(text));
+}
+
 export function localSentimentItems(text) {
   const record = isCaseRecord(text);
   const sentences = sourceSentences(text);
@@ -137,9 +144,15 @@ export function localSentimentItems(text) {
   const raw = sentences.map(sentence => {
     const { itemText, occurrence } = sentence;
     let label = sentenceLabel(itemText);
-    if (!label && record && (documents.has(sentence) || recordAct(itemText)) && !evaluative.test(itemText) &&
+    const report = record && (documents.has(sentence) || recordAct(itemText));
+    // In a financial record these refer to elapsed time, knowledge or a
+    // delayed payment. Do not suppress any independent evaluative phrase.
+    const view = report && /借|款|到期|债|催|还钱|利息|利率|本金|辩称|被告/u.test(itemText)
+      ? itemText.replace(/不知(?:情|道)|不满(?=[一二三四五六七八九十\d]+个?[年月日天])|万分之|(?:转|受)让人|拖延(?=还款|偿还|支付|至今|未|不|归还|至|[，,。；;和])/gu, "□")
+      : itemText;
+    if (!label && report && !evaluative.test(view) &&
         !positive.some(re => re.test(itemText)) && !negative.some(re => re.test(itemText)) &&
-        !/讽刺|反话|可真|难以接受|非常好|非常差|不公|荒唐|无耻|不合理|令人|太.{1,6}了|可恶|可惜|好评|差评|不满|万分|愤慨|痛恨|赞成|支持率/u.test(itemText))
+        !/讽刺|反话|可真|难以接受|非常好|非常差|不公|荒唐|无耻|不合理|令人|太.{1,6}了|可恶|可惜|好评|差评|不满|万分|愤慨|痛恨|赞成|支持率/u.test(view))
       label = "NEUTRAL";
     requireValue(label, "localSentimentUncertain", "此句情感依据不足，请人工核对。");
     return { itemText, occurrence, label };
