@@ -10,6 +10,7 @@ base=(docker compose --env-file /opt/semanote/environment -f deploy/compose.yaml
 compose=("${base[@]}")
 previous="$(docker inspect semanote-web-1 --format '{{.Config.Image}}' 2>/dev/null || true)"
 export SEMANOTE_IMAGE_TAG="$revision"
+export SEMANOTE_UIE_IMAGE_TAG="$revision"
 uie=false
 min_disk=4194304
 if [[ -f deploy/compose.uie.yaml ]]; then
@@ -33,10 +34,32 @@ if [[ -f deploy/compose.uie.yaml ]]; then
   fi
   echo 'UIE production preflight passed'
 fi
+# The worker has its own build context. Reuse only the live Compose service's
+# exact image, with a known ancestor and unchanged model inputs.
+reusable_uie_tag() {
+  local info tag image old_tree new_tree
+  info="$(docker inspect --type container semanote-uie-1 --format \
+    '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.Running}} {{.Config.Image}} {{.Image}}' 2>/dev/null)" || return 1
+  [[ "$info" =~ ^semanote\ uie\ true\ semanote-uie:([0-9a-f]{40})\ (sha256:[0-9a-f]{64})$ ]] || return 1
+  tag="${BASH_REMATCH[1]}"
+  image="${BASH_REMATCH[2]}"
+  git merge-base --is-ancestor "$tag" "$revision" || return 1
+  old_tree="$(git rev-parse --verify "$tag:tools/uie")" || return 1
+  new_tree="$(git rev-parse --verify "$revision:tools/uie")" || return 1
+  [[ "$old_tree" == "$new_tree" ]] || return 1
+  [[ "$(docker image inspect "semanote-uie:$tag" --format '{{.Id}}' 2>/dev/null)" == "$image" ]] || return 1
+  printf '%s\n' "$tag"
+}
+
+build_uie="$uie"
+if "$uie" && [[ "${SEMANOTE_REBUILD_UIE:-0}" != 1 ]] && existing_tag="$(reusable_uie_tag)"; then
+  export SEMANOTE_UIE_IMAGE_TAG="$existing_tag"
+  build_uie=false
+  echo "Reusing verified running NLP image semanote-uie:$existing_tag; both runtime probes remain required"
+fi
 "${compose[@]}" config --quiet
 "${compose[@]}" build web
-if "$uie"; then
-  # Let BuildKit reuse matching layers, never retag the old Paddle runtime.
+if "$build_uie"; then
   "${compose[@]}" build uie
 fi
 
@@ -58,7 +81,7 @@ preflight_uie_runtime() {
   local smoke_worker="" smoke_probe="semanote-uie-probe-${revision:0:12}" result=1
   # There are no app env variables, ingress ports, volumes, or production data.
   # Capture the container ID we own; never remove an unverified name.
-  if ! smoke_worker="$(docker run -d --network none --read-only --init       --cpus 1.25 --memory 1536m --memory-swap 1536m --tmpfs /tmp:rw,size=100m,mode=1777       --cap-drop ALL --security-opt no-new-privileges "semanote-uie:$revision")"; then
+  if ! smoke_worker="$(docker run -d --network none --read-only --init       --cpus 1.25 --memory 1536m --memory-swap 1536m --tmpfs /tmp:rw,size=100m,mode=1777       --cap-drop ALL --security-opt no-new-privileges "semanote-uie:$SEMANOTE_UIE_IMAGE_TAG")"; then
     echo 'UIE isolated worker could not start; current release left unchanged'
     return 1
   fi
