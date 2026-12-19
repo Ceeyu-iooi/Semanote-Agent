@@ -32,7 +32,9 @@ export function localSixItems(task, text, nlp, judgment = null) {
       if (!items.length) items = judgment(task, analyze(text, nlp));
     } else items = analyze(text, nlp);
     requireValue(Array.isArray(items), "invalidAnnotation");
-    requireValue(items.length > 0, "localNoEvidence");
+    // localErrorsItems rejects uninspectable text before scanning. A completed
+    // scan with no findings is meaningful only for this diagnostic layer.
+    requireValue(task === "errors" || items.length > 0, "localNoEvidence");
     validateCoverage(task, items, text);
     return items;
   } catch (error) {

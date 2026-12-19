@@ -1,6 +1,6 @@
 import { speechEvidence } from "./speechEvidence.js";
 import { sentenceLabel } from "./localSentiment.js";
-import { documentarySentences, isCaseRecord, recordAct } from "./localRecord.js";
+import { documentarySentences, isCaseRecord, recordAct, requestedRelief } from "./localRecord.js";
 import { convertItems, requireValue, validateCoverage } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -85,9 +85,11 @@ export function localIntentItems(text) {
   const record = isCaseRecord(text);
   const sentences = sourceSentences(text);
   const documents = documentarySentences(text, sentences);
+  let continuing = false;
   const raw = sentences.map(sentence => {
-    const label = classify(sentence.itemText) ??
-      (documents.has(sentence) ? "INFORM" : record ? recordAct(sentence.itemText) : null);
+    continuing = record && requestedRelief(sentence.itemText, continuing);
+    const label = continuing ? "REQUEST" : classify(sentence.itemText) ??
+      (record ? recordAct(sentence.itemText) : null) ?? (documents.has(sentence) ? "INFORM" : null);
     requireValue(label, "localIntentUncertain");
     return { ...sentence, label };
   });

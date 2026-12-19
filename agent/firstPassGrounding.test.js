@@ -173,6 +173,42 @@ test("五列编号回显只接受同处的匿名编号与完整分组金额",()=
   assert.ok(parse([[1,"11,300元","MONEY",0,0]]).error);
 });
 
+test("五列行号需要跨句独立锚点，按词面出现次序复核而非套用同号词",()=>{
+  const text="林某到访。江某签字。林某在南京。";
+  const hints=[["林某","PERSON",0,0],["到访","OTHER",0,0],["江某","PERSON",1,0],
+    ["签字","OTHER",1,0],["林某","PERSON",2,0],["南京","LOCATION",2,0]].map(row=>({row}));
+  const rows=[[0,"林某","PERSON",0,0],[1,"江某","PERSON",1,0],[2,"林某","PERSON",2,1],[3,"南京","LOCATION",2,0]];
+  const parse=r=>groundEntities(r,text,sourceSentences(text),hints);
+  const ok=parse(rows);
+  assert.equal(ok.error,undefined);
+  assert.deepEqual(ok.raw.map(r=>r.occurrence),[0,0,1,0]);
+  for(const [i,j,value] of [[1,0,11],[1,1,"陈某"],[2,3,1],[2,4,3],[3,2,"PERSON"]]){
+    const wrong=structuredClone(rows);
+    wrong[i][j]=value;
+    assert.ok(parse(wrong).error);
+  }
+});
+
+test("同句地点重复填零要求全部编号、明确夹点以及原文顺序",()=>{
+  const text="😀江南到南京再回江南。";
+  const hints=[["江南","LOCATION",0,0],["南京","LOCATION",0,0],["江南","LOCATION",0,1]].map(row=>({row}));
+  const parse=r=>groundEntities(r,text,sourceSentences(text),hints);
+  const rows=[0,1,2].map(id=>[id,"LOCATION",0,0]);
+  assert.deepEqual(parse(rows).raw.map(r=>r.occurrence),[0,0,1]);
+  for(const r of [[rows[2]], [rows[0],rows[2]], [rows[1],rows[2]], [...rows].reverse()])
+    assert.ok(parse(r).error);
+});
+
+test("句号列在首位或分句嵌套时只接受整组精确词面和句内位置",()=>{
+  const text="南京。杭州与杭州。";
+  const parse=r=>groundEntities(r,text,sourceSentences(text));
+  const rows=[[0,"南京","LOCATION",0],[1,"杭州","LOCATION",1]];
+  const nested=[[["南京","LOCATION",0,0]],[["杭州","LOCATION",1,1]]];
+  for(const r of [rows,nested]) assert.deepEqual(parse(r).raw.map(x=>x.occurrence),[0,1]);
+  for(const r of [[rows[0],[0,"杭州","LOCATION",0]], [rows[0],[1,"杭州","LOCATION",2]],
+    [...nested].reverse(),[nested[0],[...nested[1],...nested[0]]]]) assert.ok(parse(r).error);
+});
+
 test("分类层单独执行仍区分催收记录、真实负面情绪和直接请求，括号仅折叠宽度",async()=>{
   const text="本院记录原告催讨欠款（两次）。原告催收后十分失望。故原告起诉，请求依法判决。";
   const out=await run(text,["sentiment","intent"],{

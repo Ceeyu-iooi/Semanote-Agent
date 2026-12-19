@@ -221,13 +221,41 @@ export function transactionActors(entry, subject, object, text) {
   });
 }
 
-function domainRows(text, pieces, parties, index, local) {
+// A filing is a procedural event, not proof of the requested transaction.
+// Match a previously introduced plaintiff at this exact sentence start.
+// Cite only the filing clause, never a date or amount from the relief.
+function filingEvidence(text, parties) {
+  const filings = [];
+  const plaintiffs = new Set(parties.introductions.filter(r => r.role.word === "原告").map(r => r.actor.word));
+  const defendants = new Set(parties.introductions.filter(r => r.role.word === "被告").map(r => r.actor.word));
+  if (!plaintiffs.size || !defendants.size) return filings;
+  for (const person of parties.people) {
+    if (!plaintiffs.has(person.word) || defendants.has(person.word)) continue;
+    const end = endOf(person);
+    if (!/^向本院提出诉讼请求(?:如下)?[：:]/u.test(text.slice(end,end+12))) continue;
+    const start = text.slice(Math.max(0,person.index-2),person.index) === "原告" ? person.index-2 : person.index;
+    if (start && !/[。\r\n]/u.test(text[start-1])) continue;
+    const context = text.slice(0,start);
+    if (context.lastIndexOf("“") > context.lastIndexOf("”") ||
+        context.lastIndexOf("「") > context.lastIndexOf("」") || context.split('"').length % 2 === 0) continue;
+    filings.push({ subject:person, object:{ word:"本院", index:end+1 },
+      evidence:{ word:text.slice(start,end+"向本院提出诉讼请求".length), index:start } });
+  }
+  return filings;
+}
+
+function domainRows(text, pieces, parties, index, local, filings) {
   const { raw, ref, units } = index;
   const ner = parties.names.map(name => ({ ...raw(name), label: name.label }));
   const relations = parties.introductions.map(({ actor, role, evidence }) => ({
     ...raw(evidence), label: "诉讼身份", subject: ref(actor), object: ref(role),
   }));
   const events = [];
+  for (const {subject,object,evidence} of filings) {
+    const row = {...raw(evidence), label:"诉讼程序·提出诉讼请求"};
+    relations.push({...row, subject:ref(subject), object:ref(object)});
+    events.push({...row, roles:{subject:[ref(subject)],object:[ref(object)]}});
+  }
   const times = timeEvidence(text).map(({ start, word }) => ({ word, index: units[start] }));
   const amounts = moneyEvidence(text, { judgment: true }).map(({ start, word }) => ({ word, index: units[start] }));
   const loans = loanEvidence(text, parties);
@@ -377,14 +405,15 @@ function alignJudicialItem(item, checks, pieces, units) {
 export function judgmentReconciler(text, mode) {
   if (!/原告|被告|上诉|公诉|法院|本院|经审[查理]查明|判\s*决|裁\s*定|调\s*解/u.test(text)) return null;
   const parties = collectParties(text);
+  const filings = mode === "model" ? [] : filingEvidence(text, parties);
   const pieces = sections(text, mode !== "model", new Set(parties.people.map(person => person.index)));
   const judicial = title.test(text) || pieces.some(s => s.stage === "裁判结果" ||
     s.stage === "法院查明" || s.stage === "法院认定" && /诉讼|上诉|起诉|被告|原告|公诉机关|法庭/u.test(text));
-  if (!judicial && !pieces.some(s => ["原告主张", "被告抗辩", "公诉指控", "上诉请求"].includes(s.stage))) return null;
+  if (!judicial && !filings.length && !pieces.some(s => ["原告主张", "被告抗辩", "公诉指控", "上诉请求"].includes(s.stage))) return null;
   if (!judicial && !parties.introductions.length) return null;
 
   const index = indexText(text);
-  const rows = domainRows(text, pieces, parties, index, mode !== "model");
+  const rows = domainRows(text, pieces, parties, index, mode !== "model", filings);
   const loanStarts = new Set(rows.loans.map(({evidence}) => evidence.index));
   const converted = {};
   const acceptedRows = (task, items) => {

@@ -222,6 +222,9 @@ test("only automatic local rule results show a rule source", () => {
   const layer = { status: "success", attempts: [{ provider: "local", model: "localRules" }],
     result: { producerKind: "automatic", items: [{}] } };
   assert.equal(extractionLayerState(layer, true, "success", "relations").description, "1 项 · 本地规则");
+  const scan = {...layer,result:{producerKind:"automatic",items:[]}};
+  assert.match(extractionLayerState(scan, true, "success", "errors").description, /已检查，未检出/);
+  assert.doesNotMatch(extractionLayerState(scan, true, "success", "relations").description, /未检出/);
   layer.result.producerKind = "manual";
   assert.equal(extractionLayerState(layer, true, "success", "relations").description, "1 项");
 });

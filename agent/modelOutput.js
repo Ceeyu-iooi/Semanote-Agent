@@ -65,6 +65,64 @@ function repeatedName(input, hints, sentences, accepted) {
   return [word, label, index, nth];
 }
 
+// Some replies number the output rows themselves. Require a contiguous
+// sequence, multiple independent dictionary offsets in different sentences,
+// and strictly increasing literal coordinates. A lone wrong ID is not proof.
+function enumeratedLiterals(rows, hints, sentences) {
+  if (!hints.length || rows.length < 3 || rows.length > 128 ||
+      !rows.every((r,i) => Array.isArray(r) && r.length === 5 && r[0] === i)) return;
+  const moved = new Set(), seen = new Map(), literals = [];
+  let lastSentence = -1, lastStart = -1;
+  for (const [id,word,label,index,nth] of rows) {
+    if (typeof word !== "string" || !word.trim() || !entityLabels.includes(label) ||
+        !Number.isSafeInteger(index) || !sentences[index] || index < lastSentence ||
+        !Number.isSafeInteger(nth) || nth < 0) return;
+    const hits = positions(sentences[index].itemText, word);
+    const prev = seen.get(word);
+    const ordinal = hits.length === 1 && prev && prev.index < index &&
+      prev.label === label && prev.count === nth &&
+      sentences.slice(0,index).reduce((sum,s) => sum + positions(s.itemText,word).length,0) === nth ? 0 : nth;
+    const start = hits[ordinal];
+    if (start === undefined || (index === lastSentence && start <= lastStart)) return;
+    const anchor = hints.findIndex(({row:r}) => r[0] === word && r[2] === index && r[3] === ordinal);
+    if (anchor !== -1) {
+      if (hints[anchor].row[1] !== label) return;
+      if (anchor !== id && hints[id] && hints[id].row[2] !== index) moved.add(index);
+    }
+    seen.set(word, { label, index, count:(prev?.count ?? 0) + 1 });
+    literals.push([word,label,index,ordinal]);
+    lastSentence = index;
+    lastStart = start;
+  }
+  if (moved.size >= 2) return literals;
+}
+
+// An ID list may repeat zero for *each* occurrence. Correct only when
+// every occurrence is explicitly selected and another unique selected
+// mention separates the two. Do not expand one ID into extra mentions.
+function repeatedSelection(rows, hints, sentences) {
+  if (!hints.length || rows.length > hints.length ||
+      !rows.every((r,i) => Array.isArray(r) && r.length === 4 && Number.isSafeInteger(r[0]) &&
+      hints[r[0]] && (!i || rows[i-1][0] < r[0]) &&
+      hints[r[0]].row[1] === r[1] && hints[r[0]].row[2] === r[2])) return;
+  const selected = rows.map(([id]) => hints[id].row);
+  let changed = false;
+  for (const [i,[word,label,index,nth]] of selected.entries()) {
+    if (rows[i][3] === nth) continue;
+    if (!nth || rows[i][3] !== 0 || !sentences[index]) return;
+    const hits = positions(sentences[index].itemText, word);
+    const group = selected.filter(r => r[0] === word && r[1] === label && r[2] === index);
+    if (hits.length !== group.length || !group.every((r,j) => r[3] === j)) return;
+    if (!selected.slice(0,i).some(([w,,s,n],j) => {
+      if (index !== s || n !== 0 || rows[j][3] !== 0) return false;
+      const anchors = positions(sentences[s].itemText,w);
+      return anchors.length === 1 && hits[nth-1] < anchors[0] && anchors[0] < hits[nth];
+    })) return;
+    changed = true;
+  }
+  if (changed) return selected;
+}
+
 // Some providers count selected entities of a type, not occurrences of
 // one literal. Only trust a complete, ordered ID list with independent
 // evidence of this mistake. Never move an ID to a different sentence.
@@ -151,6 +209,18 @@ function echoedMention(input, hints, sentences) {
 
 function selectionRows(rows, hints, sentences) {
   const known = id => Number.isSafeInteger(id) && Boolean(hints[id]);
+  const literal = r => Array.isArray(r) && r.length === 4 && typeof r[0] === "string" &&
+    entityLabels.includes(r[1]) && Number.isSafeInteger(r[2]) && sentences[r[2]] &&
+    Number.isSafeInteger(r[3]) && r[3] >= 0 && positions(sentences[r[2]].itemText,r[0])[r[3]] !== undefined;
+  // Some providers nest literal selections by sentence. Groups can skip
+  // empty sentences, but must advance and agree with each child's index.
+  if (rows.length > 1 && rows.every((group,i) => Array.isArray(group) && group.length &&
+      group.every(r => literal(r) && r[2] === group[0][2]) &&
+      (!i || group[0][2] > rows[i-1][0][2]))) return rows.flat();
+  // [sentence, literal, label, ordinal] cannot be a dictionary ID tuple:
+  // its third field is an entity class, never a sentence number.
+  if (rows.length && rows.every(r => Array.isArray(r) && r.length === 4 && !entityLabels.includes(r[1]) &&
+      literal([r[1],r[2],r[0],r[3]]))) return rows.map(([s,w,l,n]) => [w,l,s,n]);
   // [sentence, [id,label], ...] groups are unambiguous only when each
   // pair resolves to its stated sentence, dictionary type and source order.
   if (rows.length > 1 && rows.some(r => Array.isArray(r) && r.length > 2) &&
@@ -180,7 +250,8 @@ function selectionRows(rows, hints, sentences) {
     if (flat.length === hints.length && flat.every((r,i) => r === i ||
         (Array.isArray(r) && r.length === 2 && r[0] === i && r[1] === hints[i].row[1]))) return flat;
   }
-  return indexedSelection(rows, hints, sentences);
+  return enumeratedLiterals(rows, hints, sentences) ?? repeatedSelection(rows, hints, sentences) ??
+    indexedSelection(rows, hints, sentences);
 }
 
 // Detect a complete zero-based enumeration of *all* mentions in a

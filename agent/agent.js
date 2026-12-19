@@ -32,7 +32,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles, scopedEventRoles } from "./grounding.js";
 
-import { isCaseRecord, reportedCondition } from "./localRecord.js";
+import { isCaseRecord, reportedCondition, requestedRelief } from "./localRecord.js";
 import { speechEvidence } from "./speechEvidence.js";
 import { objectiveCaseNarrative } from "./localSentiment.js";
 import { judgmentReconciler, transactionActors } from "./judgmentEvidence.js";
@@ -49,7 +49,7 @@ function cacheVariants(config) {
   return urls.flatMap(baseUrl => modes.map(jsonMode => ({ ...config, baseUrl, jsonMode })));
 }
 
-export const adapterVersion = "2.13.0";
+export const adapterVersion = "2.13.1";
 const graphemeSegmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
 
 const chunkDelimiters = new Map(Object.entries({
@@ -1167,6 +1167,7 @@ export async function annotate(
     return { valid, failures, starts: chunk.starts, length: Array.from(chunk.text).length, review, assertionChecks };
   }
   const conflicts = new Set();
+  const scanFailures = new Set();
   const disputedRanges = { events: [], relations: [] };
   const localParts = [], entityIssues = {}, assertionIssues = {}, entityFailureCodes = new Set();
   let rejectedEntities = 0, anchoredLabelRejects = 0, entityReview;
@@ -1182,6 +1183,7 @@ export async function annotate(
         if (assertionTasks.has(task) && /^(?:negated|conditional|documentOnly)(?:Event|Relation)$/u.test(code))
           for (const start of result.starts) disputedRanges[task].push({start, end: start + result.length});
         if (task === "ner") entityFailureCodes.add(code);
+        if (task === "errors") scanFailures.add(code);
         const notes=result.assertionChecks?.[task];
         if(notes){
           const copies=result.starts.length;
@@ -1222,7 +1224,7 @@ export async function annotate(
   const sameTokenSpans = (items, tokens) => Array.isArray(items) && Array.isArray(tokens) &&
     items.length === tokens.length && items.every((item, i) =>
       item.itemText === tokens[i].itemText && isDeepStrictEqual(item.spans, tokens[i].spans));
-  const localResult = (task, tokens, evidence = localNlp) => {
+  const localResult = (task, tokens, evidence = localNlp, allowCleanScan = false) => {
     if (mode !== "hybrid" || task === "paragraphs") return null;
     try {
       if (hasLocalSixLayer(task)) {
@@ -1232,7 +1234,7 @@ export async function annotate(
         const blocked = disputedRanges[task];
         const safe = !blocked?.length ? local : local.filter(item =>
           item.spans.every(s => !blocked.some(r => s.start < r.end && r.start < s.end)));
-        return safe.length ? safe : null;
+        return safe.length || (task === "errors" && allowCleanScan) ? safe : null;
       }
       if (!evidence || !localTasks.has(task)) return null;
       let items = localItems(task, request.text, evidence, tokens);
@@ -1322,6 +1324,7 @@ export async function annotate(
         }
         // Post-validation decisions must be identical on cached responses.
         if (mode === "hybrid" && !fromLocal && (task === "intent" || task === "sentiment")) {
+          let continuing = false;
           items = items.map(item => {
             const speech = speechEvidence(item.itemText);
             // A request may express a genuine feeling. Only objective
@@ -1330,9 +1333,8 @@ export async function annotate(
             let label = speech?.[task];
             if (caseRecord && task === "sentiment" && !label && item.label === "NEGATIVE" &&
                 objectiveCaseNarrative(item.itemText)) label = "NEUTRAL";
-            if (caseRecord && task === "intent" && !label && item.label === "INFORM" &&
-                /(?:^|[，,])(?:请求(?:法院|本院)?|请法院)(?:依法)?(?:判决|支持原告.{0,6}诉讼请求)[。.]?$/u.test(item.itemText) &&
-                !/否认|撤回|不予|驳回|如果|是否|[“”"]/u.test(item.itemText)) label = "REQUEST";
+            continuing = caseRecord && task === "intent" && requestedRelief(item.itemText, continuing);
+            if (continuing && !label && item.label === "INFORM") label = "REQUEST";
             if (!label || label === item.label) return item;
             const changes = counters.speechCorrections ??= {};
             changes[task] = (changes[task] ?? 0) + 1;
@@ -1381,7 +1383,10 @@ export async function annotate(
       const conflict = conflicts.has(task) || error.code === "unsupportedJudgmentAssertion";
       const alternative = conflict ? null : missingNer ? anchoredLocalEntities() :
         task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
-        ? null : localResult(task,layers.segmentation.result?.items,evidence);
+        ? null : localResult(task,layers.segmentation.result?.items,evidence,
+          task === "errors" && localNlp?.engine === "hanlp-portable-1.8.6" &&
+          scanFailures.size > 0 && [...scanFailures].every(code => isUnavailable(code) || code === "missingLayer") &&
+          !parts.errors?.some(p => p.items.length));
       const coversRejected = !allLabelsRejected || (() => {
         if (task !== "ner" || !alternative) return true;
         const emitted = new Set(alternative.flatMap(row=>row.spans.map(({start,end})=>`${start}:${end}`)));
