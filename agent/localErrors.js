@@ -5,6 +5,10 @@ import { parseSourceBlocks } from "./localReviewSourceBlocks.mjs";
 // Only fixed expressions; no one-character substitution table. In particular,
 // 的/地/得, 在/再 and names require evidence this pass does not have.
 const spellings = new Map([
+  ["履行义勿", "履行义务"], ["诉讼请球", "诉讼请求"],
+  ["自始至中", "自始至终"],
+  ["一但发生", "一旦发生"], ["不记其数", "不计其数"], ["莫明其妙", "莫名其妙"],
+  ["一如即往", "一如既往"], ["既往不究", "既往不咎"], ["谈笑风声", "谈笑风生"],
   ["再接再励", "再接再厉"], ["迫不急待", "迫不及待"], ["按步就班", "按部就班"],
   ["一愁莫展", "一筹莫展"], ["名列前矛", "名列前茅"], ["甘败下风", "甘拜下风"],
   ["出人投地", "出人头地"], ["一如既住", "一如既往"], ["兴高彩烈", "兴高采烈"],
@@ -12,7 +16,12 @@ const spellings = new Map([
   ["走头无路", "走投无路"], ["蛛丝蚂迹", "蛛丝马迹"], ["责无旁代", "责无旁贷"],
   ["迫在眉捷", "迫在眉睫"], ["相形见拙", "相形见绌"], ["滥芋充数", "滥竽充数"],
 ]);
-const duplicates = new Set(["已经", "正在", "必须", "应当", "因此", "由于", "因为", "以及"]);
+const duplicates = new Set([
+  "上述", "依照", "按照", "根据", "本院", "现已", "收到",
+  "已经", "正在", "必须", "应当", "因此", "由于", "因为", "以及",
+]);
+const phrases = ["诉讼请求", "事实与理由", "应当按照", "本院认为", "人民法院",
+  "人民币", "申请人", "被申请人", "委托代理人"];
 const protectedPairs = new Map([
   ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"], ["《", "》"], ["〈", "〉"],
   ['"', '"'], ["'", "'"],
@@ -117,6 +126,12 @@ function correction(chars, i) {
   if (!han.test(a)) return;
   const pair = a + b, word = chars.slice(i, i+4).join("");
   if (spellings.has(word)) return ["TYPO", 4, spellings.get(word), "固定词语中疑有误字。"];
+  for (const repeated of phrases) {
+    if (a !== repeated[0]) continue;
+    const size = repeated.length;
+    if (chars.slice(i, i + 2 * size).join("") === repeated.repeat(2))
+      return ["TYPO", 2*size, repeated, "相邻词组重复，建议核对原稿。"];
+  }
   if (duplicates.has(pair) && word === pair + pair && han.test(chars[i+4]) &&
       chars.slice(Math.max(0, i-2), i).join("") !== pair && chars.slice(i+4, i+6).join("") !== pair)
     return ["TYPO", 4, pair, "相邻词语疑似重复录入，建议保留一次。"];

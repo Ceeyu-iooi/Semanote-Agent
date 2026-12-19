@@ -1,3 +1,4 @@
+import { isCaseRecord, recordAct } from "./localRecord.js";
 import { convertItems, requireValue, validateCoverage } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -124,8 +125,13 @@ export function sentenceLabel(sentence) {
 }
 
 export function localSentimentItems(text) {
+  const record = isCaseRecord(text);
   const raw = sourceSentences(text).map(({ itemText, occurrence }) => {
-    const label = sentenceLabel(itemText);
+    let label = sentenceLabel(itemText);
+    if (!label && record && recordAct(itemText) && !evaluative.test(itemText) &&
+        !positive.some(re => re.test(itemText)) && !negative.some(re => re.test(itemText)) &&
+        !/讽刺|反话|可真|难以接受|非常好|非常差|不公|荒唐|无耻|不合理|令人|太.{1,6}了|可恶|可惜|好评|差评|不满|万分|愤慨|痛恨|赞成|支持率/u.test(itemText))
+      label = "NEUTRAL";
     requireValue(label, "localSentimentUncertain", "此句情感依据不足，请人工核对。");
     return { itemText, occurrence, label };
   });

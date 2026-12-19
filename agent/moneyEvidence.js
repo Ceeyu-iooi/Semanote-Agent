@@ -3,6 +3,9 @@ import { convertItems, positions, toRaw } from "./contract.js";
 const number = String.raw`(?:[0-9]{1,3}(?:[,，][0-9]{3})+|[0-9]+)(?:[.．][0-9]+)?`;
 const units = "新加坡元|瑞士法郎|人民币|美元|日元|港元|港币|欧元|英镑|加元|澳元|韩元|新币";
 const explicit = new RegExp(String.raw`(?:人民币[ \t]*${number}[ \t]*(?:[万亿])?元|${number}[ \t]*(?:[万亿])?(?:${units}|元|块钱))`, "gu");
+// Only for a bounded payment argument with an already verified predicate.
+const wholeAmount = new RegExp("^(?:人民币)?" + number + "(?:[万亿])?元$", "u");
+export const isYuanAmount = value => wholeAmount.test(value);
 const namedUnit=new RegExp(`(?:${units})$`, "u");
 // Explicit currency contexts retained by tools/fit-contexts.mjs (support >= 10).
 const currencyContext = /(?:借款|本金|偿还|归还|利息|欠款|出借|尚欠|本息|还款|金额|价款|费用|售价|票价|租金|运费|会费|预算|退款|支付|报价|收款|付款|付了)(?:为|是|了|共计|共)?[：: \t]*$/u;

@@ -32,7 +32,7 @@ import { mapBounded, planChunks } from "./chunkPlan.js";
 import { expandEvidenceTuple, normalizeEventRoles, normalizePos, indexValue, groundEntities, orderedLabels, roleReference } from "./modelOutput.js";
 import { groundTokens, groundOrdered, sentenceEvidence, sourceSentences, semanticSource, preserveSemanticNumbers, placeBorrowRoles, clauseActors, datedEventRoles, scopedEventRoles } from "./grounding.js";
 
-import { judgmentReconciler } from "./judgmentEvidence.js";
+import { judgmentReconciler, transactionActors } from "./judgmentEvidence.js";
 import { localItems, localTasks } from "./localAnnotation.js";
 import { hasLocalSixLayer, localSixItems } from "./localSixLayers.js";
 import { mentionGroups, expandRole, usesMentions } from "./hybrid.js";
@@ -311,7 +311,7 @@ function uniqueEvidence(item, text) {
   return { ...item, occurrence };
 }
 
-function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher()) {
+function groundRelation(item, text, sentences, hints, matchCanonical = canonicalEntityMatcher(), judicial = false) {
   const { sentenceIndex, ...original } = item;
   original.label = assertionLabel(original.label);
   const placeActors = evidence => {
@@ -325,7 +325,9 @@ function groundRelation(item, text, sentences, hints, matchCanonical = canonical
     // the first repeated literal fails before its partner can disambiguate it.
     const anchor = value => sentenceIndex === undefined
       ? value : roleReference(expandRole(value, hints, sentenceIndex, text), sentences, text);
-    const pair = clauseActors(evidence,anchor(subject),anchor(object),text);
+    const from = anchor(subject), to = anchor(object);
+    const pair = (judicial && transactionActors(evidence, from, to, text)) ||
+      clauseActors(evidence, from, to, text);
     if (!pair) return evidence;
     return roles ? {...evidence,roles:{...roles,subject:[pair[0]],object:[pair[1]]}} :
       {...evidence,subject:pair[0],object:pair[1]};
@@ -389,7 +391,7 @@ function convertAutomatic(task, raw, text, tokens) {
 }
 /** Diagnose losing the complete layer without exposing its text, publishing a
  * partial result, or making each rejected row an unbounded extra work item. */
-function assertionDiagnostics(task, payload, text, sentences, hints) {
+function assertionDiagnostics(task, payload, text, sentences, hints, judicial) {
   const supplied=payload?.[task];
   if(!Array.isArray(supplied) || !supplied.length) return;
   const good=new Set(), issues={};
@@ -397,7 +399,7 @@ function assertionDiagnostics(task, payload, text, sentences, hints) {
   for(const row of supplied.slice(0,assertionDiagnosticLimit)){
     try{
       const [raw]=candidate(task,{...payload,[task]:[row]},sentences,[]);
-      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints)],text,[]).items;
+      const [item]=convertAutomatic(task,[groundRelation(raw,text,sentences,hints,undefined,judicial)],text,[]).items;
       good.add(assertionSignature(item));
     }catch(error){
       const code=typeof error.code==="string" && /^[a-z][a-zA-Z0-9]{0,60}$/u.test(error.code)
@@ -1007,7 +1009,7 @@ export async function annotate(
               if (["sentiment", "intent", "semantic"].includes(task))
                 raw = groundOrdered(raw, chunk.text);
               if (assertionTasks.has(task))
-                raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical));
+                raw = raw.map(item => groundRelation(item, chunk.text, sentences, hints, matchCanonical, mode === "hybrid" && judgment));
               let { items, raw: validated, excluded=0, hypothetical=0, documentary=0 } = convertAutomatic(task, raw, chunk.text, chunkTokens);
               counters.discardedNegatedAssertions += excluded;
               counters.discardedConditionalAssertions += hypothetical;
@@ -1027,7 +1029,7 @@ export async function annotate(
             } catch (error) {
               failures[task] = error.code || "invalidAnnotation";
               if(assertionTasks.has(task)) {
-                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints);
+                const notes=assertionDiagnostics(task,reply.payload,chunk.text,sentences,hints,mode === "hybrid" && judgment);
                 if(notes) assertionChecks[task]=notes;
               }
               if (attempted.includes(task)) delete stored[task];
@@ -1095,8 +1097,10 @@ export async function annotate(
       completedChunks: counters.chunks,
       totalChunks,
     });
-    return { valid, failures, starts: chunk.starts, review, assertionChecks };
+    return { valid, failures, starts: chunk.starts, length: Array.from(chunk.text).length, review, assertionChecks };
   }
+  const conflicts = new Set();
+  const disputedRanges = { events: [], relations: [] };
   const localParts = [], entityIssues = {}, assertionIssues = {}, entityFailureCodes = new Set();
   let rejectedEntities = 0, anchoredLabelRejects = 0, entityReview;
   const rejectedLabelSpans = new Set();
@@ -1105,6 +1109,11 @@ export async function annotate(
       if (result.failures[task] || !result.valid[task]) {
         const code = result.failures[task] || "missingLayer";
         failures[task] ||= code;
+        // One earlier missing chunk must not hide a conflicting later one.
+        if (code === "orderedSourceMismatch" || code === "conflictingSentenceAction" ||
+            (code === "ambiguousRole" && !judgment)) conflicts.add(task);
+        if (assertionTasks.has(task) && /^(?:negated|conditional|documentOnly)(?:Event|Relation)$/u.test(code))
+          for (const start of result.starts) disputedRanges[task].push({start, end: start + result.length});
         if (task === "ner") entityFailureCodes.add(code);
         const notes=result.assertionChecks?.[task];
         if(notes){
@@ -1147,9 +1156,20 @@ export async function annotate(
     items.length === tokens.length && items.every((item, i) =>
       item.itemText === tokens[i].itemText && isDeepStrictEqual(item.spans, tokens[i].spans));
   const localResult = (task, tokens, evidence = localNlp) => {
-    if (mode !== "hybrid" || !localNlp || !localTasks.has(task) || task === "paragraphs") return null;
+    if (mode !== "hybrid" || task === "paragraphs") return null;
     try {
-      const items = localItems(task, request.text, evidence, tokens);
+      if (hasLocalSixLayer(task)) {
+        const local = localSixItems(task, request.text, evidence, judgment);
+        // A negated/conditional chunk cannot supply a fallback action. A
+        // separate, verified statement elsewhere in the document still can.
+        const blocked = disputedRanges[task];
+        const safe = !blocked?.length ? local : local.filter(item =>
+          item.spans.every(s => !blocked.some(r => s.start < r.end && r.start < s.end)));
+        return safe.length ? safe : null;
+      }
+      if (!evidence || !localTasks.has(task)) return null;
+      let items = localItems(task, request.text, evidence, tokens);
+      if (task === "ner" && judgment) items = judgment(task, items);
       // An empty fallback is not evidence that a failed model layer was correct.
       return items.length ? items : null;
     } catch { return null; }
@@ -1188,7 +1208,7 @@ export async function annotate(
     }
   }
   for (const task of pending) {
-    let items, fromLocal = false;
+    let items, fromLocal = false, recoveryReason;
     function commit(layerItems) {
       if (task === "pos") {
         const tokens = layers.segmentation.result?.items;
@@ -1220,13 +1240,17 @@ export async function annotate(
             request.text,
           );
         else if (mode === "local" && hasLocalSixLayer(task))
-          items = localSixItems(task, request.text, localNlp);
+          items = localSixItems(task, request.text, localNlp, judgment);
         else if (mode === "local") items = localItems(task, request.text, localNlp, layers.segmentation.result?.items);
         else items = mergeItems(task, parts[task], request.text);
-        if (mode === "hybrid" && task === "keywords" && !items.length &&
-            parts.keywords?.length && parts.keywords.every(part => !part.items.length)) {
-          const alternative = localResult(task, layers.segmentation.result?.items, await keywordEvidence());
-          if (alternative) { items = alternative; fromLocal = true; }
+        // Keep the provider cache independent of local decisions. Recovery
+        // happens once on the whole revision, never on a fragment with offsets
+        // relative to a different chunk.
+        if (mode === "hybrid" && !items.length && parts[task]?.length &&
+            (task === "keywords" || hasLocalSixLayer(task))) {
+          const evidence = task === "keywords" ? await keywordEvidence() : localNlp;
+          const alternative = localResult(task, layers.segmentation.result?.items, evidence);
+          if (alternative) { items = alternative; fromLocal = true; recoveryReason = "emptyLayer"; }
         }
         if (task === "ner" && mode === "hybrid") {
           const evidence = name => failures[name] ? [] :
@@ -1239,7 +1263,7 @@ export async function annotate(
         }
         // Only successful new layers, after chunk offsets are known. Retained
         // snapshots, manual edits and failures are never filled in or relabelled.
-        if (task === "ner" || assertionTasks.has(task)) {
+        if (task === "ner" || (!fromLocal && mode !== "local" && assertionTasks.has(task))) {
           if (judgment) items = judgment(task, items);
         }
         commit(items);
@@ -1257,7 +1281,10 @@ export async function annotate(
       const evidence = task === "keywords" ? await keywordEvidence() : localNlp;
       const missingNer = task === "ner" && error.code === "missingLayer" &&
         entityFailureCodes.size === 1 && entityFailureCodes.has("missingLayer");
-      const alternative = missingNer ? anchoredLocalEntities() :
+      // An explicit conflicting verdict, negation or condition must stay
+      // visible for review. Never relabel it as a positive transaction.
+      const conflict = conflicts.has(task) || error.code === "unsupportedJudgmentAssertion";
+      const alternative = conflict ? null : missingNer ? anchoredLocalEntities() :
         task === "ner" && (!(unavailable || allLabelsRejected) || parts.ner?.some(part => part.items.length > 0))
         ? null : localResult(task,layers.segmentation.result?.items,evidence);
       const coversRejected = !allLabelsRejected || (() => {
@@ -1267,6 +1294,7 @@ export async function annotate(
       })();
       if (alternative && coversRejected && (task!=="pos" || sameTokenSpans(alternative,layers.segmentation.result?.items))) {
         commit(alternative);fromLocal=true;
+        recoveryReason = error.code || "invalidAnnotation";
       } else {
         layers[task].status = "failed";
         layers[task].result = null;
@@ -1290,11 +1318,15 @@ export async function annotate(
         };
       }
     }
-    if (fromLocal) (counters.localFallbackLayers ??= []).push(task);
+    if (fromLocal) {
+      (counters.localFallbackLayers ??= []).push(task);
+      if (recoveryReason) (counters.localFallbackReasons ??= {})[task] =
+        /^[a-z][a-zA-Z0-9]{0,60}$/u.test(recoveryReason) ? recoveryReason : "invalidAnnotation";
+    }
     layers[task].attempts.push({
       attemptId: randomUUID(),
       provider: fromLocal ? "local" : config?.id || "local",
-      model: mode === "local" && hasLocalSixLayer(task) ? "localRules" : fromLocal ? localNlp?.engine || "localNlp" : config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
+      model: (mode === "local" || fromLocal) && hasLocalSixLayer(task) ? "localRules" : fromLocal ? localNlp?.engine || "localNlp" : config?.model || (mode === "local" && task !== "paragraphs" ? localNlp?.engine || "localNlp" : "localParagraphs"),
       resolvedModel: !fromLocal && resolvedModels.size === 1 ? [...resolvedModels][0] : null,
       adapterVersion,
       promptVersion,

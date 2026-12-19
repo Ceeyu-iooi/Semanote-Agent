@@ -1,3 +1,4 @@
+import { isCaseRecord, recordAct } from "./localRecord.js";
 import { convertItems, requireValue, validateCoverage } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -73,8 +74,9 @@ export function classify(itemText) {
 
 /** All ordered sentences must be resolvable. Never fill gaps with INFORM/OTHER. */
 export function localIntentItems(text) {
+  const record = isCaseRecord(text);
   const raw = sourceSentences(text).map(sentence => {
-    const label = classify(sentence.itemText);
+    const label = classify(sentence.itemText) ?? (record ? recordAct(sentence.itemText) : null);
     requireValue(label, "localIntentUncertain");
     return { ...sentence, label };
   });

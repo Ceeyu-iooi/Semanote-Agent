@@ -18,13 +18,19 @@ export const hasLocalSixLayer = task => analyzers.has(task);
 const insufficient = new Set(["localEvidenceInsufficient", "localIntentUncertain", "localSentimentUncertain",
   "localSemanticUncertain", "localErrorsUncertain", "incompleteLayer"]);
 
-// Only the pure-local route calls this dispatcher. Do not broaden the hybrid
-// fallback set, mislabel a local error as a remote error, or fill an abstention.
-export function localSixItems(task, text, nlp) {
+// Both local and hybrid recovery run the same full-document checks. An
+// abstention is never a valid replacement for a failed provider layer.
+export function localSixItems(task, text, nlp, judgment = null) {
   const analyze = analyzers.get(task);
   requireValue(analyze, "localTaskUnsupported");
   try {
-    const items = analyze(text, nlp);
+    let items;
+    if (judgment && (task === "events" || task === "relations")) {
+      // The document recognizer already checks attribution, party direction,
+      // denial and offsets. A failed short-sentence parser must not veto it.
+      items = judgment(task, []);
+      if (!items.length) items = judgment(task, analyze(text, nlp));
+    } else items = analyze(text, nlp);
     requireValue(Array.isArray(items), "invalidAnnotation");
     requireValue(items.length > 0, "localNoEvidence");
     validateCoverage(task, items, text);

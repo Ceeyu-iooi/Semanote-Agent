@@ -1,3 +1,4 @@
+import { isCaseRecord, recordStructure } from "./localRecord.js";
 import {randomUUID} from 'node:crypto';
 import {requireValue, validateCoverage} from './contract.js';
 import {deriveStructure} from './localSemanticOutline.js';
@@ -36,7 +37,7 @@ function ordinal(body) {
   if (m[2]) return [m[3],han.indexOf(m[2])+1];
   return ['circled',m[4].codePointAt(0)-0x245f];
 }
-function prose(chars,row) {
+function prose(chars,row,record) {
   const out=[],stack=[]; let from=row.start;
   const emit=(at)=>{
     let l=from,r=at;from=at;
@@ -76,7 +77,7 @@ function prose(chars,row) {
         (m[0]==='steps' && (d>0?m[1]===2&&q[1]===4:m[1]===4&&q[1]===2)));
     });
     const list=adjacent&&!guess.test(p.body)&&!meta.test(p.body)&&!/[?？]$/u.test(p.body);
-    return {start:p.start,end:p.end,label:list?'LIST_ITEM':frame(p.body)??'OTHER'};
+    return {start:p.start,end:p.end,label:list?'LIST_ITEM':frame(p.body)??(record ? recordStructure(p.body) : null)??'OTHER'};
   });
 }
 
@@ -88,6 +89,7 @@ export function localSemanticItems(text) {
   requireValue(typeof text==='string'&&text.isWellFormed(),'invalidText');
   const chars=Array.from(text);
   requireValue(chars.length>0&&chars.length<=10000&&text.trim(),'invalidText');
+  const record=isCaseRecord(text);
   const {source,evidence}=deriveStructure(chars);
   const ranges=[];let j=0, consumed=0;
   for(const row of source){
@@ -96,7 +98,7 @@ export function localSemanticItems(text) {
     if(e&&e.fullSpan.start===row.start){
       ranges.push({...e.fullSpan,label:e.label});consumed=e.fullSpan.end;j++;continue;
     }
-    if(row.kind==='source') ranges.push(...prose(chars,row));
+    if(row.kind==='source') ranges.push(...prose(chars,row,record));
     else ranges.push({start:row.start,end:row.end,label:'OTHER'});
   }
   requireValue(ranges.some(r=>r.label!=='OTHER'),'localEvidenceInsufficient','未识别到有明确依据的语义结构，请人工复核。');

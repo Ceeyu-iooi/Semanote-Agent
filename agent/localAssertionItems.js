@@ -3,6 +3,8 @@ import { positions, requireValue } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 import { moneyEvidence } from "./moneyEvidence.js";
 import { timeEvidence } from "./timeEvidence.js";
+import { sentenceLabel } from "./localSentiment.js";
+import { classify } from "./localIntent.js";
 
 // Local, source-only assertion grammar. Every slot comes from a *capture* in
 // one complete statement. Do not search the document for a plausible actor,
@@ -136,9 +138,9 @@ function bind(task, text, record, names, nextRecord) {
   return proofs.values().next().value;
 }
 
-// Never use the narrow recognizer as a broad hybrid fallback. An unfamiliar
-// clause may itself carry a condition or a speaker attribution. Fail closed
-// on the entire requested layer, including empty input or unsupported prose.
+// A complete independent statement can stand next to background prose.
+// Do not detach comma clauses, conditional context, dialogue or examples.
+// The caller still has to check full-document role coordinates.
 export function localAssertionItems(task, text, nlp) {
   requireValue(task === "relations" || task === "events", "localTaskUnsupported");
   requireValue(typeof text === "string" && text.length <= 32768 && text.isWellFormed() &&
@@ -167,10 +169,18 @@ export function localAssertionItems(task, text, nlp) {
           ["PERSON","ORGANIZATION"].includes(tag)) names.add(a+":"+b);
     }
   const rows = [];
+  const independent = records.length > 1 &&
+    !/[：:，,；;]|举例|假如|假设|如果|倘若|若是|据说|传闻|谣言|否认|虚构|编造|不实|并非|未曾|没有|不是|并未|否定|反例|样例|示例|例如|演练|模拟|练习|测试|假装|计划|条件|可能|声称|表示|原告|被告|法院/u.test(text);
   for (let i = 0; i < records.length; i++) {
-    const {row, receipt} = bind(task, text, records[i], names, records[i + 1]);
-    rows.push(row);
-    if (receipt) i++; // The receipt corroborates, never changes the transfer direction.
+    try {
+      const {row, receipt} = bind(task, text, records[i], names, records[i + 1]);
+      rows.push(row);
+      if (receipt) i++; // The receipt corroborates, never changes the transfer direction.
+    } catch (error) {
+      const background = records[i].itemText;
+      if (!independent || error.code !== insufficient || classify(background) !== "INFORM" ||
+          sentenceLabel(background) !== "NEUTRAL") throw error;
+    }
   }
   const {items} = convertAssertions(task, rows, text);
   requireValue(items.length === rows.length && items.length > 0, insufficient);
