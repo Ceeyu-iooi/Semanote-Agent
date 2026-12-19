@@ -207,3 +207,21 @@ test("an explicit local abstention is not shown as a validated zero or a provide
   assert.equal(extractionLayerState({ status: "failed", error: { code: "invalidLabel" } }, true, "failed").status, "failed");
   assert.equal(extractionLayerState({ status: "success", result: { items: [] } }, true, "success").status, "success");
 });
+
+test("local abstentions distinguish proofreading, missing anchors and incomplete coverage", () => {
+  const failed = { status: "failed", error: { code: "localNoEvidence" } };
+  const messages = ["errors", "relations", "events", "semantic", "intent", "sentiment"]
+    .map(task => extractionLayerState(failed, true, "partialFailure", task).description);
+  assert.equal(new Set(messages).size, 6);
+  assert.match(messages[0], /校对/);
+  assert.match(messages[1], /主体与客体/);
+  assert.match(messages[5], /整篇/);
+});
+
+test("only automatic local rule results show a rule source", () => {
+  const layer = { status: "success", attempts: [{ provider: "local", model: "localRules" }],
+    result: { producerKind: "automatic", items: [{}] } };
+  assert.equal(extractionLayerState(layer, true, "success", "relations").description, "1 项 · 本地规则");
+  layer.result.producerKind = "manual";
+  assert.equal(extractionLayerState(layer, true, "success", "relations").description, "1 项");
+});

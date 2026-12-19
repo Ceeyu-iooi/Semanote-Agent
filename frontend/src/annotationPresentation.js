@@ -9,6 +9,15 @@ export function selectableAnnotationLayers(tasks, mode) {
   return tasks.filter(task => mode !== "local" || stableLocalLayers.has(task) || isExperimentalLocalLayer(task));
 }
 export const localNoEvidenceMessage = "本地规则未找到足够证据，未生成候选；可人工补标。";
+const localReasons = new Map([
+  ["errors", "未检出可确认的错字或重复录入，仍可人工校对。"],
+  ["events", "未能确认事件动作及其原文依据，可手动圈选事件。"],
+  ["relations", "未能同时确认关系和双方位置，可手动指定主体与客体。"],
+  ["intent", "部分句子意图不明确，未生成整篇候选。"],
+  ["semantic", "未能可靠识别篇章结构，可手动标记主题、解释或结论。"],
+  ["sentiment", "部分句子情感不明确，未生成整篇候选。"],
+]);
+export const localNoEvidenceReason = task => localReasons.get(task) ?? localNoEvidenceMessage;
 export const isLocalNoEvidence = layer => layer?.status === "failed" && layer.error?.code === "localNoEvidence";
 
 /** Local reuse counts chunk/layer pairs. Provider caching counts only input tokens. */
@@ -108,11 +117,15 @@ export function documentStatus(doc, jobs) {
 }
 
 /** A missing layer can be pending only while its automatic job is still active. */
-export function extractionLayerState(layer, requested, jobState) {
-  if (layer?.status === "success")
-    return { status: "success", description: `${layer.result?.items?.length ?? 0} 项` };
+export function extractionLayerState(layer, requested, jobState, task) {
+  if (layer?.status === "success") {
+    const attempt = layer.attempts?.at(-1);
+    const suffix = layer.result?.producerKind === "automatic" && attempt?.provider === "local" &&
+      attempt.model === "localRules" ? " · 本地规则" : "";
+    return { status: "success", description: `${layer.result?.items?.length ?? 0} 项` + suffix };
+  }
   if (isLocalNoEvidence(layer))
-    return { status: "noEvidence", description: localNoEvidenceMessage };
+    return { status: "noEvidence", description: localNoEvidenceReason(task) };
   if (layer?.status === "failed")
     return { status: "failed", description: "该层未通过校验，可查看详情后重试。" };
   if (!requested || !jobState)

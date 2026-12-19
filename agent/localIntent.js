@@ -1,3 +1,6 @@
+import { speechEvidence } from "./speechEvidence.js";
+import { sentenceLabel } from "./localSentiment.js";
+import { documentarySentences, isCaseRecord, recordAct } from "./localRecord.js";
 import { convertItems, requireValue, validateCoverage } from "./contract.js";
 import { sourceSentences } from "./grounding.js";
 
@@ -63,18 +66,28 @@ export function classify(itemText) {
   if (asking) return !courteous.test(body) && interrogative.test(body) ? "QUESTION" : null;
   if (exclaiming && /^(?:给我站住|站住|停下|停止(?:操作|录音|工作|运行)|集合|撤离)$/u.test(body)) return "COMMAND";
   if (social.test(body)) return "OTHER";
+  const clear = speechEvidence(itemText);
+  if (clear) return clear.intent;
   if (legalPetition.test(body) || request.test(body)) return petitionReport.test(body) ? null : "REQUEST";
   if (directive.test(body)) return commandMention.test(body) ? null : "COMMAND";
   if (courteous.test(body)) return "REQUEST";
   if (interrogative.test(body)) return directQuestion.test(body) ? "QUESTION" : null;
   if (pledge.test(body) || definiteFuture.test(body)) return "PROMISE";
+  // Reporting a personal attitude is informative only with a clear speaker.
+  if (/^(?:我(?:们)?|本人|这(?:个|份|项|次|款|台|本)|[^，,]{1,30}(?:让|令)我|收到[^，,]{1,28}[，,]我)/u.test(body) &&
+      !/请|愿意|想要|要求|务必|希望|承诺|保证|答应|建议|一定会/u.test(body) &&
+      ["POSITIVE", "NEGATIVE"].includes(sentenceLabel(itemText))) return "INFORM";
   return !exclaiming && informative(body) ? "INFORM" : null;
 }
 
 /** All ordered sentences must be resolvable. Never fill gaps with INFORM/OTHER. */
 export function localIntentItems(text) {
-  const raw = sourceSentences(text).map(sentence => {
-    const label = classify(sentence.itemText);
+  const record = isCaseRecord(text);
+  const sentences = sourceSentences(text);
+  const documents = documentarySentences(text, sentences);
+  const raw = sentences.map(sentence => {
+    const label = classify(sentence.itemText) ??
+      (documents.has(sentence) ? "INFORM" : record ? recordAct(sentence.itemText) : null);
     requireValue(label, "localIntentUncertain");
     return { ...sentence, label };
   });

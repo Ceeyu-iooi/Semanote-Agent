@@ -77,7 +77,7 @@ export function collectParties(text) {
       const [word] = match, index = match.index;
       const tail = text.slice(index + word.length, index + word.length + 20);
       if (/^(?:某|[×X＊*]|有限公司|公司|集团|银行|大学)/u.test(tail) ||
-          /^[0-9０-９]/u.test(tail) && !/^[0-9０-９]+[万亿元]/u.test(tail) ||
+          /^[0-9０-９]/u.test(tail) && !/^(?:[0-9０-９]{1,3}(?:[,，][0-9０-９]{3})+|[0-9０-９]+)(?:[.．][0-9０-９]+)?[万亿]?元/u.test(tail) ||
           /某$/u.test(word) && /^[甲乙丙丁戊己庚辛壬癸]/u.test(tail)) continue;
       const mention = { word, index, label: roster.get(word) };
       names.set(index, mention);
