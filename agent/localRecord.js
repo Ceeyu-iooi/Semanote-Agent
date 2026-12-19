@@ -118,10 +118,13 @@ export function documentarySentences(text, sentences) {
     if (!range || range.start >= cursor) continue;
     const before = text.slice(start, Math.max(start, range.start));
     const after = text.slice(Math.min(cursor, range.end), cursor);
-    if (before && blocked.test(before)) continue;
-    if (before && recordAct(before) !== "INFORM" &&
-        !/(?:出具|签字|签订|借条|收条|欠条|借据|欠款证明|证明一份|借款合同).{0,14}[：:,，]?\s*$/u.test(before) &&
-        !/^(?:借据|借条|收据|欠条|收条|其内容|内容|载明|记载|写明|落款)(?:上|中|还)?(?:为|如下|载明|记载|写明|内容如下)?[：:,，]?\s*$/u.test(before)) continue;
+    if (before && recordAct(before) !== "INFORM") {
+      // A complete reporting clause may have its own short quoted title.
+      // Bare lead-ins still need the stricter quote and speech-act guard.
+      if (blocked.test(before)) continue;
+      if (!/(?:出具|签字|签订|借条|收条|欠条|借据|欠款证明|证明一份|借款合同).{0,14}[：:,，]?\s*$/u.test(before) &&
+          !/^(?:借据|借条|收据|欠条|收条|其内容|内容|载明|记载|写明|落款)(?:上|中|还)?(?:为|如下|载明|记载|写明|内容如下)?[：:,，]?\s*$/u.test(before)) continue;
+    }
     if (after && !/^[\s。；;，,]+$/u.test(after) && recordAct(after) !== "INFORM") continue;
     const part = text.slice(Math.max(start, range.start), Math.min(cursor, range.end));
     if (/[“”"]/.test(part) || /借|欠|收|还款|利息|期限|签字|本金|利率|[年月日元圆]/u.test(part))

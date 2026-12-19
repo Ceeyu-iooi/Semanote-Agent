@@ -119,6 +119,17 @@ test("上下文只补有动作依据的续句，驳回与撤回不变成请求",
   assert.equal(doubtful.status,"failed");
 });
 
+test("带独立标题的借据仍可逐句核对，标题不为未闭合引文或对话背书",async()=>{
+  const text=header+"本院查明，钱某出具一份借条，该“借条”载明：“今借人民币八百元。借款人：钱某。”";
+  for (const mode of ["local","hybrid"]) {
+    const out=await check(text,["sentiment","intent"],mode);
+    assert.ok(rows(out,"sentiment").every(r=>r.label==="NEUTRAL"));
+    assert.ok(rows(out,"intent").every(r=>r.label==="INFORM"));
+    for (const bad of [text.slice(0,-1), text.replace("载明","旁边的人说"), text.replace("今借","请归还")])
+      assert.equal((await check(bad,["sentiment","intent"],mode)).status,"failed");
+  }
+});
+
 test("混合首轮缺层、空层、错误位置均可保住独立验证的本地候选，重试只跑失败层", async () => {
   const local = await check(record, six);
   for (const payload of [{}, { events: [], relations: [] },
