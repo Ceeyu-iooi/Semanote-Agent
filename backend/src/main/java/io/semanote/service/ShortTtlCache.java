@@ -2,7 +2,6 @@ package io.semanote.service;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -24,12 +23,15 @@ import org.springframework.stereotype.Component;
 public class ShortTtlCache {
     private record Entry(Object value, long expiresAt) {}
 
-    private final Map<String, Entry> entries = new ConcurrentHashMap<>();
-    private final AtomicLong generation = new AtomicLong();
+    private static final int REFRESH_STRIPES = 64;
+    private final Object[] refreshLocks = new Object[REFRESH_STRIPES];
+    // Replace the map on invalidation so an already-running loader cannot restore old data.
+    private volatile Map<String, Entry> entries = new ConcurrentHashMap<>();
     private final long ttlMillis;
 
     public ShortTtlCache(@Value("${semanote.cache-ttl-ms:10000}") long ttlMillis) {
         this.ttlMillis = Math.max(0, ttlMillis);
+        for (int i = 0; i < refreshLocks.length; i++) refreshLocks[i] = new Object();
     }
 
     /** Returns the cached value or computes and stores it. TTL 0 disables caching entirely. */
@@ -39,19 +41,26 @@ public class ShortTtlCache {
         long now = System.currentTimeMillis();
         Entry existing = entries.get(key);
         if (existing != null && existing.expiresAt() > now) return (V) existing.value();
-        long gen = generation.get();
-        V value = loader.get();
-        if (generation.get() == gen) {
-            entries.put(key, new Entry(value, System.currentTimeMillis() + ttlMillis));
+        int stripe = Math.floorMod(key.hashCode(), refreshLocks.length);
+        synchronized (refreshLocks[stripe]) {
+            // Another request may already have refreshed this key while we waited.
+            Map<String, Entry> current = entries;
+            long acquiredAt = System.currentTimeMillis();
+            existing = current.get(key);
+            if (existing != null && existing.expiresAt() > acquiredAt) return (V) existing.value();
+
+            V value = loader.get();
+            long loadedAt = System.currentTimeMillis();
+            current.put(key, new Entry(value, loadedAt + ttlMillis));
+            if (current.size() > 256) {
+                current.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= loadedAt);
+            }
+            return value;
         }
-        // Opportunistic eviction keeps the map bounded without a background thread.
-        if (entries.size() > 256) entries.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
-        return value;
     }
 
     /** Drops every entry; called after any write that can change statistics. */
     public void clear() {
-        generation.incrementAndGet();
-        entries.clear();
+        entries = new ConcurrentHashMap<>();
     }
 }

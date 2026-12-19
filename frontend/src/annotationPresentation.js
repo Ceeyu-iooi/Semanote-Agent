@@ -189,6 +189,11 @@ export function buildSegments(text, items, breaks = [], extraBoundaries = []) {
       boundaries.add(span.end);
       event(span.start).add.push(item);
       event(span.end).remove.push(item);
+      // Index token boundaries once instead of rescanning an item's spans for each segment.
+      if (item.task === "segmentation") {
+        event(span.start).tokenStart = true;
+        event(span.end).tokenEnd = true;
+      }
     }
   const points = [...boundaries]
       .filter((point) => point >= 0 && point <= chars.length)
@@ -212,12 +217,8 @@ export function buildSegments(text, items, breaks = [], extraBoundaries = []) {
       breakBefore: start > 0 && breakSet.has(start),
       text: chars.slice(start, end).join(""),
       matches,
-      tokenStart: matches.some(item => item.task === "segmentation" && item.spans.some(span => span.start === start)),
-      tokenEnd: matches.some(
-        (item) =>
-          item.task === "segmentation" &&
-          item.spans.some((span) => span.end === end),
-      ),
+      tokenStart: Boolean(changes?.tokenStart),
+      tokenEnd: Boolean(events.get(end)?.tokenEnd),
       classes: matches.map(
         (item) =>
           `mark-${item.task} ${item.task === "ner" ? "entity-" + item.label : ""} ${item.task === "pos" ? "pos-" + item.label : ""} ${item.task === "sentiment" ? "sentiment-" + item.label : ""}`,

@@ -187,3 +187,21 @@ test("索引卡片区分等待、未通过校验和成功但零条的结果", ()
   assert.deepEqual(extractionLayerState({ status: "success", result: { items: [] } }, true, "partialFailure"),
     { status: "success", description: "0 项" });
 });
+
+test("token edges survive repeated, adjacent and overlapping Unicode spans", () => {
+  const repeated = { itemId: "r", task: "segmentation", spans: [
+    { start: 0, end: 2 }, { start: 2, end: 4 }, { start: 0, end: 2 },
+  ] };
+  const overlap = { itemId: "o", task: "ner", spans: [{ start: 1, end: 3 }] };
+  const segments = buildSegments("你😀你😀尾", [repeated, overlap]);
+  assert.deepEqual(segments.map(({ text, tokenStart, tokenEnd }) =>
+    [text, tokenStart, tokenEnd]), [
+    ["你", true, false],
+    ["😀", false, true],
+    ["你", true, false],
+    ["😀", false, true],
+    ["尾", false, false],
+  ]);
+  assert.deepEqual(segments.map(segment => segment.matches.map(item => item.itemId)),
+    [["r"], ["r", "o"], ["o", "r"], ["r"], []]);
+});

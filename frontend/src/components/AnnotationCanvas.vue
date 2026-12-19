@@ -83,7 +83,10 @@ function showTip(segment, event) {
     tip.value = null;
     return;
   }
-  const rectangle = event.currentTarget.getBoundingClientRect();
+  // Pointer events already include viewport coordinates; only keyboard focus needs layout.
+  const rectangle = event.clientX == null || event.clientY == null
+    ? event.currentTarget.getBoundingClientRect()
+    : null;
   tip.value = {
     ...segment,
     text: segment.sourceText || segment.text,
